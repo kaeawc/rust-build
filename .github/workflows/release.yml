@@ -199,7 +199,7 @@ jobs:
           CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: -C target-feature=+crt-static
           MACOSX_DEPLOYMENT_TARGET: "11.0"
         run: cargo build --locked --profile dist -p rb --features full --target "$TARGET"
-      - uses: taiki-e/install-action@25f51f6b1bf4e18876107cece836f4f77ac17c8c # v2.90.7
+      - uses: taiki-e/install-action@893d6ee8d714b6c7dfe2bcd94e5759e9a7958a7e # v2.90.10
         with:
           tool: cargo-cyclonedx
       - name: SBOM (CycloneDX, this target's dependency graph)
