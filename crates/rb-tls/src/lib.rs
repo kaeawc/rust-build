@@ -34,6 +34,9 @@ pub enum Error {
     NoCerts(String),
 }
 
+/// The ring-backed provider. rustls 0.23.48 deprecates it for lacking post-quantum key exchange, but
+/// the only provider with that support is `aws-lc-rs`, which this workspace bans (see AGENTS.md).
+#[allow(deprecated)]
 pub fn provider() -> Arc<CryptoProvider> {
     Arc::new(rustls::crypto::ring::default_provider())
 }

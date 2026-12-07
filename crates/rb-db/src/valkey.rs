@@ -17,7 +17,7 @@ impl ValkeyCache {
     /// Connects to `url` (`redis://host:6379/0` or `rediss://...`).
     pub async fn connect(url: &str) -> Result<Self, CacheError> {
         // redis-rs builds its rustls config from the process default provider.
-        let _ = rb_tls::rustls::crypto::ring::default_provider().install_default();
+        let _ = (*rb_tls::provider()).clone().install_default();
         let client = redis::Client::open(url).map_err(err)?;
         let conn = ConnectionManager::new(client).await.map_err(err)?;
         Ok(ValkeyCache { conn })
