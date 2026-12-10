@@ -25,6 +25,22 @@ Rust port of golang-build: API server, CLI clients, TLS tunnel, and a Rune deskt
   together. After changing root dependencies, run `cd desktop && cargo check` and commit
   `desktop/Cargo.lock`.
 
+## Benchmarks and public docs
+
+- `docs/benchmarks.md` is the one source of numbers. Each row: our value, the comparison tool's
+  value where one exists, the date, the machine and the command that reproduces it. The README
+  and other docs only quote rows from it, linking the row id.
+- Compare like with like: same host, same day, both cold or both warm, median of at least 3
+  runs. Name the tool (`hyperfine`, `rb loadgen`, a script). A number from a shared or CI machine
+  is labelled so.
+- A change that moves a published number updates its row in the same PR. A performance PR with no
+  row adds one, or says why the win isn't user-visible.
+- Never publish an estimate or a number from memory: an unmeasured claim goes under "Not yet
+  measured" until it is.
+- Lead with what a user feels and link to the mechanism; state limits plainly.
+- `cargo t` checks that every measured row has a date, a machine and a command, and that the
+  README's row links resolve.
+
 ## Build & validate
 
 ```bash
