@@ -130,6 +130,53 @@ async fn plaintext_api_h1_and_h2c() {
     srv.shutdown().await;
 }
 
+/// Every entry in the capability table is listed by `GET /api/methods` and callable at
+/// `POST /api/call/{name}`, with no per-method route code.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn capability_table_is_listed_and_callable_over_http() {
+    let srv = Server::start(None).await;
+    let h1 = client(ClientOptions::default());
+
+    let listed: Vec<Value> = h1.get_json(&srv.url("http", "/api/methods")).await.expect("methods");
+    let names: Vec<&str> = listed.iter().filter_map(|m| m["name"].as_str()).collect();
+    let table: Vec<&str> = rb_server::methods::METHODS.iter().map(|m| m.name).collect();
+    assert_eq!(names, table);
+    assert!(listed.iter().all(|m| m["safety"].is_string() && m["inputSchema"]["type"] == "object"), "{listed:?}");
+
+    for m in rb_server::methods::METHODS {
+        let params: serde_json::Map<String, Value> = m
+            .params
+            .iter()
+            .filter(|p| p.required)
+            .map(|p| (p.name.to_string(), serde_json::from_str(p.example).expect("example")))
+            .collect();
+        let resp = h1.post_json::<_, Value>(&srv.url("http", &format!("/api/call/{}", m.name)), &params).await;
+        match resp {
+            Ok(_) => {}
+            Err(rb_client::Error::Status { status, body }) => {
+                assert_ne!(status, 404, "{} not routed: {body}", m.name);
+                assert!(!body.contains("missing_param"), "{}: {body}", m.name);
+            }
+            Err(e) => panic!("{}: {e}", m.name),
+        }
+    }
+
+    let created: Value =
+        h1.post_json(&srv.url("http", "/api/call/users.create"), &serde_json::json!({"name": "Hedy"})).await.expect("call");
+    let user: User = h1
+        .get_json(&srv.url("http", "/api/users?pageSize=100"))
+        .await
+        .map(|p: Page<User>| p.items.into_iter().find(|u| u.name == "Hedy").expect("created through the table, listed by the route"))
+        .expect("users");
+    assert_eq!(Value::from(user.id), created["id"]);
+
+    let empty = h1.send(http::Method::POST, &srv.url("http", "/api/call/admin.traffic"), &[], None).await.expect("empty body");
+    assert_eq!(empty.status, 200);
+    let unknown = h1.post_json::<_, Value>(&srv.url("http", "/api/call/nope"), &serde_json::json!({})).await;
+    assert!(matches!(unknown, Err(rb_client::Error::Status { status: 404, .. })), "{unknown:?}");
+    srv.shutdown().await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn tls_negotiates_h2_by_alpn_and_falls_back_to_h1() {
     let (server_tls, client_tls) = tls_pair();
