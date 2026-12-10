@@ -36,6 +36,9 @@ cargo deny check             # dependency policy (cargo binstall cargo-deny)
 cd desktop && cargo test     # Rune headless view tests
 make web-test                # web: lint, types, unit tests + coverage gate, knip, build (bun)
 make web-e2e                 # web: Playwright + axe against rb serve --features web
+# Postgres/Valkey integration (skips unless RB_TEST_DATABASE_URL, RB_TEST_DATABASE_TLS_URL + RB_PG_CA,
+# RB_TEST_VALKEY_URL are set; CI's `integration` job sets them):
+cargo nextest run -p rb --features postgres,valkey --test e2e -E 'test(/postgres|valkey/)'
 ```
 
 After any change: `cargo c && cargo lint && cargo t`.
@@ -46,6 +49,7 @@ After any change: `cargo c && cargo lint && cargo t`.
 - `crates/rb-tokens` — HS256 tokens.
 - `crates/rb-tls` — rustls (ring) server/client configs, self-signed certs.
 - `crates/rb-server` — axum router (`api.rs`), serve loop (`serve.rs`), state/probes, traffic recorder, `UserStore`.
+- `crates/rb-db` — Postgres pool + TLS (`pg.rs`, feature `postgres`), golang-migrate-compatible migrations (`migrate.rs`, files in `sql/migrations`), `ValkeyCache` (`valkey.rs`, feature `valkey`). Features on `apps/rb`: `postgres`, `valkey`, `full`.
 - `crates/rb-client` — `HttpClient` (custom TCP+TLS connector, ALPN h2), `ws`, `loadgen`.
 - `crates/rb-tunnel` — TLS tunnel server/client: raw 1:1 and HTTP/2-multiplexed modes (`server.rs`, `client.rs`), target allowlist (`allow.rs`), stream path codec (`target.rs`), relay + idle timeout (`io.rs`).
 - `apps/rb` — CLI; one module per subcommand under `src/cmd/`.

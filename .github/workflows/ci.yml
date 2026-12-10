@@ -94,6 +94,65 @@ jobs:
           path: target/nextest/ci/junit.xml
           if-no-files-found: ignore
 
+  # The Postgres and Valkey backends against real servers: migrations up/down/up, PgUserStore,
+  # TLS to Postgres (self-signed cert from `rb cert`, trusted through RB_PG_CA) and ValkeyCache.
+  integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: rb
+          POSTGRES_PASSWORD: rb
+          POSTGRES_DB: rb
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U rb" --health-interval 2s --health-timeout 5s --health-retries 30
+      valkey:
+        image: valkey/valkey:8
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "valkey-cli ping" --health-interval 2s --health-timeout 5s --health-retries 30
+    env:
+      RB_TEST_DATABASE_URL: postgres://rb:rb@localhost:5432/rb?sslmode=disable
+      RB_TEST_DATABASE_TLS_URL: postgres://rb:rb@localhost:5432/rb?sslmode=require
+      RB_PG_CA: ${{ github.workspace }}/pgtls/cert.pem
+      RB_TEST_VALKEY_URL: redis://localhost:6379/0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: integration
+          cache-on-failure: true
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
+        with:
+          tool: cargo-nextest
+      - run: cargo build --locked --profile ci -p rb --features postgres,valkey
+      # The service starts without TLS: install a cert for `localhost` and turn ssl on (reload only).
+      - name: Enable TLS on Postgres
+        env:
+          PG: ${{ job.services.postgres.id }}
+        run: |
+          target/ci/rb cert --hosts localhost --out pgtls
+          docker cp pgtls/. "$PG":/var/lib/postgresql/tls
+          docker exec -u root "$PG" sh -c 'chown -R postgres:postgres /var/lib/postgresql/tls && chmod 600 /var/lib/postgresql/tls/key.pem'
+          docker exec -u postgres "$PG" psql -U rb -d rb \
+            -c "ALTER SYSTEM SET ssl_cert_file = '/var/lib/postgresql/tls/cert.pem'" \
+            -c "ALTER SYSTEM SET ssl_key_file = '/var/lib/postgresql/tls/key.pem'" \
+            -c "ALTER SYSTEM SET ssl = on" \
+            -c "SELECT pg_reload_conf()"
+          for _ in $(seq 20); do
+            [ "$(docker exec -u postgres "$PG" psql -U rb -d rb -Atc 'SHOW ssl')" = on ] && exit 0
+            sleep 0.5
+          done
+          echo "Postgres did not turn ssl on" >&2; docker logs "$PG" | tail -20; exit 1
+      - run: cargo nextest run --locked --cargo-profile ci --profile ci -p rb --features postgres,valkey --test e2e -E 'test(/postgres|valkey/)'
+
   # Release build of the CLI, uploaded so every commit has a runnable binary.
   build:
     runs-on: ubuntu-latest

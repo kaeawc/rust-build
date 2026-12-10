@@ -13,6 +13,7 @@ edit → check → test loop, locally and in CI.
 | `crates/rb-tokens` | HS256 JWT-compatible tokens on `ring` (alg pinned, exp/nbf with leeway, clock-injected). |
 | `crates/rb-tls` | rustls configs on the `ring` provider: server (optional mTLS), client (webpki roots / custom CA / insecure), self-signed dev certs. |
 | `crates/rb-server` | axum app + hyper-util serve loop: HTTP/1.1 and HTTP/2 (ALPN under TLS, h2c in plaintext), WebSockets (incl. RFC 8441 over h2), request ids, traffic stats, health/readiness probes, graceful drain. |
+| `crates/rb-db` | Storage backends behind features: Postgres (`postgres`: tokio-postgres + deadpool, TLS through rustls/ring) with golang-migrate-compatible migrations from `sql/migrations`, and a Valkey cache (`valkey`). |
 | `crates/rb-client` | Pooled HTTP/1.1 + HTTP/2 client whose connector does TCP + rustls itself, WebSocket client (`ws://`/`wss://`), load-generation engine with live snapshots. |
 | `crates/rb-tunnel` | stunnel-style TLS tunnel: server terminates TLS → TCP upstream; client accepts TCP → TLS to the server. HTTP/2 multiplexing (one TLS connection, an extended-CONNECT stream per TCP connection) with fallback to 1:1, per-stream targets checked against an allowlist, SNI routing, idle timeouts/keepalives, mTLS in every mode, `rb_tunnel_*` metrics. |
 | `crates/rb-web` | Serves the web UI from inside the binary (feature `web`): precompressed `.br`/`.gz`, SHA-256 ETags, immutable hashed assets, SPA fallback, CSP. |
@@ -88,6 +89,28 @@ make types        # regenerate web/src/api/gen from the Rust DTOs (CI fails on d
   Makefile targets and `rb-web` in the root `Cargo.toml`. The `ts` features and
   `cfg_attr(feature = "ts", …)` lines are inert; `rg 'feature = "ts"'` finds them.
 
+### Postgres and Valkey
+
+Off by default. Build with `--features postgres`, `valkey`, or `full` (everything: `otel`,
+`postgres`, `valkey`, `web`; what releases and the Docker image ship).
+
+```bash
+export DATABASE_URL='postgres://user:pass@localhost:5432/app?sslmode=disable'
+export VALKEY_URL='redis://localhost:6379'
+cargo run -p rb --features postgres -- migrate status   # also: up, up-one, down, force <v|none>
+cargo run -p rb --features full -- serve --migrate      # apply pending migrations, then serve
+```
+
+- `DATABASE_URL` (`--database-url`) moves users and jobs into Postgres; `sslmode` is `disable`,
+  `prefer` (default) or `require`, verified against webpki roots plus the PEM file in `RB_PG_CA`.
+- `VALKEY_URL` (`--valkey-url`) moves the response cache into Valkey (`rediss://` for TLS).
+- `--migrate` (`RB_MIGRATE_ON_BOOT`) applies pending migrations at boot. Migrations share
+  golang-migrate's `schema_migrations` table and advisory lock, so the Go and Rust tools can
+  migrate the same database.
+- Integration tests run against real servers when `RB_TEST_DATABASE_URL`,
+  `RB_TEST_DATABASE_TLS_URL` (+ `RB_PG_CA`) and `RB_TEST_VALKEY_URL` are set, and skip otherwise:
+  `cargo nextest run -p rb --features postgres,valkey --test e2e -E 'test(/postgres|valkey/)'`.
+
 ### API
 
 | Route | |
@@ -145,7 +168,7 @@ What makes it fast, and why:
   across git worktrees and clones.
 
 CI (`.github/workflows/ci.yml`): `fmt` (no compile, no cache) · `lint` (clippy, check-mode cache)
-· `test` (nextest, JUnit) · `build` (release `rb` artifact), each with its own
+· `test` (nextest, JUnit) · `integration` (Postgres 17 + Valkey 8 services, TLS to Postgres) · `build` (release `rb` artifact), each with its own
 [rust-cache](https://github.com/Swatinem/rust-cache) key saved only from `main`, `--locked`,
 `CARGO_INCREMENTAL=0`, debuginfo-free `ci` profile, prebuilt tools via `taiki-e/install-action`,
 and superseded runs cancelled. The desktop workflow builds nightly on macOS, Linux and Windows, and only
@@ -165,8 +188,7 @@ when something it depends on changed since the last successful nightly (or on de
 | `internal/clock`, `idgen`, `random`, `retry`, `circuitbreaker`, `ratelimit`, `kv`, `eventbus`, `paginator`, `tokens` | `rb-core` modules, `rb-tokens` |
 | — | `rb-tls`, `rb-tunnel`, HTTP/2, `wss://`, mTLS |
 
-Not ported (yet): Postgres/Valkey backends, migrations, River jobs, the web SPA. The server's
-`UserStore` trait is the seam for a real database.
+Not ported (yet): River jobs, the web SPA.
 
 ## Releases
 
