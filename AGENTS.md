@@ -17,6 +17,10 @@ Rust port of golang-build: API server, CLI clients, TLS tunnel, and a Rune deskt
   never real waits.
 - Keep integration tests in `apps/rb/tests/e2e.rs` (one binary). Prefer unit tests in-module.
 - Doctests are disabled; don't rely on them for coverage.
+- Rust line coverage has a floor (`COVERAGE_FLOOR` in the `Makefile`, enforced by the CI
+  `coverage` job): raise the floor with coverage, never lower it. Locally: `make coverage`, or
+  `cargo llvm-cov nextest --workspace --summary-only` (needs `cargo-llvm-cov` and the
+  `llvm-tools-preview` component).
 - Web: schedule through `Timer` (`web/src/lib/timer.ts`), never bare `setTimeout`; pages take the
   `ApiClient` interface, and tests use `test/fakes` instead of mocking libraries. After changing a
   serialized DTO, run `make types` and commit `web/src/api/gen`. Add shadcn components with
@@ -30,6 +34,7 @@ Rust port of golang-build: API server, CLI clients, TLS tunnel, and a Rune deskt
 ```bash
 cargo c                      # check --all-targets
 cargo t                      # nextest run (or: cargo test)
+make coverage                # line coverage; fails below the floor
 cargo lint                   # clippy --all-targets -D warnings
 cargo fmt --all
 cargo deny check             # dependency policy (cargo binstall cargo-deny)

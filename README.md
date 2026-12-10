@@ -145,7 +145,9 @@ What makes it fast, and why:
   across git worktrees and clones.
 
 CI (`.github/workflows/ci.yml`): `fmt` (no compile, no cache) · `lint` (clippy, check-mode cache)
-· `test` (nextest, JUnit) · `build` (release `rb` artifact), each with its own
+· `test` (nextest, JUnit) · `coverage` (`cargo llvm-cov nextest`, fails below the line-coverage
+floor `COVERAGE_FLOOR` in the `Makefile`, which only ever rises; `lcov.info` artifact) · `build`
+(release `rb` artifact), each with its own
 [rust-cache](https://github.com/Swatinem/rust-cache) key saved only from `main`, `--locked`,
 `CARGO_INCREMENTAL=0`, debuginfo-free `ci` profile, prebuilt tools via `taiki-e/install-action`,
 and superseded runs cancelled. The desktop workflow builds nightly on macOS, Linux and Windows, and only

@@ -1,11 +1,19 @@
 # Fast paths for the inner loop. Everything is plain cargo underneath.
-.PHONY: check test lint fmt deny ci watch run serve serve-tls desktop desktop-test desktop-snap dist docker docker-dev tools web web-dev web-test web-e2e serve-web types release
+.PHONY: check test coverage lint fmt deny ci watch run serve serve-tls desktop desktop-test desktop-snap dist docker docker-dev tools web web-dev web-test web-e2e serve-web types release
 
 check:            ## type-check everything (no codegen, no link): the inner loop
 	cargo check --all-targets
 
 test:             ## run tests with nextest (falls back to cargo test)
 	@command -v cargo-nextest >/dev/null && cargo nextest run || cargo test
+
+# Line-coverage floor: a ratchet. Raise it when coverage rises, never lower it.
+COVERAGE_FLOOR := 79
+
+coverage:         ## line coverage under nextest; fails below COVERAGE_FLOOR, writes lcov.info
+	cargo llvm-cov nextest --locked --workspace --cargo-profile ci --profile ci \
+		--lcov --output-path lcov.info --fail-under-lines $(COVERAGE_FLOOR)
+	cargo llvm-cov report --profile ci --summary-only
 
 lint:
 	cargo clippy --all-targets -- -D warnings
@@ -71,4 +79,4 @@ docker-dev:       ## quick local image (release profile, incremental)
 
 tools:            ## optional dev tools, as prebuilt binaries
 	@command -v cargo-binstall >/dev/null || curl -L --proto '=https' --tlsv1.2 -sSf https://raw.githubusercontent.com/cargo-bins/cargo-binstall/main/install-from-binstall-release.sh | bash
-	cargo binstall -y cargo-nextest bacon sccache cargo-deny
+	cargo binstall -y cargo-nextest bacon sccache cargo-deny cargo-llvm-cov
