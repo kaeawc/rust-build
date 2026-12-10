@@ -1,0 +1,214 @@
+#!/usr/bin/env bash
+# The pre-push gate: CI's own commands, fastest first, only the ones your change can affect,
+# stopping at the first failure. Usage: scripts/check.sh [--quick] [--all] [--plan]
+#   --quick  fmt, host clippy and tests only (still change-aware)
+#   --all    every step, whatever changed (what `make ci` runs)
+#   --plan   print the steps it would run, run nothing
+# Changed files: everything since the merge-base with $CHECK_BASE (default origin/main), plus
+# uncommitted and untracked files. A docs-only change runs nothing. Each step prints a whole
+# "start" line before it runs (a hung step is named) and its wall time after; a failure prints the
+# step's output and a one-line `rerun:` command. Installed as the pre-push hook by
+# scripts/install-hooks.sh; skip it once with `git push --no-verify`.
+# Portable to macOS's bash 3.2: no associative arrays, no mapfile.
+set -euo pipefail
+
+# Steps in run order: cheapest first, so the common failure (formatting) costs seconds.
+ALL_STEPS="fmt fmt-desktop script-tests deny clippy clippy-all-features types test web desktop-clippy desktop-test"
+QUICK_STEPS="fmt fmt-desktop clippy test"
+
+# The exact command for a step: CI's, so passing here means passing there.
+step_cmd() {
+  case "$1" in
+    fmt) echo "cargo fmt --all --check" ;;
+    # rustfmt directly (not cargo fmt) so the desktop workspace's Rune git dep isn't fetched.
+    fmt-desktop) echo "rustfmt --check --edition 2024 desktop/src/main.rs" ;;
+    script-tests) echo "bash scripts/check_test.sh" ;;
+    deny) echo "cargo deny --locked check" ;;
+    clippy) echo "cargo clippy --locked --all-targets --profile ci -- -D warnings" ;;
+    clippy-all-features) echo "cargo clippy --locked --all-targets --all-features --profile ci -- -D warnings" ;;
+    types) echo "make types-check" ;;
+    test)
+      if command -v cargo-nextest >/dev/null 2>&1; then
+        echo "cargo nextest run --locked --cargo-profile ci --profile ci"
+      else
+        echo "cargo test --locked --profile ci"
+      fi ;;
+    web) echo "make web-test" ;;
+    desktop-clippy) echo "cd desktop && cargo clippy --all-targets --profile ci -- -D warnings" ;;
+    desktop-test) echo "cd desktop && cargo test --profile ci" ;;
+    *) echo "unknown step: $1" >&2; return 2 ;;
+  esac
+}
+
+# Why a step can't run here (a missing optional tool), or nothing when it can.
+step_missing() {
+  case "$1" in
+    deny) command -v cargo-deny >/dev/null 2>&1 || echo "cargo-deny not installed: make tools" ;;
+    web) command -v bun >/dev/null 2>&1 || echo "bun not installed" ;;
+  esac
+  return 0
+}
+
+# Files that differ from the base: committed since the merge-base, uncommitted, untracked.
+# CHECK_CHANGED (newline-separated paths, may be empty) replaces the git query, for tests.
+changed_files() {
+  if [[ -n "${CHECK_CHANGED+x}" ]]; then
+    printf '%s\n' "$CHECK_CHANGED"
+    return 0
+  fi
+  local base mb
+  base="${CHECK_BASE:-origin/main}"
+  if ! mb="$(git merge-base HEAD "$base" 2>/dev/null)"; then
+    echo "check: no merge-base with $base; checking everything" >&2
+    echo "*"
+    return 0
+  fi
+  {
+    git diff --name-only "$mb" HEAD
+    git diff --name-only HEAD
+    git ls-files --others --exclude-standard
+  } | sort -u
+}
+
+# The steps to run, one per line, for MODE (normal|quick|all) and the changed paths on stdin.
+plan_steps() {
+  local mode="$1" path rust=0 desktop=0 deny=0 types=0 web=0 self=0 all=0 steps step
+  while IFS= read -r path; do
+    case "$path" in
+      "") ;;
+      "*") all=1 ;;
+      desktop/*) desktop=1 ;;
+      web/*) web=1 ;;
+      crates/rb-server/* | crates/rb-core/* | crates/rb-tokens/*) rust=1; types=1 ;;
+      Cargo.toml | Cargo.lock) rust=1; deny=1; types=1 ;;
+      crates/*/Cargo.toml | apps/*/Cargo.toml) rust=1; deny=1 ;;
+      crates/* | apps/*) rust=1 ;;
+      deny.toml) deny=1 ;;
+      rust-toolchain.toml | rustfmt.toml | clippy.toml | .cargo/* | .config/nextest.toml) rust=1 ;;
+      *.rs) rust=1 ;;
+      scripts/check.sh | scripts/check_test.sh | scripts/install-hooks.sh | .githooks/*) self=1 ;;
+    esac
+  done
+  [[ "$mode" == all ]] && all=1
+  steps="$ALL_STEPS"
+  [[ "$mode" == quick ]] && steps="$QUICK_STEPS"
+  for step in $steps; do
+    if [[ "$all" == 1 ]]; then echo "$step"; continue; fi
+    case "$step" in
+      fmt | clippy | clippy-all-features | test) [[ "$rust" == 1 ]] && echo "$step" ;;
+      fmt-desktop) [[ "$rust" == 1 || "$desktop" == 1 ]] && echo "$step" ;;
+      script-tests) [[ "$self" == 1 ]] && echo "$step" ;;
+      deny) [[ "$deny" == 1 ]] && echo "$step" ;;
+      types) [[ "$types" == 1 ]] && echo "$step" ;;
+      web) [[ "$web" == 1 ]] && echo "$step" ;;
+      desktop-clippy | desktop-test) [[ "$desktop" == 1 ]] && echo "$step" ;;
+    esac
+  done
+  return 0
+}
+
+now_ms() {
+  if [[ -n "${EPOCHREALTIME:-}" ]]; then
+    local us="${EPOCHREALTIME/[.,]/}"
+    echo $((10#$us / 1000))
+  else
+    echo $(($(date +%s) * 1000))
+  fi
+}
+
+# 1234 -> 1.2s; 125000 -> 2m05s.
+fmt_ms() {
+  local ms="$1"
+  if ((ms >= 60000)); then
+    printf '%dm%02ds' $((ms / 60000)) $((ms % 60000 / 1000))
+  else
+    printf '%d.%ds' $((ms / 1000)) $((ms % 1000 / 100))
+  fi
+}
+
+# The line after a step: "check: clippy ok 12.3s".
+timing_line() {
+  echo "check: $1 $2 $(fmt_ms "$3")"
+}
+
+# "ms step" lines on stdin -> "check: slowest: test 41.2s, clippy 12.0s, fmt 0.4s" (top 3).
+slowest_summary() {
+  local out="" ms step
+  while read -r ms step; do
+    [[ -z "$step" ]] && continue
+    out="${out:+$out, }$step $(fmt_ms "$ms")"
+  done < <(sort -rn | head -n 3)
+  [[ -n "$out" ]] && echo "check: slowest: $out"
+  return 0
+}
+
+# Run one step with its output captured; on failure print the output and how to rerun it.
+run_step() {
+  local step="$1" cmd start rc=0 log elapsed
+  cmd="$(step_cmd "$step")"
+  echo "check: $step ... start"
+  log="$(mktemp)"
+  start="$(now_ms)"
+  bash -c "$cmd" >"$log" 2>&1 || rc=$?
+  elapsed=$(($(now_ms) - start))
+  if [[ "$rc" == 0 ]]; then
+    timing_line "$step" ok "$elapsed"
+  else
+    cat "$log"
+    timing_line "$step" FAILED "$elapsed"
+    echo "rerun: $cmd"
+  fi
+  rm -f "$log"
+  TIMINGS="${TIMINGS}${elapsed} ${step}"$'\n'
+  return "$rc"
+}
+
+# Run the planned steps in order, stopping at the first failure.
+run_plan() {
+  local plan="$1" step why rc=0 start
+  TIMINGS=""
+  if [[ -z "$plan" ]]; then
+    echo "check: nothing to check (no file this gate covers changed)"
+    return 0
+  fi
+  start="$(now_ms)"
+  for step in $plan; do
+    why="$(step_missing "$step")"
+    if [[ -n "$why" ]]; then
+      echo "check: $step skipped ($why)"
+      continue
+    fi
+    run_step "$step" || { rc=$?; break; }
+  done
+  printf '%s' "$TIMINGS" | slowest_summary
+  if [[ "$rc" == 0 ]]; then
+    timing_line all ok $(($(now_ms) - start))
+  fi
+  return "$rc"
+}
+
+main() {
+  local mode=normal plan_only=0 arg plan
+  for arg in "$@"; do
+    case "$arg" in
+      --quick | --all)
+        [[ "$mode" == normal ]] || { echo "check: --quick and --all exclude each other" >&2; return 2; }
+        mode="${arg#--}" ;;
+      --plan) plan_only=1 ;;
+      -h | --help) sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'; return 0 ;;
+      *) echo "check: unknown argument: $arg (try --help)" >&2; return 2 ;;
+    esac
+  done
+  cd "$(git rev-parse --show-toplevel)"
+  plan="$(changed_files | plan_steps "$mode")"
+  if [[ "$plan_only" == 1 ]]; then
+    [[ -n "$plan" ]] && echo "$plan"
+    return 0
+  fi
+  run_plan "$plan"
+}
+
+# Sourced by scripts/check_test.sh for its functions; run directly, it checks.
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+  main "$@"
+fi

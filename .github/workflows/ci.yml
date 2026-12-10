@@ -36,6 +36,8 @@ jobs:
       - run: cargo fmt --all --check
       # rustfmt directly (not `cargo fmt`) so the desktop workspace's Rune git dep isn't fetched.
       - run: rustfmt --check --edition 2024 desktop/src/main.rs
+      # The pre-push gate's own tests (scripts/check.sh): bash only, no compile.
+      - run: bash scripts/check_test.sh
 
   # Clippy runs in check mode (metadata only, no codegen or linking) with its own cache.
   lint:
