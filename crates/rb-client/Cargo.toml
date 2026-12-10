@@ -14,7 +14,7 @@ doctest = false
 workspace = true
 
 [features]
-otel = ["rb-telemetry/otel"]
+otel = ["rb-telemetry/otel"] # strip-line:telemetry
 
 [dependencies]
 bytes.workspace = true

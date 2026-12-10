@@ -1,9 +1,21 @@
 [workspace]
 resolver = "3"
-members = ["crates/*", "apps/rb"]
+members = [
+    "crates/*",
+    "apps/rb", # strip-line:cli
+    "xtask",
+]
+# `cargo xtask` (strip, …) is a member but not a default one: `cargo check`/`test`/`clippy` without
+# `--workspace` never build it. CI passes `--workspace`.
+default-members = [
+    "crates/*",
+    "apps/rb", # strip-line:cli
+]
+# strip-begin:desktop
 # The Rune desktop app is its own workspace: it pulls a ~170 MB git dependency and a GPU stack.
 # Keeping it out means `cargo check`/`test` here never fetch, resolve or feature-unify it.
 exclude = ["desktop"]
+# strip-end:desktop
 
 [workspace.package]
 version = "0.1.0"
@@ -19,13 +31,13 @@ publish = false
 rb-core = { path = "crates/rb-core" }
 rb-tokens = { path = "crates/rb-tokens" }
 rb-tls = { path = "crates/rb-tls" }
-rb-server = { path = "crates/rb-server" }
-rb-client = { path = "crates/rb-client" }
-rb-tunnel = { path = "crates/rb-tunnel" }
+rb-server = { path = "crates/rb-server" } # strip-line:server
+rb-client = { path = "crates/rb-client" } # strip-line:client
+rb-tunnel = { path = "crates/rb-tunnel" } # strip-line:tunnel
 rb-telemetry = { path = "crates/rb-telemetry" }
-rb-db = { path = "crates/rb-db" }
-rb-jobs = { path = "crates/rb-jobs" }
-rb-web = { path = "crates/rb-web" }
+rb-db = { path = "crates/rb-db" } # strip-line:db
+rb-jobs = { path = "crates/rb-jobs" } # strip-line:jobs
+rb-web = { path = "crates/rb-web" } # strip-line:web
 
 anyhow = "1"
 axum = { version = "0.8", default-features = false, features = ["http1", "http2", "json", "query", "tokio", "ws", "matched-path"] }
@@ -54,22 +66,28 @@ tower-http = { version = "0.7", default-features = false, features = ["catch-pan
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "env-filter", "ansi", "std", "json", "registry"] }
 prometheus-client = "0.26"
+# strip-begin:db
 # Database backends: only compiled with the `postgres` / `valkey` features.
 tokio-postgres = { version = "0.7.18", default-features = false, features = ["runtime", "with-serde_json-1"] }
 deadpool-postgres = { version = "0.15.0", default-features = false, features = ["rt_tokio_1"] }
 crc32fast = "1"
 # TLS via rustls with no provider feature: rb-db installs ring as the process default.
 redis = { version = "1.8.2", default-features = false, features = ["tokio-rustls-comp", "connection-manager"] }
+# strip-end:db
+# strip-begin:telemetry
 # OpenTelemetry: only compiled with the `otel` feature (OTLP over HTTP via hyper; no tonic, no reqwest).
 opentelemetry = { version = "0.33", default-features = false, features = ["trace"] }
 opentelemetry_sdk = { version = "0.33", default-features = false, features = ["trace", "rt-tokio", "experimental_trace_batch_span_processor_with_async_runtime"] }
 opentelemetry-otlp = { version = "0.33", default-features = false, features = ["http-proto", "hyper-client", "trace"] }
 opentelemetry-http = { version = "0.33", default-features = false }
 tracing-opentelemetry = { version = "0.34", default-features = false }
+# strip-end:telemetry
 webpki-roots = "1"
+# strip-begin:web
 # Web UI: `web/dist` embedded in the binary (feature `web`). include_dir depends only on
 # proc-macro2/quote; rust-embed would pull sha2 0.11 and duplicate digest.
 include_dir = { version = "0.7", default-features = false }
+# strip-end:web
 # Rust → TypeScript types for web/src/api/gen (feature `ts`, only for `make types`).
 ts-rs = { version = "12", default-features = false, features = ["serde-compat"] }
 

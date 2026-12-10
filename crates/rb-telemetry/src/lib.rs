@@ -60,11 +60,15 @@ pub enum Error {
 
 /// Flushes and shuts down exporters when dropped. Keep it alive for the life of `main`.
 #[must_use = "dropping the guard shuts telemetry down"]
+// strip-begin:telemetry
 pub struct Guard {
     #[cfg(feature = "otel")]
     provider: Option<opentelemetry_sdk::trace::SdkTracerProvider>,
 }
+// strip-end:telemetry
+// strip-alt:telemetry | pub struct Guard {}
 
+// strip-begin:telemetry
 impl Drop for Guard {
     fn drop(&mut self) {
         #[cfg(feature = "otel")]
@@ -74,8 +78,11 @@ impl Drop for Guard {
     }
 }
 
+// strip-end:telemetry
+
 /// Whether this build can export traces.
-pub const OTEL_ENABLED: bool = cfg!(feature = "otel");
+// strip-alt:telemetry | pub const OTEL_ENABLED: bool = false;
+pub const OTEL_ENABLED: bool = cfg!(feature = "otel"); // strip-line:telemetry
 
 /// Installs the global subscriber. Call once, early in `main`. With an OTLP endpoint it must run
 /// inside a tokio runtime: spans are exported on it.
@@ -96,6 +103,7 @@ pub fn init(cfg: &Config) -> Result<Guard, Error> {
     // `--log warn` doesn't also drop spans.
     let registry = tracing_subscriber::registry().with(fmt.with_filter(filter));
 
+    // strip-begin:telemetry
     #[cfg(feature = "otel")]
     {
         let (layer, provider) = match &cfg.otlp_endpoint {
@@ -109,7 +117,8 @@ pub fn init(cfg: &Config) -> Result<Guard, Error> {
         Ok(Guard { provider })
     }
 
-    #[cfg(not(feature = "otel"))]
+    // strip-end:telemetry
+    #[cfg(not(feature = "otel"))] // strip-line:telemetry
     {
         registry.try_init().map_err(|e| Error::Subscriber(e.to_string()))?;
         if cfg.otlp_endpoint.is_some() {
@@ -121,6 +130,7 @@ pub fn init(cfg: &Config) -> Result<Guard, Error> {
 
 use tracing_subscriber::Layer as _;
 
+// strip-begin:telemetry
 #[cfg(feature = "otel")]
 mod otel {
     use super::Error;
@@ -159,6 +169,7 @@ mod otel {
     }
 }
 
+// strip-end:telemetry
 #[cfg(test)]
 mod tests {
     use super::*;

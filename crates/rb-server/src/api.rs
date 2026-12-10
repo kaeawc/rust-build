@@ -216,11 +216,13 @@ async fn create_user(State(s): State<AppState>, Json(new): Json<NewUser>) -> Res
         return Err(ApiError::bad_request("name must be 1-100 characters"));
     }
     let user = s.0.store.create(NewUser { name: name.to_string() }).await.map_err(|e| ApiError::internal(e.0))?;
+    // strip-begin:jobs
     if let Some(jobs) = &s.0.jobs
         && let Err(e) = jobs.insert(&crate::UserCreated { user_id: user.id, name: user.name.clone() }).await
     {
         tracing::warn!(error = %e, user_id = user.id, "enqueueing user_created failed");
     }
+    // strip-end:jobs
     // Any write invalidates every cached page.
     if let Err(e) = s.0.cache.incr(USERS_GEN).await {
         tracing::warn!(error = %e, "cache invalidation failed");

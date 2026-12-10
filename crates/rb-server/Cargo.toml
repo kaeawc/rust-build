@@ -14,9 +14,14 @@ doctest = false
 workspace = true
 
 [features]
-otel = ["rb-telemetry/otel"]
-postgres = ["rb-db/postgres", "rb-jobs/postgres"]
+otel = ["rb-telemetry/otel"] # strip-line:telemetry
+# strip-begin:db
+postgres = [
+    "rb-db/postgres",
+    "rb-jobs/postgres", # strip-line:jobs
+]
 valkey = ["rb-db/valkey"]
+# strip-end:db
 # TypeScript bindings for the web UI's API types (`make types`); never part of a normal build.
 ts = ["dep:ts-rs", "rb-core/ts", "rb-tokens/ts"]
 
@@ -27,8 +32,8 @@ http.workspace = true
 hyper.workspace = true
 hyper-util.workspace = true
 rb-core.workspace = true
-rb-db.workspace = true
-rb-jobs.workspace = true
+rb-db.workspace = true # strip-line:db
+rb-jobs.workspace = true # strip-line:jobs
 rb-telemetry.workspace = true
 rb-tls.workspace = true
 rb-tokens.workspace = true

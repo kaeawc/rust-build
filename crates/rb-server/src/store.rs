@@ -67,6 +67,7 @@ impl UserStore for MemoryStore {
         Box::pin(std::future::ready(Ok(())))
     }
 }
+// strip-begin:db
 
 /// Users in Postgres (feature `postgres`), mirroring the sqlc queries in `sql/queries/users.sql`.
 #[cfg(feature = "postgres")]
@@ -109,3 +110,4 @@ impl UserStore for PgUserStore {
         Box::pin(async move { rb_db::pg::ping(&self.0).await.map_err(|e| StoreError(e.to_string())) })
     }
 }
+// strip-end:db

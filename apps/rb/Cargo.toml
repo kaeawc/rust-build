@@ -12,16 +12,35 @@ name = "rb"
 path = "src/main.rs"
 
 [features]
+# strip-begin:telemetry
 # OpenTelemetry trace export + propagation (`--otlp-endpoint`).
-otel = ["rb-telemetry/otel", "rb-server/otel", "rb-client/otel"]
+otel = [
+    "rb-telemetry/otel",
+    "rb-server/otel", # strip-line:server
+    "rb-client/otel",
+]
+# strip-end:telemetry
+# strip-begin:db
 # Postgres user store, migrations and job store (`--database-url`).
-postgres = ["rb-db/postgres", "rb-jobs/postgres", "rb-server/postgres"]
+postgres = [
+    "rb-db/postgres",
+    "rb-jobs/postgres", # strip-line:jobs
+    "rb-server/postgres",
+]
 # Valkey response cache (`--valkey-url`).
 valkey = ["rb-db/valkey", "rb-server/valkey"]
+# strip-end:db
+# strip-begin:web
 # The web UI embedded in the binary, served by `rb serve` (build it first: `make web`).
 web = ["dep:rb-web"]
+# strip-end:web
 # Everything (what releases and the Docker image ship).
-full = ["otel", "postgres", "valkey", "web"]
+full = [
+    "otel", # strip-line:telemetry
+    "postgres", # strip-line:db
+    "valkey", # strip-line:db
+    "web", # strip-line:web
+]
 
 [lints]
 workspace = true
@@ -34,19 +53,21 @@ futures-util.workspace = true
 http.workspace = true
 rb-client.workspace = true
 rb-core.workspace = true
-rb-db.workspace = true
-rb-jobs.workspace = true
-rb-server.workspace = true
+rb-db.workspace = true # strip-line:db
+rb-jobs.workspace = true # strip-line:jobs
+rb-server.workspace = true # strip-line:server
 rb-tls.workspace = true
 rb-tokens.workspace = true
 rb-telemetry.workspace = true
-rb-tunnel.workspace = true
-rb-web = { workspace = true, optional = true }
+rb-tunnel.workspace = true # strip-line:tunnel
+rb-web = { workspace = true, optional = true } # strip-line:web
 ring.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 
+# strip-begin:server
 [dev-dependencies]
 # The e2e suite mounts a stand-in fallback router (what `--features web` mounts).
 axum.workspace = true
+# strip-end:server

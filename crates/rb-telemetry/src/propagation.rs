@@ -4,6 +4,7 @@
 
 use http::HeaderMap;
 
+// strip-begin:telemetry
 /// Parents `span` on the trace context carried by `headers`, if any.
 #[cfg(feature = "otel")]
 pub fn extract(span: &tracing::Span, headers: &HeaderMap) {
@@ -20,8 +21,9 @@ pub fn inject(headers: &mut HeaderMap) {
     opentelemetry::global::get_text_map_propagator(|p| p.inject_context(&cx, &mut opentelemetry_http::HeaderInjector(headers)));
 }
 
-#[cfg(not(feature = "otel"))]
+// strip-end:telemetry
+#[cfg(not(feature = "otel"))] // strip-line:telemetry
 pub fn extract(_span: &tracing::Span, _headers: &HeaderMap) {}
 
-#[cfg(not(feature = "otel"))]
+#[cfg(not(feature = "otel"))] // strip-line:telemetry
 pub fn inject(_headers: &mut HeaderMap) {}

@@ -13,20 +13,21 @@ git fetch -q origin main --tags
 if git rev-parse -q --verify "refs/tags/v$new" >/dev/null; then echo "v$new exists (tags are immutable)" >&2; exit 1; fi
 
 perl -0pi -e 's/(\[workspace\.package\]\nversion = )"[^"]*"/${1}"'"$new"'"/' Cargo.toml
-perl -0pi -e 's/(\[package\][^\[]*?\nversion = )"[^"]*"/${1}"'"$new"'"/' desktop/Cargo.toml
-for f in Cargo.toml desktop/Cargo.toml; do
+perl -0pi -e 's/(\[package\][^\[]*?\nversion = )"[^"]*"/${1}"'"$new"'"/' desktop/Cargo.toml # strip-line:desktop
+# strip-alt:desktop | for f in Cargo.toml; do
+for f in Cargo.toml desktop/Cargo.toml; do # strip-line:desktop
   got=$(python3 -c 'import sys,tomllib; d=tomllib.load(open(sys.argv[1],"rb")); print(d.get("workspace",{}).get("package",{}).get("version") or d["package"]["version"])' "$f")
   [[ "$got" == "$new" ]] || { echo "failed to bump $f (got $got)" >&2; exit 1; }
 done
 # Refresh both lockfiles (workspace and path-crate versions) without upgrading anything.
 cargo metadata --format-version 1 >/dev/null
-(cd desktop && cargo metadata --format-version 1 >/dev/null)
+(cd desktop && cargo metadata --format-version 1 >/dev/null) # strip-line:desktop
 if [[ -f CHANGELOG.md ]] && grep -q '^## \[Unreleased\]' CHANGELOG.md; then
   perl -0pi -e 's/^## \[Unreleased\]\n/## [Unreleased]\n\n## ['"$new"'] - '"$(date -u +%F)"'\n/m' CHANGELOG.md
 fi
 
 cargo c && cargo lint && cargo t
-(cd desktop && cargo check --locked)
+(cd desktop && cargo check --locked) # strip-line:desktop
 
 git commit -qam "Release v$new"
 git tag -a "v$new" -m "rust-build v$new"
