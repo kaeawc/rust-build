@@ -17,6 +17,9 @@ Rust port of golang-build: API server, CLI clients, TLS tunnel, and a Rune deskt
   never real waits.
 - Keep integration tests in `apps/rb/tests/e2e.rs` (one binary). Prefer unit tests in-module.
 - Doctests are disabled; don't rely on them for coverage.
+- No `unsafe` outside the crates in "Unsafe boundaries" below; the workspace forbids it. A new
+  boundary crate follows `docs/unsafe-boundaries.md` and is listed there in the same PR
+  (`scripts/check-unsafe.sh`, CI `fmt` job, enforces both).
 - Web: schedule through `Timer` (`web/src/lib/timer.ts`), never bare `setTimeout`; pages take the
   `ApiClient` interface, and tests use `test/fakes` instead of mocking libraries. After changing a
   serialized DTO, run `make types` and commit `web/src/api/gen`. Add shadcn components with
@@ -33,12 +36,21 @@ cargo t                      # nextest run (or: cargo test)
 cargo lint                   # clippy --all-targets -D warnings
 cargo fmt --all
 cargo deny check             # dependency policy (cargo binstall cargo-deny)
+scripts/check-unsafe.sh      # unsafe only in listed boundary crates, with SAFETY lints
 cd desktop && cargo test     # Rune headless view tests
 make web-test                # web: lint, types, unit tests + coverage gate, knip, build (bun)
 make web-e2e                 # web: Playwright + axe against rb serve --features web
 ```
 
 After any change: `cargo c && cargo lint && cargo t`.
+
+## Unsafe boundaries
+
+The only paths allowed to use `unsafe`. Each must set the boundary lints (`// SAFETY:` on every
+block) and run its tests under Miri (`.github/workflows/miri.yml`). Keep them thin: logic stays in
+safe crates.
+
+- `crates/rb-boundary-example` — template example: a `MaybeUninit` byte ring buffer.
 
 ## Map
 

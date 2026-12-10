@@ -1,0 +1,42 @@
+name: Miri
+
+# Undefined-behaviour checks for the unsafe boundary crates (AGENTS.md, docs/unsafe-boundaries.md):
+# when one changes, and nightly to catch new Miri checks. Add a new boundary crate to `paths` and `-p`.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "crates/rb-boundary-example/**"
+      - ".github/workflows/miri.yml"
+  pull_request:
+    paths:
+      - "crates/rb-boundary-example/**"
+      - ".github/workflows/miri.yml"
+  schedule:
+    - cron: "17 4 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: miri-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  CARGO_NET_RETRY: 10
+  RUSTUP_MAX_RETRIES: 10
+
+jobs:
+  miri:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install nightly --profile minimal --component miri,rust-src
+      - run: cargo +nightly miri setup
+      - run: cargo +nightly miri test --locked -p rb-boundary-example
