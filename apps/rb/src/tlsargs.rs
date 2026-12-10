@@ -38,6 +38,7 @@ impl ClientTls {
         Ok(rb_tls::ClientOptions { trust, alpn: Vec::new(), identity })
     }
 }
+// strip-begin:server
 
 /// Where a server's certificate comes from.
 #[derive(Args, Clone, Debug, Default)]
@@ -57,10 +58,12 @@ pub struct ServerTls {
 }
 
 impl ServerTls {
+    // strip-begin:tunnel
     pub fn enabled(&self) -> bool {
         self.cert.is_some() || self.self_signed.is_some()
     }
 
+    // strip-end:tunnel
     /// Builds a server config, or `None` when no TLS flags were given.
     pub fn config(&self, alpn: &[&[u8]]) -> anyhow::Result<Option<std::sync::Arc<rb_tls::rustls::ServerConfig>>> {
         let identity = match (&self.cert, &self.key, &self.self_signed) {
@@ -89,3 +92,4 @@ impl ServerTls {
         })
     }
 }
+// strip-end:server

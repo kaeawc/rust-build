@@ -1,16 +1,16 @@
 pub mod admin;
 pub mod cert;
-pub mod devup;
-pub mod env;
+pub mod devup; // strip-line:server
+pub mod env; // strip-line:server
 pub mod get;
 pub mod inspect;
-pub mod jobs;
+pub mod jobs; // strip-line:jobs
 pub mod loadgen;
-pub mod migrate;
+pub mod migrate; // strip-line:db
 pub mod scaffold;
-pub mod serve;
+pub mod serve; // strip-line:server
 pub mod token;
-pub mod tunnel;
+pub mod tunnel; // strip-line:tunnel
 pub mod ws;
 
 use std::path::Path;

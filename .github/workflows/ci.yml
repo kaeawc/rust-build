@@ -34,8 +34,10 @@ jobs:
           persist-credentials: false
       - run: rustup show active-toolchain || rustup toolchain install
       - run: cargo fmt --all --check
+      # strip-begin:desktop
       # rustfmt directly (not `cargo fmt`) so the desktop workspace's Rune git dep isn't fetched.
       - run: rustfmt --check --edition 2024 desktop/src/main.rs
+      # strip-end:desktop
 
   # Clippy runs in check mode (metadata only, no codegen or linking) with its own cache.
   lint:
@@ -51,9 +53,10 @@ jobs:
           shared-key: lint
           cache-on-failure: true
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - run: cargo clippy --locked --all-targets --profile ci -- -D warnings
+      # --workspace: also the xtask, which is not a default member.
+      - run: cargo clippy --locked --workspace --all-targets --profile ci -- -D warnings
       # Optional features (OpenTelemetry, database backends) compile and lint too.
-      - run: cargo clippy --locked --all-targets --all-features --profile ci -- -D warnings
+      - run: cargo clippy --locked --workspace --all-targets --all-features --profile ci -- -D warnings
 
   # Dependency policy (deny.toml): one version per crate, no aws-lc/OpenSSL, RustSec advisories,
   # licenses, sources. Reads Cargo.lock only — no compilation.
@@ -86,7 +89,7 @@ jobs:
       - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
         with:
           tool: cargo-nextest
-      - run: cargo nextest run --locked --cargo-profile ci --profile ci
+      - run: cargo nextest run --locked --workspace --cargo-profile ci --profile ci
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
@@ -94,6 +97,60 @@ jobs:
           path: target/nextest/ci/junit.xml
           if-no-files-found: ignore
 
+  # strip-begin:any
+  # `cargo xtask strip` on a copy of the repo, once per preset: the stripped project must still
+  # format, lint (with and without optional features), test and pass the dependency policy, and a
+  # second strip with the same --keep must change nothing.
+  strip:
+    name: strip (${{ matrix.preset }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        preset: [desktop-only, cli-only, server-only]
+    env:
+      PRESET: ${{ matrix.preset }}
+      # The copy builds into the checkout's target dir, which rust-cache restores and saves.
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: strip-${{ matrix.preset }}
+          cache-on-failure: true
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
+        with:
+          tool: cargo-nextest,cargo-deny
+      - name: Strip a copy
+        run: |
+          set -euo pipefail
+          git worktree add --detach "$RUNNER_TEMP/copy" HEAD
+          cd "$RUNNER_TEMP/copy"
+          cargo xtask strip --preset "$PRESET"
+          # Settle Cargo.lock (dropped crates leave it), then strip again: nothing may change.
+          cargo metadata --format-version 1 >/dev/null
+          git add -A && before=$(git write-tree)
+          cargo xtask strip --preset "$PRESET"
+          git add -A && after=$(git write-tree)
+          [[ "$before" == "$after" ]] || { echo "::error::a second strip changed files"; git diff --cached --stat "$before"; exit 1; }
+          git diff --cached --stat HEAD | tail -1
+      - name: Check the stripped project
+        working-directory: ${{ runner.temp }}/copy
+        run: |
+          set -euo pipefail
+          cargo fmt --all --check
+          cargo clippy --workspace --all-targets --profile ci -- -D warnings
+          cargo clippy --workspace --all-targets --all-features --profile ci -- -D warnings
+          cargo nextest run --workspace --cargo-profile ci --profile ci
+          cargo deny check
+
+  # strip-end:any
+  # strip-begin:cli
   # Release build of the CLI, uploaded so every commit has a runnable binary.
   build:
     runs-on: ubuntu-latest
@@ -113,3 +170,4 @@ jobs:
         with:
           name: rb-linux-x86_64
           path: target/release/rb
+  # strip-end:cli

@@ -14,8 +14,10 @@ doctest = false
 workspace = true
 
 [features]
+# strip-begin:telemetry
 # OTLP trace export + W3C traceparent propagation. Off by default: it adds prost and the OTel SDK.
 otel = ["dep:opentelemetry", "dep:opentelemetry_sdk", "dep:opentelemetry-otlp", "dep:opentelemetry-http", "dep:tracing-opentelemetry"]
+# strip-end:telemetry
 
 [dependencies]
 http.workspace = true
@@ -23,8 +25,10 @@ prometheus-client.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
+# strip-begin:telemetry
 opentelemetry = { workspace = true, optional = true }
 opentelemetry_sdk = { workspace = true, optional = true }
 opentelemetry-otlp = { workspace = true, optional = true }
 opentelemetry-http = { workspace = true, optional = true }
 tracing-opentelemetry = { workspace = true, optional = true }
+# strip-end:telemetry

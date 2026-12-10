@@ -245,6 +245,7 @@ async fn loadgen_against_a_live_server() {
     }
     srv.shutdown().await;
 }
+// strip-begin:tunnel
 
 /// A tunnel end running on an ephemeral port until `stop`.
 struct Running {
@@ -493,3 +494,4 @@ async fn sni_routes_pick_upstream_and_certificate_and_metrics_are_served() {
     ts.stop().await;
     srv.shutdown().await;
 }
+// strip-end:tunnel

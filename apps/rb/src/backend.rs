@@ -4,9 +4,9 @@
 #[cfg_attr(not(any(feature = "postgres", feature = "valkey")), allow(unused_imports))]
 use anyhow::{Context as _, bail};
 use rb_core::cache::Cache;
-use rb_core::clock::SharedClock;
+use rb_core::clock::SharedClock; // strip-line:jobs
 use rb_db::migrate::{FakeMigrator, MIGRATIONS, Migrator};
-use rb_jobs::{MemStore, Store};
+use rb_jobs::{MemStore, Store}; // strip-line:jobs
 use std::sync::Arc;
 
 #[derive(clap::Args, Clone, Debug, Default)]
@@ -58,6 +58,7 @@ pub fn user_store(a: &DbArgs) -> anyhow::Result<Arc<dyn rb_server::UserStore>> {
     Ok(Arc::new(rb_server::MemoryStore::seeded(&["Ada", "Grace", "Linus", "Barbara", "Ken"])))
 }
 
+// strip-begin:jobs
 /// The job store: Postgres (with LISTEN) when `DATABASE_URL` is set, otherwise in-memory.
 pub async fn job_store(a: &DbArgs, clock: SharedClock) -> anyhow::Result<Arc<dyn Store>> {
     require_postgres(a)?;
@@ -68,6 +69,7 @@ pub async fn job_store(a: &DbArgs, clock: SharedClock) -> anyhow::Result<Arc<dyn
     Ok(Arc::new(MemStore::new(clock)))
 }
 
+// strip-end:jobs
 pub fn migrator(a: &DbArgs, fake: bool) -> anyhow::Result<Box<dyn Migrator>> {
     if fake {
         return Ok(Box::new(FakeMigrator::new(MIGRATIONS)));

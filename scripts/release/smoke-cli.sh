@@ -21,6 +21,7 @@ rb="$work/$name/$exe"
 got="$("$rb" --version | tr -d '\r')"
 [[ "$got" == "rb $version" ]] || { echo "rb --version printed '$got', expected 'rb $version'" >&2; exit 1; }
 
+# strip-begin:server
 port=$((20000 + RANDOM % 20000)); tls=$((port + 1))
 pids=()
 cleanup() { local p; for p in ${pids[@]+"${pids[@]}"}; do kill "$p" 2>/dev/null || true; done; }
@@ -32,15 +33,18 @@ wait_up "http://127.0.0.1:$port/healthz"
 "$rb" get "http://127.0.0.1:$port/healthz"
 "$rb" get -i "http://127.0.0.1:$port/api/info"
 "$rb" loadgen -c 4 -d 2s "http://127.0.0.1:$port/healthz"
+# strip-begin:web
 # The embedded web UI (--features full includes web).
 "$rb" get "http://127.0.0.1:$port/" | tee "$work/index.html" | head -c 200; echo
 grep -q '<div id="root"></div>' "$work/index.html" || { echo "web UI is not embedded" >&2; exit 1; }
+# strip-end:web
 
 "$rb" serve --addr "127.0.0.1:$tls" --self-signed & pids+=($!)
 wait_up "https://127.0.0.1:$tls/healthz"
 "$rb" get -k -i "https://127.0.0.1:$tls/api/info" | tee "$work/info.txt"
 grep -q 'HTTP/2.0' "$work/info.txt" || { echo "TLS + ALPN did not negotiate HTTP/2" >&2; exit 1; }
 
+# strip-end:server
 "$rb" cert --out "$work/certs"
 test -s "$work/certs/cert.pem" && test -s "$work/certs/key.pem"
 echo "smoke OK: $archive"

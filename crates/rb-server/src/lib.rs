@@ -17,10 +17,13 @@ pub use error::{ApiError, ErrorDetail, ErrorEnvelope};
 pub use health::{Probe, ProbeFuture, ProbeResult};
 pub use serve::{ServeOptions, serve, shutdown_signal};
 pub use state::{AppState, Config};
+// strip-begin:db
 #[cfg(feature = "postgres")]
 pub use store::PgUserStore;
+// strip-end:db
 pub use store::{BoxFut, MemoryStore, NewUser, StoreError, User, UserStore};
 pub use traffic::{TrafficRecorder, TrafficStat};
+// strip-begin:jobs
 
 /// Enqueued when a user is created (if the server has a jobs client).
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
@@ -32,3 +35,4 @@ pub struct UserCreated {
 impl rb_jobs::JobArgs for UserCreated {
     const KIND: &'static str = "user_created";
 }
+// strip-end:jobs
