@@ -2,8 +2,11 @@
 
 A Rust rewrite of [golang-build](https://github.com/kaeawc/golang-build): the same server, client
 tooling and building blocks, plus TLS everywhere, HTTP/2, a TLS tunnel, and a
-[Rune](https://github.com/anomalyco/rune) desktop app. The whole thing is set up for a very fast
-edit → check → test loop, locally and in CI.
+[Rune](https://github.com/anomalyco/rune) desktop app. The whole thing is set up for a fast
+edit → check → test loop, locally and in CI. After a one-line edit, `cargo c` takes 0.81 s
+([B2](docs/benchmarks.md#build-loop)) and every test runs in 2.73 s
+([B3](docs/benchmarks.md#build-loop)) on a 4-vCPU cloud VM. Every number in this README comes
+from a dated row in [docs/benchmarks.md](docs/benchmarks.md).
 
 ## Layout
 
@@ -135,44 +138,49 @@ cargo t        # alias: nextest run
 cargo lint     # alias: clippy --all-targets -D warnings
 bacon          # re-check on save (t: tests, c: clippy, d: desktop)
 make ci        # fmt + lint + test, like CI
-make tools     # cargo-binstall → nextest, bacon, sccache (prebuilt, seconds)
+make tools     # cargo-binstall → nextest, bacon, sccache (prebuilt binaries)
 ```
 
 What makes it fast, and why:
 
-- **Desktop is its own workspace.** Rune is a ~170 MB git dependency with a GPU stack. Excluding
-  `desktop/` means root `cargo check`/`test` never fetch it, resolve it, or feature-unify the
-  shared crates against it.
+- **Desktop is its own workspace.** Rune is a 259 MB git dependency once fetched
+  ([S1](docs/benchmarks.md#sizes)), with a GPU stack. Excluding `desktop/` means root
+  `cargo check`/`test` never fetch it, resolve it, or feature-unify the shared crates against it.
 - **One feature set per dependency.** Every crate inherits deps from `[workspace.dependencies]`,
   so `cargo test -p rb-core` followed by a full build doesn't rebuild shared deps with different
-  features.
+  features. ([not yet measured](docs/benchmarks.md#not-yet-measured))
 - **`ring` everywhere, no aws-lc.** rustls, tokio-rustls and rcgen run on `ring` (default
   features off), so there's no `aws-lc-sys` CMake build in the graph. The HTTP client's connector
   does TCP + rustls itself instead of pulling in reqwest + hyper-rustls + a platform verifier.
+  ([not yet measured](docs/benchmarks.md#not-yet-measured))
 - **One version per crate.** `deny.toml` bans duplicate crate versions (each duplicate compiles a
   crate and its subtree twice), aws-lc and OpenSSL; the CI `deny` job enforces it. Versions of
   crates a framework also uses track the framework: `tokio-tungstenite` stays on the version axum
-  uses and moves when axum does.
+  uses and moves when axum does. ([not yet measured](docs/benchmarks.md#not-yet-measured))
 - **Minimal features.** axum, hyper, hyper-util, tokio, tower-http, clap: default features off,
-  only what's used switched on.
+  only what's used switched on. ([not yet measured](docs/benchmarks.md#not-yet-measured))
 - **Profiles.** `dev`: `line-tables-only` debuginfo for our crates, none for deps (smaller
   objects, faster links). `ring`/`rustls` are optimized even in dev so TLS tests stay fast.
   `release` keeps incremental + 16 codegen units for quick optimized builds; `dist` (thin LTO,
   1 CGU) is only for shipping. `ci` drops debuginfo and incremental entirely.
-- **Linkers.** macOS's ld-prime and Linux x86_64's default rust-lld are already fast; Windows
-  MSVC is pointed at rust-lld in `.cargo/config.toml`.
+  ([not yet measured](docs/benchmarks.md#not-yet-measured))
+- **Linkers.** macOS uses ld-prime and Linux x86_64 uses rust-lld by default, so nothing is set;
+  Windows MSVC is pointed at rust-lld in `.cargo/config.toml`.
+  ([not yet measured](docs/benchmarks.md#not-yet-measured))
 - **Tests.** Doctests are off (each compiles and links its own binary); integration tests live in
   a single `tests/e2e.rs` binary; nextest runs test binaries in parallel. Time is injected via
-  `Clock`, retries via `Sleeper`, so unit tests never sleep.
+  `Clock`, retries via `Sleeper`, so unit tests never sleep. All tests after a one-line edit:
+  [B3](docs/benchmarks.md#build-loop).
 - **sccache (optional).** With `make tools`, `export RUSTC_WRAPPER=sccache` shares compiled deps
-  across git worktrees and clones.
+  across git worktrees and clones. ([not yet measured](docs/benchmarks.md#not-yet-measured))
 
 CI (`.github/workflows/ci.yml`): `fmt` (no compile, no cache) · `lint` (clippy, check-mode cache)
 · `test` (nextest, JUnit) · `integration` (Postgres 17 + Valkey 8 services, TLS to Postgres) · `build` (release `rb` artifact), each with its own
 [rust-cache](https://github.com/Swatinem/rust-cache) key saved only from `main`, `--locked`,
 `CARGO_INCREMENTAL=0`, debuginfo-free `ci` profile, prebuilt tools via `taiki-e/install-action`,
 and superseded runs cancelled. The desktop workflow builds nightly on macOS, Linux and Windows, and only
-when something it depends on changed since the last successful nightly (or on demand).
+when something it depends on changed since the last successful nightly (or on demand). CI wall
+time and per-job times: [B4, B5](docs/benchmarks.md#build-loop).
 
 ## Mapping from golang-build
 

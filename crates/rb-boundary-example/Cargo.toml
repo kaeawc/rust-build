@@ -1,0 +1,30 @@
+[package]
+name = "rb-boundary-example"
+description = "Example unsafe boundary crate: the sanctioned pattern for unavoidable unsafe (docs/unsafe-boundaries.md)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+doctest = false
+
+# A boundary crate can't use `[lints] workspace = true`: the workspace forbids `unsafe_code`, and
+# `forbid` can't be relaxed from inside the crate. So it repeats every workspace lint (a test in
+# src/lib.rs fails when one is missing) with `unsafe_code` lowered to `deny`, which lets only
+# the modules that hold `#![allow(unsafe_code)]` use unsafe, and adds the lints that make every
+# unsafe block carry a `// SAFETY:` comment. List the crate in AGENTS.md (`scripts/check-unsafe.sh`).
+[lints.rust]
+unsafe_code = "deny"
+unused_must_use = "deny"
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+dbg_macro = "deny"
+todo = "warn"
+unwrap_used = "warn"
+await_holding_lock = "deny"
+undocumented_unsafe_blocks = "deny"
+multiple_unsafe_ops_per_block = "deny"
+missing_safety_doc = "deny"

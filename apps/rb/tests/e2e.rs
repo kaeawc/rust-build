@@ -603,3 +603,134 @@ async fn valkey_cache_get_set_incr() {
     assert_eq!(cache.incr(&key("gen")).await, Ok(2));
     assert_eq!(cache.get(&key("gen")).await, Ok(Some("2".into())));
 }
+
+// docs/benchmarks.md is the one source of published numbers (AGENTS.md, "Benchmarks and public
+// docs"): every measured row is dated, names a known machine and a command, and the README only
+// quotes rows that exist.
+fn repo_file(path: &str) -> String {
+    let full = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").join(path);
+    std::fs::read_to_string(&full).unwrap_or_else(|e| panic!("{}: {e}", full.display()))
+}
+
+fn cells(line: &str) -> Option<Vec<&str>> {
+    let inner = line.trim().strip_prefix('|')?.strip_suffix('|')?;
+    Some(inner.split('|').map(str::trim).collect())
+}
+
+fn is_row_id(s: &str) -> bool {
+    let mut c = s.chars();
+    c.next().is_some_and(|f| f.is_ascii_uppercase()) && s.len() > 1 && c.all(|d| d.is_ascii_digit())
+}
+
+fn is_date(s: &str) -> bool {
+    let b = s.as_bytes();
+    b.len() == 10 && b[4] == b'-' && b[7] == b'-' && b.iter().enumerate().all(|(i, c)| i == 4 || i == 7 || c.is_ascii_digit())
+}
+
+fn slug(heading: &str) -> String {
+    heading
+        .trim()
+        .to_lowercase()
+        .chars()
+        .filter_map(|c| match c {
+            ' ' => Some('-'),
+            c if c.is_alphanumeric() || c == '-' || c == '_' => Some(c),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Row ids, the machine ids they may name, and the heading anchors of a benchmarks file.
+fn benchmark_rows(doc: &str) -> (Vec<String>, Vec<String>) {
+    let mut machines = Vec::new();
+    let mut ids = Vec::new();
+    let mut header: Option<Vec<String>> = None;
+    for line in doc.lines() {
+        let Some(row) = cells(line) else {
+            header = None;
+            continue;
+        };
+        let Some(h) = &header else {
+            header = Some(row.iter().map(|s| s.to_string()).collect());
+            continue;
+        };
+        if row.iter().all(|c| c.chars().all(|ch| ch == '-')) {
+            continue;
+        }
+        if h[0] == "Id" {
+            machines.push(row[0].to_string());
+            continue;
+        }
+        assert_eq!(h[0], "Row", "unknown table: {line}");
+        assert!(is_row_id(row[0]), "row id {:?}: {line}", row[0]);
+        assert_eq!(row.len(), h.len(), "cell count: {line}");
+        let col = |name: &str| row[h.iter().position(|c| c == name).unwrap_or_else(|| panic!("no {name} column: {line}"))];
+        for name in ["Measure", "Value", "Runs (range)", "Command"] {
+            if h.iter().any(|c| c == name) {
+                assert!(!col(name).is_empty(), "{} has no {name}", row[0]);
+            }
+        }
+        assert!(is_date(col("Date")), "{} date {:?}", row[0], col("Date"));
+        assert!(machines.iter().any(|m| m == col("Machine")), "{} machine {:?} isn't in Machines", row[0], col("Machine"));
+        assert!(!ids.contains(&row[0].to_string()), "duplicate row {}", row[0]);
+        ids.push(row[0].to_string());
+    }
+    let anchors = doc.lines().filter_map(|l| l.strip_prefix("## ")).map(slug).collect();
+    (ids, anchors)
+}
+
+/// Every `docs/benchmarks.md` link: the anchor must exist, and so must each row id in its text.
+fn check_readme_links(readme: &str, ids: &[String], anchors: &[String]) -> usize {
+    let mut links = 0;
+    for (at, _) in readme.match_indices("](docs/benchmarks.md") {
+        let text = &readme[readme[..at].rfind('[').expect("link text") + 1..at];
+        let rest = &readme[at + "](docs/benchmarks.md".len()..];
+        let target = &rest[..rest.find(')').expect("link end")];
+        if let Some(anchor) = target.strip_prefix('#') {
+            assert!(anchors.iter().any(|a| a == anchor), "README links #{anchor}, which docs/benchmarks.md lacks");
+        }
+        for id in text.split([',', ' ']).filter(|t| is_row_id(t)) {
+            assert!(ids.iter().any(|r| r == id), "README cites row {id}, which docs/benchmarks.md lacks");
+        }
+        links += 1;
+    }
+    links
+}
+
+#[test]
+fn benchmarks_doc_rows_are_complete_and_readme_quotes_only_its_rows() {
+    let (ids, anchors) = benchmark_rows(&repo_file("docs/benchmarks.md"));
+    assert!(!ids.is_empty());
+    let readme = repo_file("README.md");
+    assert!(check_readme_links(&readme, &ids, &anchors) > 0, "README links no benchmark row");
+    // "~170 MB" is an estimate: published numbers are measured, and quoted from a row.
+    assert!(!readme.contains('~'), "README has an approximate number; measure it into docs/benchmarks.md");
+}
+
+#[test]
+#[should_panic(expected = "machine")]
+fn benchmark_rows_need_a_known_machine() {
+    benchmark_rows(
+        "| Id | Machine |\n| --- | --- |\n| `a` | x |\n\n| Row | Measure | Value | Date | Machine | Command |\n| --- | --- | --- | --- | --- | --- |\n| B1 | m | 1 s | 2026-12-10 | `b` | c |\n",
+    );
+}
+
+#[test]
+#[should_panic(expected = "date")]
+fn benchmark_rows_need_a_date() {
+    benchmark_rows(
+        "| Row | Measure | Value | Date | Machine | Command |\n| --- | --- | --- | --- | --- | --- |\n| B1 | m | 1 s | recently | `a` | c |\n",
+    );
+}
+
+#[test]
+#[should_panic(expected = "cites row B9")]
+fn readme_cannot_cite_a_missing_row() {
+    check_readme_links("fast ([B9](docs/benchmarks.md#build-loop))", &["B1".into()], &["build-loop".into()]);
+}
+
+#[test]
+#[should_panic(expected = "#sizes")]
+fn readme_cannot_link_a_missing_section() {
+    check_readme_links("[S1](docs/benchmarks.md#sizes)", &["S1".into()], &["build-loop".into()]);
+}
