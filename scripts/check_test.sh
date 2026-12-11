@@ -28,25 +28,33 @@ expect_plan() {
 }
 
 # Docs-only and CI-only changes run nothing.
-expect_plan "" normal README.md docs/guide.md AGENTS.md
+expect_plan "" normal README.md docs/guide.md
 expect_plan "" normal .github/workflows/release.yml
 expect_plan "" normal ""
 
 # A Rust change outside the DTO crates: fmt, both clippy passes, tests; no deny, types, web.
-expect_plan "fmt fmt-desktop clippy clippy-all-features test" normal crates/rb-tls/src/lib.rs
-expect_plan "fmt fmt-desktop clippy clippy-all-features test" normal apps/rb/src/cmd/serve.rs
+expect_plan "fmt fmt-desktop unsafe clippy clippy-all-features test" normal crates/rb-tls/src/lib.rs
+expect_plan "fmt fmt-desktop unsafe clippy clippy-all-features test" normal apps/rb/src/cmd/serve.rs
 
 # The ts-rs DTO crates also check web/src/api/gen for drift.
-expect_plan "fmt fmt-desktop clippy clippy-all-features types test" normal crates/rb-server/src/api.rs
+expect_plan "fmt fmt-desktop unsafe clippy clippy-all-features types test" normal crates/rb-server/src/api.rs
 
 # Dependency changes add the dependency policy.
-expect_plan "fmt fmt-desktop deny clippy clippy-all-features types test" normal Cargo.lock
-expect_plan "fmt fmt-desktop deny clippy clippy-all-features test" normal crates/rb-tls/Cargo.toml
+expect_plan "fmt fmt-desktop unsafe deny clippy clippy-all-features types test" normal Cargo.lock
+expect_plan "fmt fmt-desktop unsafe deny clippy clippy-all-features test" normal crates/rb-tls/Cargo.toml
+# A DTO crate's manifest plans both deny and the ts-rs drift check.
+expect_plan "fmt fmt-desktop unsafe deny clippy clippy-all-features types test" normal crates/rb-server/Cargo.toml
+expect_plan "fmt fmt-desktop unsafe deny clippy clippy-all-features types test" normal crates/rb-core/Cargo.toml
+expect_plan "fmt fmt-desktop unsafe deny clippy clippy-all-features types test" normal crates/rb-tokens/Cargo.toml
 expect_plan "deny" normal deny.toml
 
 # Web and desktop only run their own steps.
 expect_plan "web" normal web/src/routes/index.tsx
-expect_plan "fmt-desktop desktop-clippy desktop-test" normal desktop/src/view.rs
+expect_plan "fmt-desktop unsafe desktop-clippy desktop-test" normal desktop/src/view.rs
+
+# The unsafe-boundary list (AGENTS.md) and its checker plan only the unsafe check.
+expect_plan "unsafe" normal AGENTS.md
+expect_plan "unsafe" normal scripts/check-unsafe.sh
 
 # The gate tests itself when it changes.
 expect_plan "script-tests" normal scripts/check.sh
@@ -57,7 +65,7 @@ expect_plan "fmt fmt-desktop clippy test" quick crates/rb-server/src/api.rs Carg
 expect_plan "" quick README.md
 
 # --all, or no merge-base ("*"): everything, whatever changed.
-all_steps="fmt fmt-desktop script-tests deny clippy clippy-all-features types test web desktop-clippy desktop-test"
+all_steps="fmt fmt-desktop script-tests unsafe deny clippy clippy-all-features types test web desktop-clippy desktop-test"
 expect_plan "$all_steps" all README.md
 expect_plan "$all_steps" normal "*"
 expect_plan "fmt fmt-desktop clippy test" quick "*"

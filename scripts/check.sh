@@ -13,7 +13,7 @@
 set -euo pipefail
 
 # Steps in run order: cheapest first, so the common failure (formatting) costs seconds.
-ALL_STEPS="fmt fmt-desktop script-tests deny clippy clippy-all-features types test web desktop-clippy desktop-test"
+ALL_STEPS="fmt fmt-desktop script-tests unsafe deny clippy clippy-all-features types test web desktop-clippy desktop-test"
 QUICK_STEPS="fmt fmt-desktop clippy test"
 
 # The exact command for a step: CI's, so passing here means passing there.
@@ -23,6 +23,7 @@ step_cmd() {
     # rustfmt directly (not cargo fmt) so the desktop workspace's Rune git dep isn't fetched.
     fmt-desktop) echo "rustfmt --check --edition 2024 desktop/src/main.rs" ;;
     script-tests) echo "bash scripts/check_test.sh" ;;
+    unsafe) echo "scripts/check-unsafe.sh" ;;
     deny) echo "cargo deny --locked check" ;;
     clippy) echo "cargo clippy --locked --all-targets --profile ci -- -D warnings" ;;
     clippy-all-features) echo "cargo clippy --locked --all-targets --all-features --profile ci -- -D warnings" ;;
@@ -72,21 +73,25 @@ changed_files() {
 
 # The steps to run, one per line, for MODE (normal|quick|all) and the changed paths on stdin.
 plan_steps() {
-  local mode="$1" path rust=0 desktop=0 deny=0 types=0 web=0 self=0 all=0 steps step
+  local mode="$1" path rust=0 desktop=0 unsafe=0 deny=0 types=0 web=0 self=0 all=0 steps step
   while IFS= read -r path; do
     case "$path" in
       "") ;;
       "*") all=1 ;;
       desktop/*) desktop=1 ;;
       web/*) web=1 ;;
-      crates/rb-server/* | crates/rb-core/* | crates/rb-tokens/*) rust=1; types=1 ;;
       Cargo.toml | Cargo.lock) rust=1; deny=1; types=1 ;;
+      # Before the DTO-crate arm, so a DTO crate's manifest still plans deny.
+      crates/rb-server/Cargo.toml | crates/rb-core/Cargo.toml | crates/rb-tokens/Cargo.toml) rust=1; deny=1; types=1 ;;
       crates/*/Cargo.toml | apps/*/Cargo.toml) rust=1; deny=1 ;;
+      crates/rb-server/* | crates/rb-core/* | crates/rb-tokens/*) rust=1; types=1 ;;
       crates/* | apps/*) rust=1 ;;
       deny.toml) deny=1 ;;
       rust-toolchain.toml | rustfmt.toml | clippy.toml | .cargo/* | .config/nextest.toml) rust=1 ;;
       *.rs) rust=1 ;;
       scripts/check.sh | scripts/check_test.sh | scripts/install-hooks.sh | .githooks/*) self=1 ;;
+      # The unsafe-boundary list lives in AGENTS.md.
+      AGENTS.md | scripts/check-unsafe.sh) unsafe=1 ;;
     esac
   done
   [[ "$mode" == all ]] && all=1
@@ -98,6 +103,7 @@ plan_steps() {
       fmt | clippy | clippy-all-features | test) [[ "$rust" == 1 ]] && echo "$step" ;;
       fmt-desktop) [[ "$rust" == 1 || "$desktop" == 1 ]] && echo "$step" ;;
       script-tests) [[ "$self" == 1 ]] && echo "$step" ;;
+      unsafe) [[ "$rust" == 1 || "$desktop" == 1 || "$unsafe" == 1 ]] && echo "$step" ;;
       deny) [[ "$deny" == 1 ]] && echo "$step" ;;
       types) [[ "$types" == 1 ]] && echo "$step" ;;
       web) [[ "$web" == 1 ]] && echo "$step" ;;

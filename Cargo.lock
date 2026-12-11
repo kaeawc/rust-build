@@ -1577,6 +1577,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "rb-boundary-example"
+version = "0.1.0"
+
+[[package]]
 name = "rb-client"
 version = "0.1.0"
 dependencies = [

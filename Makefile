@@ -1,5 +1,5 @@
 # Fast paths for the inner loop. Everything is plain cargo underneath.
-.PHONY: check test lint fmt deny ci hooks watch run serve serve-tls desktop desktop-test desktop-snap dist docker docker-dev tools web web-dev web-test web-e2e serve-web types types-check release
+.PHONY: check test lint fmt deny unsafe ci hooks watch run serve serve-tls desktop desktop-test desktop-snap dist docker docker-dev tools web web-dev web-test web-e2e serve-web types types-check release
 
 check:            ## type-check everything (no codegen, no link): the inner loop
 	cargo check --all-targets
@@ -15,6 +15,9 @@ fmt:
 
 deny:             ## dependency policy: duplicates, banned crates, advisories, licenses
 	cargo deny check
+
+unsafe:           ## unsafe only in the boundary crates AGENTS.md lists
+	scripts/check-unsafe.sh
 
 ci:               ## CI's exact commands, fastest first; `scripts/check.sh` alone runs only what your change affects
 	scripts/check.sh --all
