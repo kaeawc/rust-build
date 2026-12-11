@@ -494,6 +494,116 @@ async fn sni_routes_pick_upstream_and_certificate_and_metrics_are_served() {
     srv.shutdown().await;
 }
 
+// ---------------------------------------------------------------------------------------------
+// Postgres 17 / Valkey 8 (features `postgres` / `valkey`). Each test skips unless its
+// `RB_TEST_*` variable points at a server; CI's `integration` job sets them all.
+// ---------------------------------------------------------------------------------------------
+
+#[cfg(any(feature = "postgres", feature = "valkey"))]
+fn test_env(var: &str) -> Option<String> {
+    let v = std::env::var(var).ok().filter(|v| !v.is_empty());
+    if v.is_none() {
+        eprintln!("skipping: {var} is not set");
+    }
+    v
+}
+
+/// Migrations up → down → up, then `PgUserStore` on the migrated schema. One test, because
+/// migrating down drops the tables any concurrent test would use.
+#[cfg(feature = "postgres")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn postgres_migrations_round_trip_and_user_store() {
+    use rb_db::migrate::{MIGRATIONS, Migrator};
+    use rb_server::{NewUser, PgUserStore, UserStore};
+
+    let Some(url) = test_env("RB_TEST_DATABASE_URL") else { return };
+    let pool = rb_db::pg::pool(&url, 4).expect("pool");
+    let m = rb_db::pg::PgMigrator::new(pool.clone());
+    let users_table = async || -> bool {
+        let c = pool.get().await.expect("conn");
+        let row = c.query_one("SELECT to_regclass('users') IS NOT NULL", &[]).await.expect("to_regclass");
+        row.get(0)
+    };
+    let versions: Vec<i64> = MIGRATIONS.iter().map(|m| m.version).collect();
+    let last = versions.last().copied();
+
+    // Start from an empty schema, whatever an earlier local run left behind.
+    while m.down_one().await.expect("reset").is_some() {}
+
+    assert_eq!(m.up_all().await, Ok(versions.clone()));
+    let st = m.status().await.expect("status");
+    assert_eq!((st.current, st.dirty, st.pending()), (last, false, vec![]));
+    assert_eq!(m.up_one().await, Ok(None), "nothing left to apply");
+    assert!(users_table().await);
+
+    let mut downs = Vec::new();
+    while let Some(v) = m.down_one().await.expect("down") {
+        downs.push(v);
+    }
+    let expected: Vec<i64> = versions.iter().rev().skip(1).copied().collect();
+    assert_eq!(downs, expected, "each down reports the version that becomes current");
+    assert_eq!(m.status().await.map(|s| (s.current, s.dirty)), Ok((None, false)));
+    assert!(!users_table().await, "down files drop what up files create");
+
+    assert_eq!(m.up_one().await, Ok(versions.first().copied()));
+    assert_eq!(m.up_all().await, Ok(versions[1..].to_vec()));
+
+    let store = PgUserStore(pool.clone());
+    store.ping().await.expect("ping");
+    let ada = store.create(NewUser { name: "ada".into() }).await.expect("create");
+    let grace = store.create(NewUser { name: "grace".into() }).await.expect("create");
+    assert_eq!((ada.name.as_str(), grace.name.as_str()), ("ada", "grace"));
+    assert!(grace.id > ada.id, "ids ascend");
+    assert_eq!(store.list(None, 10).await.expect("list"), vec![ada.clone(), grace.clone()]);
+    assert_eq!(store.list(Some(ada.id), 10).await.expect("list after"), vec![grace.clone()]);
+    assert_eq!(store.list(None, 1).await.expect("list limit"), vec![ada]);
+    assert_eq!(store.list(Some(grace.id), 10).await.expect("list past end"), vec![]);
+}
+
+/// TLS to Postgres: `RB_TEST_DATABASE_TLS_URL` (`sslmode=require`) to a server whose self-signed
+/// certificate is in `RB_PG_CA`. The connection must be encrypted, and must fail without that CA.
+#[cfg(feature = "postgres")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn postgres_over_tls_trusts_rb_pg_ca_only() {
+    let Some(url) = test_env("RB_TEST_DATABASE_TLS_URL") else { return };
+    assert!(std::env::var_os("RB_PG_CA").is_some(), "RB_TEST_DATABASE_TLS_URL needs RB_PG_CA");
+
+    let pool = rb_db::pg::pool(&url, 1).expect("pool");
+    let c = pool.get().await.expect("connect over TLS");
+    let row = c.query_one("SELECT ssl FROM pg_stat_ssl WHERE pid = pg_backend_pid()", &[]).await.expect("pg_stat_ssl");
+    assert!(row.get::<_, bool>(0), "connection is encrypted");
+
+    let cfg: rb_db::pg::tokio_postgres::Config = url.parse().expect("url");
+    let webpki_only =
+        rb_tls::client_config(rb_tls::ClientOptions { trust: rb_tls::Trust::WebPki, alpn: vec![b"postgresql".to_vec()], identity: None })
+            .expect("client config");
+    let r = cfg.connect(rb_db::pg::MakeRustls::new(webpki_only)).await;
+    assert!(r.is_err(), "a self-signed server certificate is rejected without RB_PG_CA");
+}
+
+#[cfg(feature = "valkey")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn valkey_cache_get_set_incr() {
+    use rb_core::cache::Cache;
+
+    let Some(url) = test_env("RB_TEST_VALKEY_URL") else { return };
+    let cache = rb_db::valkey::ValkeyCache::connect(&url).await.expect("connect");
+    cache.ping().await.expect("ping");
+    // Per-process keys: reruns against the same server don't see each other's values.
+    let key = |name: &str| format!("rb-e2e:{}:{name}", std::process::id());
+
+    assert_eq!(cache.get(&key("missing")).await, Ok(None));
+    cache.set(&key("plain"), "v1".into(), None).await.expect("set");
+    assert_eq!(cache.get(&key("plain")).await, Ok(Some("v1".into())));
+    cache.set(&key("plain"), "v2".into(), None).await.expect("overwrite");
+    assert_eq!(cache.get(&key("plain")).await, Ok(Some("v2".into())));
+    cache.set(&key("ttl"), "x".into(), Some(Duration::from_secs(60))).await.expect("set with ttl");
+    assert_eq!(cache.get(&key("ttl")).await, Ok(Some("x".into())));
+    assert_eq!(cache.incr(&key("gen")).await, Ok(1));
+    assert_eq!(cache.incr(&key("gen")).await, Ok(2));
+    assert_eq!(cache.get(&key("gen")).await, Ok(Some("2".into())));
+}
+
 // docs/benchmarks.md is the one source of published numbers (AGENTS.md, "Benchmarks and public
 // docs"): every measured row is dated, names a known machine and a command, and the README only
 // quotes rows that exist.
