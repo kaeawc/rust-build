@@ -23,6 +23,9 @@ Rust port of golang-build: API server, CLI clients, TLS tunnel, and a Rune deskt
   platform-only crate gates itself with `#![cfg(target_os = "…")]` and callers depend on it under
   `[target.'cfg(target_os = "…")'.dependencies]`. CI lints macOS and Windows from Linux with
   `scripts/cross-clippy.sh <target>`; run it when you touch `cfg`-gated code.
+- No `unsafe` outside the crates in "Unsafe boundaries" below; the workspace forbids it. A new
+  boundary crate follows `docs/unsafe-boundaries.md` and is listed there in the same PR
+  (`scripts/check-unsafe.sh`, CI `fmt` job, enforces both).
 - Web: schedule through `Timer` (`web/src/lib/timer.ts`), never bare `setTimeout`; pages take the
   `ApiClient` interface, and tests use `test/fakes` instead of mocking libraries. After changing a
   serialized DTO, run `make types` and commit `web/src/api/gen`. Add shadcn components with
@@ -30,6 +33,22 @@ Rust port of golang-build: API server, CLI clients, TLS tunnel, and a Rune deskt
 - `desktop/` is a separate workspace. Bump the Rune `rev` and every `[patch.crates-io]` entry
   together. After changing root dependencies, run `cd desktop && cargo check` and commit
   `desktop/Cargo.lock`.
+
+## Benchmarks and public docs
+
+- `docs/benchmarks.md` is the one source of numbers. Each row: our value, the comparison tool's
+  value where one exists, the date, the machine and the command that reproduces it. The README
+  and other docs only quote rows from it, linking the row id.
+- Compare like with like: same host, same day, both cold or both warm, median of at least 3
+  runs. Name the tool (`hyperfine`, `rb loadgen`, a script). A number from a shared or CI machine
+  is labelled so.
+- A change that moves a published number updates its row in the same PR. A performance PR with no
+  row adds one, or says why the win isn't user-visible.
+- Never publish an estimate or a number from memory: an unmeasured claim goes under "Not yet
+  measured" until it is.
+- Lead with what a user feels and link to the mechanism; state limits plainly.
+- `cargo t` checks that every measured row has a date, a machine and a command, and that the
+  README's row links resolve.
 
 ## Build & validate
 
@@ -40,12 +59,21 @@ cargo lint                   # clippy --all-targets -D warnings
 cargo fmt --all
 cargo deny check             # dependency policy (cargo binstall cargo-deny)
 scripts/cross-clippy.sh x86_64-pc-windows-msvc   # lint another target's cfg arms (also aarch64-apple-darwin)
+scripts/check-unsafe.sh      # unsafe only in listed boundary crates, with SAFETY lints
 cd desktop && cargo test     # Rune headless view tests
 make web-test                # web: lint, types, unit tests + coverage gate, knip, build (bun)
 make web-e2e                 # web: Playwright + axe against rb serve --features web
 ```
 
 After any change: `cargo c && cargo lint && cargo t`.
+
+## Unsafe boundaries
+
+The only paths allowed to use `unsafe`. Each must set the boundary lints (`// SAFETY:` on every
+block) and run its tests under Miri (`.github/workflows/miri.yml`). Keep them thin: logic stays in
+safe crates.
+
+- `crates/rb-boundary-example` — template example: a `MaybeUninit` byte ring buffer.
 
 ## Map
 
