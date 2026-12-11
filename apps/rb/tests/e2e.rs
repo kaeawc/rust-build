@@ -130,6 +130,62 @@ async fn plaintext_api_h1_and_h2c() {
     srv.shutdown().await;
 }
 
+/// Every entry in the capability table is listed by `GET /api/methods` and callable at
+/// `POST /api/call/{name}`, with no per-method route code.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn capability_table_is_listed_and_callable_over_http() {
+    let srv = Server::start(None).await;
+    let h1 = client(ClientOptions::default());
+
+    let listed: Vec<Value> = h1.get_json(&srv.url("http", "/api/methods")).await.expect("methods");
+    let names: Vec<&str> = listed.iter().filter_map(|m| m["name"].as_str()).collect();
+    let table: Vec<&str> = rb_server::methods::METHODS.iter().map(|m| m.name).collect();
+    assert_eq!(names, table);
+    assert!(listed.iter().all(|m| m["safety"].is_string() && m["inputSchema"]["type"] == "object"), "{listed:?}");
+
+    for m in rb_server::methods::METHODS {
+        let params: serde_json::Map<String, Value> = m
+            .params
+            .iter()
+            .filter(|p| p.required)
+            .map(|p| (p.name.to_string(), serde_json::from_str(p.example).expect("example")))
+            .collect();
+        let resp = h1.post_json::<_, Value>(&srv.url("http", &format!("/api/call/{}", m.name)), &params).await;
+        match resp {
+            Ok(_) => {}
+            Err(rb_client::Error::Status { status, body }) => {
+                assert_ne!(status, 404, "{} not routed: {body}", m.name);
+                assert!(!body.contains("missing_param"), "{}: {body}", m.name);
+            }
+            Err(e) => panic!("{}: {e}", m.name),
+        }
+    }
+
+    let created: Value =
+        h1.post_json(&srv.url("http", "/api/call/users.create"), &serde_json::json!({"name": "Hedy"})).await.expect("call");
+    let user: User = h1
+        .get_json(&srv.url("http", "/api/users?pageSize=100"))
+        .await
+        .map(|p: Page<User>| p.items.into_iter().find(|u| u.name == "Hedy").expect("created through the table, listed by the route"))
+        .expect("users");
+    assert_eq!(Value::from(user.id), created["id"]);
+
+    let empty = h1.send(http::Method::POST, &srv.url("http", "/api/call/admin.traffic"), &[], None).await.expect("empty body");
+    assert_eq!(empty.status, 200);
+    // A cross-site page can send `text/plain` without a preflight; it must not reach a write.
+    let text = [(http::header::CONTENT_TYPE, http::HeaderValue::from_static("text/plain"))];
+    let csrf = h1
+        .send(http::Method::POST, &srv.url("http", "/api/call/users.create"), &text, Some(r#"{"name":"Eve"}"#.into()))
+        .await
+        .expect("text/plain body");
+    assert_eq!(csrf.status, 415);
+    let bare = h1.send(http::Method::POST, &srv.url("http", "/api/call/users.create"), &[], None).await.expect("bare write");
+    assert_eq!(bare.status, 415);
+    let unknown = h1.post_json::<_, Value>(&srv.url("http", "/api/call/nope"), &serde_json::json!({})).await;
+    assert!(matches!(unknown, Err(rb_client::Error::Status { status: 404, .. })), "{unknown:?}");
+    srv.shutdown().await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn tls_negotiates_h2_by_alpn_and_falls_back_to_h1() {
     let (server_tls, client_tls) = tls_pair();
@@ -498,8 +554,62 @@ async fn sni_routes_pick_upstream_and_certificate_and_metrics_are_served() {
 // docs"): every measured row is dated, names a known machine and a command, and the README only
 // quotes rows that exist.
 fn repo_file(path: &str) -> String {
-    let full = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").join(path);
+    let full = repo_root().join(path);
     std::fs::read_to_string(&full).unwrap_or_else(|e| panic!("{}: {e}", full.display()))
+}
+
+/// The checkout this test runs in, read at run time. A path baked in with `env!` names the
+/// checkout that compiled the binary, which a reused or seeded worktree can leave stale
+/// (docs/development.md, "Working in several worktrees").
+fn repo_root() -> std::path::PathBuf {
+    let manifest = std::env::var_os("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR");
+    std::path::Path::new(&manifest).join("../..")
+}
+
+/// Lines in Rust `source` that bake the manifest dir into a binary at compile time.
+fn baked_manifest_dirs(source: &str) -> Vec<usize> {
+    let needle = concat!("env!(", "\"CARGO_MANIFEST_DIR\")");
+    source.lines().enumerate().filter(|(_, l)| l.contains(needle)).map(|(i, _)| i + 1).collect()
+}
+
+fn rust_sources(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let name = entry.file_name();
+        if path.is_dir() {
+            if name != "target" && name != "node_modules" {
+                rust_sources(&path, out);
+            }
+        } else if path.extension().is_some_and(|e| e == "rs") && name != "build.rs" {
+            out.push(path);
+        }
+    }
+}
+
+#[test]
+fn no_compile_time_manifest_dir_outside_build_scripts() {
+    let root = repo_root();
+    let mut files = Vec::new();
+    for dir in ["apps", "crates", "desktop"] {
+        rust_sources(&root.join(dir), &mut files);
+    }
+    assert!(files.len() > 10, "found only {files:?}");
+    let hits: Vec<String> = files
+        .iter()
+        .flat_map(|f| {
+            let src = std::fs::read_to_string(f).unwrap_or_default();
+            baked_manifest_dirs(&src).into_iter().map(move |n| format!("{}:{n}", f.display()))
+        })
+        .collect();
+    assert!(hits.is_empty(), "read CARGO_MANIFEST_DIR at run time (std::env::var_os), not with env!: {hits:?}");
+}
+
+#[test]
+fn baked_manifest_dir_is_found() {
+    let src = concat!("let a = 1;\nlet p = env!(", "\"CARGO_MANIFEST_DIR\");\n");
+    assert_eq!(baked_manifest_dirs(src), vec![2]);
+    assert!(baked_manifest_dirs("std::env::var_os(\"CARGO_MANIFEST_DIR\")").is_empty());
 }
 
 fn cells(line: &str) -> Option<Vec<&str>> {

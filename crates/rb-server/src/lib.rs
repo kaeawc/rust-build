@@ -7,6 +7,7 @@
 mod api;
 mod error;
 mod health;
+pub mod methods;
 mod serve;
 mod state;
 mod store;

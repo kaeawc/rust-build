@@ -1,4 +1,5 @@
 pub mod admin;
+pub mod call;
 pub mod cert;
 pub mod devup;
 pub mod env;

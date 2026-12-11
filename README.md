@@ -103,6 +103,8 @@ make types        # regenerate web/src/api/gen from the Rust DTOs (CI fails on d
 | `POST /api/token`, `GET /api/me` | issue / verify HS256 bearer tokens |
 | `GET /api/admin/traffic` | per-route counts and latency, keyed by matched route |
 | `GET /api/admin/healthchecks` | probe results with latency |
+| `GET /api/methods` | the capability table: each method's name, safety class and params |
+| `POST /api/call/{name}` | call a table method with a JSON params object (`Content-Type: application/json`) |
 | `/ws` | WebSocket echo (HTTP/1.1 upgrade or HTTP/2 extended CONNECT) |
 
 Errors use one envelope: `{"error": {"code": "...", "message": "..."}}`.
@@ -118,6 +120,7 @@ scripts/check.sh  # before pushing: CI's commands for what you changed, fastest 
 make hooks     # run scripts/check.sh as the pre-push hook (skip once: git push --no-verify)
 make ci        # scripts/check.sh --all: every CI command, whatever changed
 make tools     # cargo-binstall → nextest, bacon, sccache (prebuilt binaries)
+make worktree NAME=my-branch  # new worktree beside this checkout (docs/development.md)
 ```
 
 `scripts/check.sh` looks at what differs from `origin/main` (commits since the merge-base,
@@ -161,6 +164,9 @@ What makes it fast, and why:
   [B3](docs/benchmarks.md#build-loop).
 - **sccache (optional).** With `make tools`, `export RUSTC_WRAPPER=sccache` shares compiled deps
   across git worktrees and clones. ([not yet measured](docs/benchmarks.md#not-yet-measured))
+- **Many worktrees.** Each worktree has its own `target/`: 1.19 GB once tests are built
+  ([S3](docs/benchmarks.md#sizes)). `make worktree NAME=<branch>` and the recommended setup for
+  running several on one machine are in [docs/development.md](docs/development.md#working-in-several-worktrees).
 
 CI (`.github/workflows/ci.yml`): `fmt` (no compile, no cache) · `lint` (clippy, check-mode cache)
 · `test` (nextest, JUnit) · `build` (release `rb` artifact), each with its own

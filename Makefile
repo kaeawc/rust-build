@@ -1,5 +1,5 @@
 # Fast paths for the inner loop. Everything is plain cargo underneath.
-.PHONY: check test lint fmt deny unsafe ci hooks watch run serve serve-tls desktop desktop-test desktop-snap dist docker docker-dev tools web web-dev web-test web-e2e serve-web types types-check release
+.PHONY: check test lint fmt deny unsafe ci hooks watch worktree run serve serve-tls desktop desktop-test desktop-snap dist docker docker-dev tools web web-dev web-test web-e2e serve-web types types-check release
 
 check:            ## type-check everything (no codegen, no link): the inner loop
 	cargo check --all-targets
@@ -27,6 +27,10 @@ hooks:            ## pre-push runs scripts/check.sh (skip once: git push --no-ve
 
 watch:            ## re-check on save (bacon); `bacon test`, `bacon clippy` for other jobs
 	bacon
+
+worktree:         ## new worktree NAME beside this checkout (REUSE=old reuses a finished one's target/)
+	@test -n "$(NAME)" || { echo "usage: make worktree NAME=branch [REUSE=finished-worktree]" >&2; exit 2; }
+	scripts/worktree.sh $(if $(REUSE),--reuse $(REUSE)) $(NAME)
 
 serve:
 	cargo run -p rb -- serve
