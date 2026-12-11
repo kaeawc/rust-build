@@ -221,6 +221,42 @@ git push --atomic origin main v0.2.0
 4. After the first publish, make the GHCR package public (Package settings → Change visibility).
    Then update the tap's `formula-audit.yml`, which only audits `auto-mobile` today.
 
+### crates.io (opt-in)
+
+Every crate inherits `publish = false`, so nothing goes to crates.io until a crate opts in by
+deleting its `publish.workspace = true` line. From then on each release run:
+
+- **Packages** every publishable crate with `cargo package --locked` (dry runs too): each is built
+  from its `.crate`, the way users get it. A packaging failure stops the release.
+- **Publishes** after the GitHub release, with no stored token: the `crates-io` job swaps its OIDC
+  token for a 30-minute crates.io token (trusted publishing) and revokes it when done.
+  `scripts/release/publish.sh` checks each `name version` against the sparse index and runs one
+  `cargo publish --locked -p a -p b ...` for the rest, in dependency order. A rerun after a rate
+  limit or network error carries on where it stopped; a rerun of a finished release publishes
+  nothing and succeeds.
+- **Checks semver** with `cargo semver-checks` against each crate's last published version, so a
+  breaking change in a minor or patch bump fails before anything is published. A crate's first
+  release has no baseline and skips it.
+
+Internal dependencies are pinned exactly in root `[workspace.dependencies]`
+(`rb-core = { path = "crates/rb-core", version = "=0.1.0" }`); `make release` rewrites the pins
+with the version. Every crate already has a `README.md`, a `LICENSE` link and docs.rs settings.
+What a crate needs before it can opt in:
+
+- Every internal crate it depends on is publishable too (crates.io needs them all).
+- No git dependencies (crates.io rejects them).
+- Nothing read from outside the crate directory: `rb-db` (`sql/migrations`) and `rb-web`
+  (`web/dist`) can't be published as they are. Tests that read outside it go in `exclude`, as
+  `apps/rb` does with `tests/`.
+
+**One-time setup, before the first release that publishes a crate:**
+
+1. Settings → Environments → New environment `crates-io`, deployment rule: tags `v*`.
+2. Publish each crate's first version by hand (`cargo publish -p <crate>`): crates.io sets up a
+   trusted publisher only for a crate that exists.
+3. On crates.io, for each crate: Settings → Trusted Publishing → add GitHub with this repository,
+   workflow `release.yml`, environment `crates-io`.
+
 ## Repository security
 
 - Only collaborators can open issues and pull requests (interaction limit; GitHub caps it at six

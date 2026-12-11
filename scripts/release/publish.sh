@@ -1,0 +1,141 @@
+#!/usr/bin/env bash
+# crates.io publishing, opt-in: a crate is publishable when it doesn't inherit or set
+# `publish = false` (see README "Releases → crates.io"). With none publishable, every command is a
+# no-op, so the release workflow runs this unconditionally.
+#
+# Usage: scripts/release/publish.sh <command>
+#   list      "name version" of every publishable workspace crate
+#   pending   the ones whose version is not on the index yet
+#   package   cargo package --locked for every publishable crate (each built from its .crate)
+#   semver    cargo semver-checks for pending crates that already have a release (the baseline)
+#   publish   one cargo publish --locked -p a -p b ... for the pending crates
+#
+# `publish` is resumable: crates already on the index are skipped, so rerunning a release after a
+# rate limit or network failure carries on where it stopped, and a rerun of a finished release
+# publishes nothing and succeeds. With several -p, cargo publishes in dependency order and waits
+# for each crate to reach the index.
+#
+# Env: CRATES_INDEX  sparse index URL, or a local directory laid out the same way (tests);
+#                    default https://index.crates.io
+#      CARGO         cargo binary (default cargo); CARGO_REGISTRY_TOKEN for `publish`.
+set -euo pipefail
+# Errors inside $(...) must stop the run too (an index error must never read as "unpublished").
+shopt -s inherit_errexit
+
+cmd="${1:?usage: publish.sh list|pending|package|semver|publish}"
+index="${CRATES_INDEX:-https://index.crates.io}"
+cargo="${CARGO:-cargo}"
+
+# name<TAB>version for each workspace member whose `publish` is unset (null) or a registry list
+# that includes crates.io. `publish = false` shows up as [] in cargo metadata.
+list() {
+  "$cargo" metadata --no-deps --format-version 1 | python3 -c '
+import json, sys
+m = json.load(sys.stdin)
+members = set(m["workspace_members"])
+for p in sorted(m["packages"], key=lambda p: p["name"]):
+    reg = p.get("publish")
+    if p["id"] in members and (reg is None or "crates-io" in reg):
+        print(p["name"] + "\t" + p["version"])
+'
+}
+
+# The sparse index path of a crate: 1/a, 2/ab, 3/a/abc, ab/cd/abcd...
+index_path() {
+  local n="${1,,}"
+  case ${#n} in
+    1) echo "1/$n" ;;
+    2) echo "2/$n" ;;
+    3) echo "3/${n:0:1}/$n" ;;
+    *) echo "${n:0:2}/${n:2:2}/$n" ;;
+  esac
+}
+
+# Prints the crate's index file (one JSON line per version); empty when the crate is not on the
+# index. Any other failure stops the run: never guess that a crate is unpublished.
+index_entry() {
+  local path
+  path=$(index_path "$1")
+  if [[ "$index" != *://* ]]; then
+    [[ -f "$index/$path" ]] && cat "$index/$path"
+    return 0
+  fi
+  local tmp code
+  tmp=$(mktemp)
+  code=$(curl -sS --retry 3 -o "$tmp" -w '%{http_code}' "$index/$path") || { rm -f "$tmp"; return 1; }
+  case "$code" in
+    200) cat "$tmp" ;;
+    404) ;;
+    *) rm -f "$tmp"; echo "index lookup for $1 returned HTTP $code" >&2; return 1 ;;
+  esac
+  rm -f "$tmp"
+}
+
+# Versions of a crate on the index, one per line.
+published_versions() {
+  index_entry "$1" | python3 -c '
+import json, sys
+for line in sys.stdin:
+    if line.strip():
+        print(json.loads(line)["vers"])
+'
+}
+
+# name<TAB>version<TAB>has-earlier-release (yes/no) for each publishable crate not yet on the index.
+pending() {
+  local crates name version versions
+  crates=$(list)
+  [[ -n "$crates" ]] || return 0
+  while IFS=$'\t' read -r name version; do
+    versions=$(published_versions "$name")
+    if ! grep -qxF -- "$version" <<<"$versions"; then
+      if [[ -n "$versions" ]]; then echo "$name"$'\t'"$version"$'\t'yes; else echo "$name"$'\t'"$version"$'\t'no; fi
+    else
+      echo "$name $version is already on the index; skipping" >&2
+    fi
+  done <<<"$crates"
+}
+
+# -p a -p b ... from the first column of $1 (tab-separated lines). Capture the list in a variable
+# first: a failure inside <(...) would be ignored, and an index error must stop the run.
+pkg_args() {
+  local name rest
+  [[ -n "$1" ]] || return 0
+  while IFS=$'\t' read -r name rest; do printf -- '-p\n%s\n' "$name"; done <<<"$1"
+}
+
+case "$cmd" in
+  list)
+    crates=$(list)
+    [[ -z "$crates" ]] || tr '\t' ' ' <<<"$crates"
+    ;;
+  pending)
+    todo=$(pending)
+    [[ -z "$todo" ]] || cut -f1,2 <<<"$todo" | tr '\t' ' '
+    ;;
+  package)
+    crates=$(list)
+    mapfile -t args < <(pkg_args "$crates")
+    if ((${#args[@]} == 0)); then echo "no publishable crates; nothing to package"; exit 0; fi
+    "$cargo" package --locked "${args[@]}"
+    ;;
+  semver)
+    # A crate's first release has no baseline to compare against, so it is skipped.
+    todo=$(pending)
+    mapfile -t args < <(pkg_args "$(awk -F'\t' '$3 == "yes"' <<<"$todo")")
+    if ((${#args[@]} == 0)); then echo "no pending crate has an earlier release; nothing to check"; exit 0; fi
+    for ((i = 1; i < ${#args[@]}; i += 2)); do
+      "$cargo" semver-checks check-release -p "${args[i]}"
+    done
+    ;;
+  publish)
+    todo=$(pending)
+    mapfile -t args < <(pkg_args "$todo")
+    if ((${#args[@]} == 0)); then echo "nothing to publish: every publishable crate is on the index"; exit 0; fi
+    "$cargo" publish --locked "${args[@]}"
+    ;;
+  *)
+    echo "unknown command: $cmd (list|pending|package|semver|publish)" >&2
+    exit 2
+    ;;
+esac

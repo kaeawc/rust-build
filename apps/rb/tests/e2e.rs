@@ -624,3 +624,177 @@ fn readme_cannot_cite_a_missing_row() {
 fn readme_cannot_link_a_missing_section() {
     check_readme_links("[S1](docs/benchmarks.md#sizes)", &["S1".into()], &["build-loop".into()]);
 }
+
+// scripts/release/publish.sh and set-version.sh (crates.io publishing, README "Releases →
+// crates.io"), run against a throwaway workspace and a local sparse index: no network.
+#[cfg(unix)]
+fn scratch(name: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("rb-e2e-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("create scratch dir");
+    dir
+}
+
+#[cfg(unix)]
+fn write(path: &std::path::Path, text: &str) {
+    std::fs::create_dir_all(path.parent().expect("path has a parent")).expect("create parent dir");
+    std::fs::write(path, text).expect("write file");
+}
+
+#[cfg(unix)]
+fn script(name: &str) -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/release").join(name)
+}
+
+/// Runs publish.sh `cmd` in `ws` with a local index and a cargo stand-in that records every call
+/// except `metadata`. Returns (success, stdout, recorded cargo calls).
+#[cfg(unix)]
+fn publish_sh(ws: &std::path::Path, index: &std::path::Path, cmd: &str) -> (bool, String, String) {
+    let calls = ws.join("calls");
+    let _ = std::fs::remove_file(&calls);
+    let fake = ws.join("fake-cargo");
+    write(&fake, &format!("#!/bin/sh\nif [ \"$1\" = metadata ]; then exec cargo \"$@\"; fi\necho \"$*\" >> '{}'\n", calls.display()));
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).expect("chmod fake cargo");
+    let out = std::process::Command::new("bash")
+        .arg(script("publish.sh"))
+        .arg(cmd)
+        .current_dir(ws)
+        .env("CARGO", &fake)
+        .env("CRATES_INDEX", index)
+        .output()
+        .expect("run publish.sh");
+    let recorded = std::fs::read_to_string(&calls).unwrap_or_default();
+    (out.status.success(), String::from_utf8_lossy(&out.stdout).into_owned(), recorded)
+}
+
+/// A workspace of `ab`, `abc` and `beta` at 0.2.0, plus `gamma`, which keeps `publish = false`.
+#[cfg(unix)]
+fn publish_workspace(name: &str) -> std::path::PathBuf {
+    let ws = scratch(name);
+    write(&ws.join("Cargo.toml"), "[workspace]\nresolver = \"3\"\nmembers = [\"ab\", \"abc\", \"beta\", \"gamma\"]\n");
+    for krate in ["ab", "abc", "beta", "gamma"] {
+        let publish = if krate == "gamma" { "publish = false\n" } else { "" };
+        write(
+            &ws.join(krate).join("Cargo.toml"),
+            &format!("[package]\nname = \"{krate}\"\nversion = \"0.2.0\"\nedition = \"2024\"\n{publish}"),
+        );
+        write(&ws.join(krate).join("src/lib.rs"), "");
+    }
+    ws
+}
+
+#[cfg(unix)]
+fn index_line(name: &str, vers: &str) -> String {
+    format!("{{\"name\":\"{name}\",\"vers\":\"{vers}\"}}\n")
+}
+
+#[test]
+#[cfg(unix)]
+fn publish_skips_crates_on_the_index_and_a_rerun_publishes_nothing() {
+    let ws = publish_workspace("publish");
+    let index = ws.join("index");
+    // Sparse index layout: 2/ab, 3/a/abc, be/ta/beta. `ab` is up, `abc` has only an older release.
+    write(&index.join("2/ab"), &index_line("ab", "0.2.0"));
+    write(&index.join("3/a/abc"), &index_line("abc", "0.1.0"));
+
+    let (ok, out, calls) = publish_sh(&ws, &index, "list");
+    assert!(ok && calls.is_empty());
+    assert_eq!(out, "ab 0.2.0\nabc 0.2.0\nbeta 0.2.0\n", "gamma has publish = false");
+    let (ok, _, calls) = publish_sh(&ws, &index, "package");
+    assert!(ok);
+    assert_eq!(calls, "package --locked -p ab -p abc -p beta\n", "package covers every publishable crate");
+    let (ok, out, _) = publish_sh(&ws, &index, "pending");
+    assert!(ok);
+    assert_eq!(out, "abc 0.2.0\nbeta 0.2.0\n");
+    let (ok, _, calls) = publish_sh(&ws, &index, "semver");
+    assert!(ok);
+    assert_eq!(calls, "semver-checks check-release -p abc\n", "beta has no earlier release to compare with");
+    let (ok, _, calls) = publish_sh(&ws, &index, "publish");
+    assert!(ok);
+    assert_eq!(calls, "publish --locked -p abc -p beta\n");
+
+    // Stopped after abc reached the index (a rate limit, say): the rerun carries on with beta.
+    write(&index.join("3/a/abc"), &(index_line("abc", "0.1.0") + &index_line("abc", "0.2.0")));
+    let (ok, _, calls) = publish_sh(&ws, &index, "publish");
+    assert!(ok);
+    assert_eq!(calls, "publish --locked -p beta\n");
+
+    // Everything is up: rerunning the release publishes nothing and succeeds.
+    write(&index.join("be/ta/beta"), &index_line("beta", "0.2.0"));
+    let (ok, out, calls) = publish_sh(&ws, &index, "publish");
+    assert!(ok, "{out}");
+    assert!(calls.is_empty(), "a finished release published again: {calls}");
+    let (ok, _, calls) = publish_sh(&ws, &index, "semver");
+    assert!(ok && calls.is_empty());
+    let _ = std::fs::remove_dir_all(&ws);
+}
+
+#[test]
+#[cfg(unix)]
+fn publish_is_a_no_op_when_no_crate_opts_in() {
+    let ws = scratch("publish-none");
+    write(&ws.join("Cargo.toml"), "[package]\nname = \"solo\"\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n");
+    write(&ws.join("src/lib.rs"), "");
+    let index = ws.join("index");
+    for cmd in ["list", "pending", "package", "semver", "publish"] {
+        let (ok, _, calls) = publish_sh(&ws, &index, cmd);
+        assert!(ok, "{cmd} failed with nothing publishable");
+        assert!(calls.is_empty(), "{cmd} ran cargo with nothing publishable: {calls}");
+    }
+    let _ = std::fs::remove_dir_all(&ws);
+}
+
+#[test]
+#[cfg(unix)]
+fn publish_stops_when_the_index_cannot_be_read() {
+    let ws = publish_workspace("publish-down");
+    // A port nothing listens on: the lookup fails, which must never read as "not published".
+    let port = std::net::TcpListener::bind("127.0.0.1:0").expect("bind").local_addr().expect("addr").port();
+    let index = std::path::PathBuf::from(format!("http://127.0.0.1:{port}"));
+    for cmd in ["pending", "semver", "publish"] {
+        let (ok, _, calls) = publish_sh(&ws, &index, cmd);
+        assert!(!ok, "{cmd} succeeded without the index");
+        assert!(calls.is_empty(), "{cmd} ran cargo without the index: {calls}");
+    }
+    let _ = std::fs::remove_dir_all(&ws);
+}
+
+#[test]
+#[cfg(unix)]
+fn set_version_rewrites_the_workspace_version_and_internal_pins() {
+    let dir = scratch("set-version");
+    write(&dir.join("Cargo.toml"), &repo_file("Cargo.toml"));
+    write(&dir.join("desktop/Cargo.toml"), &repo_file("desktop/Cargo.toml"));
+    let run = |v: &str| {
+        std::process::Command::new("bash").arg(script("set-version.sh")).arg(v).current_dir(&dir).output().expect("run set-version.sh")
+    };
+
+    let out = run("1.2.3-rc.1");
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let root = std::fs::read_to_string(dir.join("Cargo.toml")).expect("read Cargo.toml");
+    assert!(root.contains("[workspace.package]\nversion = \"1.2.3-rc.1\"\n"));
+    let pins: Vec<&str> = root.lines().filter(|l| l.starts_with("rb-") && l.contains("path = ")).collect();
+    assert!(pins.len() >= 5, "internal deps not found: {pins:?}");
+    for pin in pins {
+        assert!(pin.ends_with(", version = \"=1.2.3-rc.1\" }"), "pin not rewritten: {pin}");
+    }
+    let desktop = std::fs::read_to_string(dir.join("desktop/Cargo.toml")).expect("read desktop/Cargo.toml");
+    assert!(desktop.contains("\nversion = \"1.2.3-rc.1\"\n"));
+
+    assert_eq!(run("1.2").status.code(), Some(2), "a malformed version is refused");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The repository itself: internal deps carry the exact pin set-version.sh rewrites.
+#[test]
+fn internal_dependencies_are_pinned_to_the_workspace_version() {
+    let root = repo_file("Cargo.toml");
+    let version =
+        root.split("[workspace.package]\nversion = \"").nth(1).and_then(|r| r.split('"').next()).expect("workspace.package.version");
+    let pins: Vec<&str> = root.lines().filter(|l| l.starts_with("rb-") && l.contains("path = ")).collect();
+    assert!(!pins.is_empty());
+    for pin in pins {
+        assert!(pin.contains(&format!("version = \"={version}\"")), "{pin}: pin it with version = \"={version}\"");
+    }
+}
