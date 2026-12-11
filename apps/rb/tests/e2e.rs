@@ -498,8 +498,62 @@ async fn sni_routes_pick_upstream_and_certificate_and_metrics_are_served() {
 // docs"): every measured row is dated, names a known machine and a command, and the README only
 // quotes rows that exist.
 fn repo_file(path: &str) -> String {
-    let full = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").join(path);
+    let full = repo_root().join(path);
     std::fs::read_to_string(&full).unwrap_or_else(|e| panic!("{}: {e}", full.display()))
+}
+
+/// The checkout this test runs in, read at run time. A path baked in with `env!` names the
+/// checkout that compiled the binary, which a reused or seeded worktree can leave stale
+/// (docs/development.md, "Working in several worktrees").
+fn repo_root() -> std::path::PathBuf {
+    let manifest = std::env::var_os("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR");
+    std::path::Path::new(&manifest).join("../..")
+}
+
+/// Lines in Rust `source` that bake the manifest dir into a binary at compile time.
+fn baked_manifest_dirs(source: &str) -> Vec<usize> {
+    let needle = concat!("env!(", "\"CARGO_MANIFEST_DIR\")");
+    source.lines().enumerate().filter(|(_, l)| l.contains(needle)).map(|(i, _)| i + 1).collect()
+}
+
+fn rust_sources(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let name = entry.file_name();
+        if path.is_dir() {
+            if name != "target" && name != "node_modules" {
+                rust_sources(&path, out);
+            }
+        } else if path.extension().is_some_and(|e| e == "rs") && name != "build.rs" {
+            out.push(path);
+        }
+    }
+}
+
+#[test]
+fn no_compile_time_manifest_dir_outside_build_scripts() {
+    let root = repo_root();
+    let mut files = Vec::new();
+    for dir in ["apps", "crates", "desktop"] {
+        rust_sources(&root.join(dir), &mut files);
+    }
+    assert!(files.len() > 10, "found only {files:?}");
+    let hits: Vec<String> = files
+        .iter()
+        .flat_map(|f| {
+            let src = std::fs::read_to_string(f).unwrap_or_default();
+            baked_manifest_dirs(&src).into_iter().map(move |n| format!("{}:{n}", f.display()))
+        })
+        .collect();
+    assert!(hits.is_empty(), "read CARGO_MANIFEST_DIR at run time (std::env::var_os), not with env!: {hits:?}");
+}
+
+#[test]
+fn baked_manifest_dir_is_found() {
+    let src = concat!("let a = 1;\nlet p = env!(", "\"CARGO_MANIFEST_DIR\");\n");
+    assert_eq!(baked_manifest_dirs(src), vec![2]);
+    assert!(baked_manifest_dirs("std::env::var_os(\"CARGO_MANIFEST_DIR\")").is_empty());
 }
 
 fn cells(line: &str) -> Option<Vec<&str>> {

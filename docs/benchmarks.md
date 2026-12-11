@@ -31,6 +31,10 @@ What you wait for between saving a file and seeing the result.
 | Row | Measure | Value | Runs | Date | Machine | Command |
 | --- | --- | --- | --- | --- | --- | --- |
 | S1 | Rune git dependency on disk once fetched (rev `7a70745`) | 259 MB (112 MB source, 148 MB git objects) | 1 (a size, not a timing) | 2026-12-10 | `cloud-4` | `cd desktop && cargo fetch && du -sh ~/.cargo/git/checkouts/rune-*/7a70745` |
+| S2 | Root `target/` of a fresh worktree after `cargo c` | 256 MB (81 MB `incremental/`) | 1 (a size, not a timing) | 2026-12-11 | `cloud-4` | `git worktree add <dir> origin/main`, then in `<dir>` `cargo c && du -sb target && du -sbc target/*/incremental` |
+| S3 | Root `target/` after S2, then building every test (what `cargo t` adds) | 1.19 GB (470 MB `incremental/`) | 1 (a size, not a timing) | 2026-12-11 | `cloud-4` | as S2, then `cargo nextest run --no-run` |
+| S4 | Root `target/` after S3, then a release `rb` | 1.71 GB (609 MB `incremental/`) | 1 (a size, not a timing) | 2026-12-11 | `cloud-4` | as S3, then `cargo build --release -p rb` |
+| S5 | `desktop/target/` of the same worktree after `cargo check --all-targets` | 626 MB | 1 (a size, not a timing) | 2026-12-11 | `cloud-4` | in `<dir>/desktop`: `cargo check --all-targets && du -sb target` |
 
 ## Runtime
 
@@ -54,6 +58,8 @@ Claims here have no number until a row above backs them.
   doctests off and the single `e2e` binary each have a "why" in the README but no before/after
   row.
 - **sccache across worktrees.** No cold-vs-shared measurement yet.
+- **The desktop test build per worktree.** `cd desktop && cargo test --no-run` doesn't link on
+  `cloud-4` (no `libxkbcommon`), so `desktop/target/` after tests has no row beside S5.
 - **Against golang-build.** No row compares `rb loadgen` with golang-build's `cmd/loadgen` on the
   same host.
 - **Library hot paths.** `rb-core`'s rate limiter, kv store, id generators and stats have no
