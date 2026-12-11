@@ -1,5 +1,5 @@
 # Fast paths for the inner loop. Everything is plain cargo underneath.
-.PHONY: check test lint fmt deny ci watch run serve serve-tls desktop desktop-test desktop-snap dist docker docker-dev tools web web-dev web-test web-e2e serve-web types release
+.PHONY: check test lint fmt deny unsafe ci watch run serve serve-tls desktop desktop-test desktop-snap dist docker docker-dev tools web web-dev web-test web-e2e serve-web types release
 
 check:            ## type-check everything (no codegen, no link): the inner loop
 	cargo check --all-targets
@@ -16,7 +16,10 @@ fmt:
 deny:             ## dependency policy: duplicates, banned crates, advisories, licenses
 	cargo deny check
 
-ci: fmt lint deny test ## what CI runs, locally
+unsafe:           ## unsafe only in the boundary crates AGENTS.md lists
+	scripts/check-unsafe.sh
+
+ci: fmt lint deny unsafe test ## what CI runs, locally
 
 watch:            ## re-check on save (bacon); `bacon test`, `bacon clippy` for other jobs
 	bacon
