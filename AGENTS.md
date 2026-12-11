@@ -13,6 +13,8 @@ Rust port of golang-build: API server, CLI clients, TLS tunnel, and a Rune deskt
   `tokio-tungstenite`, which axum depends on), keep our version matched to the framework's and
   bump both together when the framework moves; add a Dependabot `ignore` so it stops proposing
   it. Only add a `skip` in `deny.toml` for duplicates we can't control, with a reason.
+- User-visible changes go under `## [Unreleased]` in `CHANGELOG.md`; `scripts/release/release.sh
+  X.Y.Z` (`make release VERSION=X.Y.Z`) opens the release PR, and merging it publishes.
 - Time goes through `rb_core::clock::Clock`, sleeps in retry through `Sleeper`: tests use fakes,
   never real waits.
 - A new operation is a `METHODS` entry in `rb-server/src/methods.rs` first (name, help, `Safety`,

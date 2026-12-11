@@ -54,9 +54,9 @@ types:            ## regenerate web/src/api/gen from the Rust DTOs (ts-rs); CI f
 	rm -rf web/src/api/gen
 	TS_RS_EXPORT_DIR=$(CURDIR)/web/src/api/gen TS_RS_LARGE_INT=number cargo test -q -p rb-server -p rb-core -p rb-tokens --features ts export_bindings
 
-release:          ## bump to VERSION, run the checks, commit and tag (push: git push --atomic origin main vVERSION)
+release:          ## open the release PR for VERSION; merging it publishes (manual tag: scripts/release/bump.sh)
 	@test -n "$(VERSION)" || { echo "usage: make release VERSION=x.y.z" >&2; exit 2; }
-	scripts/release/bump.sh $(VERSION)
+	scripts/release/release.sh $(VERSION)
 
 desktop:
 	cd desktop && cargo run
