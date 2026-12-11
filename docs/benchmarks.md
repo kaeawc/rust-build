@@ -31,6 +31,11 @@ What you wait for between saving a file and seeing the result.
 | Row | Measure | Value | Runs | Date | Machine | Command |
 | --- | --- | --- | --- | --- | --- | --- |
 | S1 | Rune git dependency on disk once fetched (rev `7a70745`) | 259 MB (112 MB source, 148 MB git objects) | 1 (a size, not a timing) | 2026-12-10 | `cloud-4` | `cd desktop && cargo fetch && du -sh ~/.cargo/git/checkouts/rune-*/7a70745` |
+| S2 | Root `target/` of one worktree after `cargo c` from empty | 250 MiB (78 MiB incremental) | 1 (a size, not a timing) | 2026-12-11 | `cloud-4` | `CARGO_TARGET_DIR=$t cargo c -q && du -sm $t`, `$t` empty |
+| S3 | Root `target/` after `cargo c`, then building every test (`cargo t`) | 1,149 MiB (457 MiB incremental) | 1 (a size, not a timing) | 2026-12-11 | `cloud-4` | as S2, then `CARGO_TARGET_DIR=$t cargo nextest run --no-run && du -sm $t` |
+| S4 | Root `target/` after S3, then `cargo build --release -p rb` | 1,651 MiB (590 MiB incremental) | 1 (a size, not a timing) | 2026-12-11 | `cloud-4` | as S3, then `CARGO_TARGET_DIR=$t cargo build -q --release -p rb && du -sm $t` |
+| S5 | `desktop/target/` after `cd desktop && cargo check` from empty | 606 MiB | 1 (a size, not a timing) | 2026-12-11 | `cloud-4` | `cd desktop && cargo check -q && du -sh target` |
+| S6 | S3 with full debuginfo instead of the `dev` profile's settings | 2,508 MiB (864 MiB incremental) | 1 (a size, not a timing) | 2026-12-11 | `cloud-4` | as S3, adding `--config 'profile.dev.debug=true' --config 'profile.dev.package."*".debug=true'` to both commands |
 
 ## Runtime
 
@@ -54,6 +59,8 @@ Claims here have no number until a row above backs them.
   doctests off and the single `e2e` binary each have a "why" in the README but no before/after
   row.
 - **sccache across worktrees.** No cold-vs-shared measurement yet.
+- **The desktop test build.** `desktop/target/` after `cargo test` (S5 covers `cargo check` only):
+  the `cloud-4` VM lacks `libxkbcommon`, so the test binary doesn't link there.
 - **Against golang-build.** No row compares `rb loadgen` with golang-build's `cmd/loadgen` on the
   same host.
 - **Library hot paths.** `rb-core`'s rate limiter, kv store, id generators and stats have no

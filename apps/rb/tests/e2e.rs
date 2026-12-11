@@ -498,8 +498,66 @@ async fn sni_routes_pick_upstream_and_certificate_and_metrics_are_served() {
 // docs"): every measured row is dated, names a known machine and a command, and the README only
 // quotes rows that exist.
 fn repo_file(path: &str) -> String {
-    let full = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").join(path);
+    let full = repo_root().join(path);
     std::fs::read_to_string(&full).unwrap_or_else(|e| panic!("{}: {e}", full.display()))
+}
+
+/// The checkout under test, resolved when the test runs. A path baked in at compile time
+/// (`env!` of the manifest dir, `file!()`) names whichever worktree built the binary, which is a
+/// different checkout once a target dir is reused or seeded (docs/development.md).
+fn repo_root() -> std::path::PathBuf {
+    let manifest = std::env::var_os("CARGO_MANIFEST_DIR").expect("cargo and nextest set CARGO_MANIFEST_DIR");
+    std::path::PathBuf::from(manifest).join("../..")
+}
+
+/// Files under `dir` with extension `ext`, skipping build output, dependencies and VCS data.
+fn source_files(dir: &std::path::Path, ext: &str, out: &mut Vec<std::path::PathBuf>) {
+    for entry in std::fs::read_dir(dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display())) {
+        let path = entry.expect("dir entry").path();
+        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+        if path.is_dir() {
+            if !matches!(name, "target" | "node_modules" | "dist") && !name.starts_with('.') {
+                source_files(&path, ext, out);
+            }
+        } else if path.extension().is_some_and(|e| e == ext) {
+            out.push(path);
+        }
+    }
+}
+
+/// Code outside build scripts that bakes the manifest dir in at compile time, as `file:line`.
+fn baked_manifest_dirs(file: &str, text: &str) -> Vec<String> {
+    let needle = concat!("env!(\"", "CARGO_MANIFEST_DIR\")");
+    if file.ends_with("build.rs") {
+        return Vec::new();
+    }
+    text.lines().enumerate().filter(|(_, l)| l.contains(needle)).map(|(i, _)| format!("{file}:{}", i + 1)).collect()
+}
+
+// A reused or seeded target dir keeps binaries whose baked paths point at another checkout, so a
+// test or tool reading the repo through them checks the wrong tree and passes falsely.
+#[test]
+fn repo_paths_are_resolved_at_run_time() {
+    let root = repo_root();
+    let mut files = Vec::new();
+    source_files(&root, "rs", &mut files);
+    assert!(files.len() > 10, "found only {} .rs files under {}", files.len(), root.display());
+    let hits: Vec<String> = files
+        .iter()
+        .flat_map(|f| {
+            let rel = f.strip_prefix(&root).unwrap_or(f).display().to_string();
+            baked_manifest_dirs(&rel, &std::fs::read_to_string(f).unwrap_or_default())
+        })
+        .collect();
+    assert!(hits.is_empty(), "use std::env::var_os(\"CARGO_MANIFEST_DIR\") at run time instead of the compile-time macro: {hits:?}");
+}
+
+#[test]
+fn baked_manifest_dir_is_found_outside_build_scripts_only() {
+    let code = concat!("let p = env!(\"", "CARGO_MANIFEST_DIR\");\n");
+    assert_eq!(baked_manifest_dirs("crates/a/src/lib.rs", &format!("// x\n{code}")), ["crates/a/src/lib.rs:2"]);
+    assert!(baked_manifest_dirs("crates/a/build.rs", code).is_empty());
+    assert!(baked_manifest_dirs("crates/a/src/lib.rs", "std::env::var_os(\"CARGO_MANIFEST_DIR\")").is_empty());
 }
 
 fn cells(line: &str) -> Option<Vec<&str>> {
@@ -623,4 +681,53 @@ fn readme_cannot_cite_a_missing_row() {
 #[should_panic(expected = "#sizes")]
 fn readme_cannot_link_a_missing_section() {
     check_readme_links("[S1](docs/benchmarks.md#sizes)", &["S1".into()], &["build-loop".into()]);
+}
+
+fn git(dir: &std::path::Path, args: &[&str]) -> std::process::Output {
+    let out = std::process::Command::new("git")
+        .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "init.defaultBranch=main"])
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .expect("run git");
+    assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    out
+}
+
+// `make worktree NAME=...` puts every worktree under one directory, refuses to clobber one, and
+// says how to share compiled dependencies.
+#[cfg(unix)]
+#[test]
+fn worktree_script_creates_a_branch_worktree_under_one_root() {
+    let tmp = std::env::temp_dir().join(format!("rb-worktree-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    let repo = tmp.join("repo");
+    std::fs::create_dir_all(repo.join("scripts")).expect("mkdir");
+    std::fs::copy(repo_root().join("scripts/worktree.sh"), repo.join("scripts/worktree.sh")).expect("copy script");
+    git(&repo, &["init", "-q"]);
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-qm", "init"]);
+    let run = |name: &str| {
+        std::process::Command::new("bash")
+            .args(["scripts/worktree.sh", name, "main"])
+            .env("RB_WORKTREE_ROOT", tmp.join("wt"))
+            .env_remove("RUSTC_WRAPPER")
+            .current_dir(&repo)
+            .output()
+            .expect("run worktree.sh")
+    };
+
+    let out = run("feat/x");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "{stdout}{}", String::from_utf8_lossy(&out.stderr));
+    let dir = tmp.join("wt/feat-x");
+    assert!(dir.join("scripts/worktree.sh").is_file(), "no checkout at {}", dir.display());
+    let head = git(&dir, &["rev-parse", "--abbrev-ref", "HEAD"]);
+    assert_eq!(String::from_utf8_lossy(&head.stdout).trim(), "feat/x");
+    assert!(stdout.contains("RUSTC_WRAPPER=sccache"), "no sccache hint: {stdout}");
+
+    let again = run("feat/x");
+    assert_eq!(again.status.code(), Some(1), "an existing worktree must not be replaced");
+    assert_eq!(run("a..b").status.code(), Some(2), "an invalid branch name is refused");
+    let _ = std::fs::remove_dir_all(&tmp);
 }

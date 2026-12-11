@@ -177,7 +177,8 @@ mod tests {
 
     #[test]
     fn embedded_list_matches_the_directory() {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../sql/migrations");
+        let dir = std::path::PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR"))
+            .join("../../sql/migrations");
         let mut on_disk: Vec<String> = std::fs::read_dir(&dir)
             .expect("sql/migrations exists")
             .filter_map(|e| e.ok()?.file_name().into_string().ok())

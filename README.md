@@ -116,6 +116,7 @@ cargo lint     # alias: clippy --all-targets -D warnings
 bacon          # re-check on save (t: tests, c: clippy, d: desktop)
 make ci        # fmt + lint + test, like CI
 make tools     # cargo-binstall → nextest, bacon, sccache (prebuilt binaries)
+make worktree NAME=b  # branch b in its own worktree (docs/development.md)
 ```
 
 What makes it fast, and why:
@@ -150,6 +151,8 @@ What makes it fast, and why:
   [B3](docs/benchmarks.md#build-loop).
 - **sccache (optional).** With `make tools`, `export RUSTC_WRAPPER=sccache` shares compiled deps
   across git worktrees and clones. ([not yet measured](docs/benchmarks.md#not-yet-measured))
+  Running several worktrees on one machine, and what each costs on disk:
+  [docs/development.md](docs/development.md#working-in-several-worktrees).
 
 CI (`.github/workflows/ci.yml`): `fmt` (no compile, no cache) · `lint` (clippy, check-mode cache)
 · `test` (nextest, JUnit) · `build` (release `rb` artifact), each with its own
