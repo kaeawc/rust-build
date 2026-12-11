@@ -32,7 +32,10 @@ impl ClientTls {
             rb_tls::Trust::WebPki
         };
         let identity = match (&self.client_cert, &self.client_key) {
-            (Some(c), Some(k)) => Some(rb_tls::Identity::from_pem_files(c, k)?),
+            (Some(c), Some(k)) => {
+                warn_if_exposed(k);
+                Some(rb_tls::Identity::from_pem_files(c, k)?)
+            }
             _ => None,
         };
         Ok(rb_tls::ClientOptions { trust, alpn: Vec::new(), identity })
@@ -64,7 +67,10 @@ impl ServerTls {
     /// Builds a server config, or `None` when no TLS flags were given.
     pub fn config(&self, alpn: &[&[u8]]) -> anyhow::Result<Option<std::sync::Arc<rb_tls::rustls::ServerConfig>>> {
         let identity = match (&self.cert, &self.key, &self.self_signed) {
-            (Some(c), Some(k), _) => rb_tls::Identity::from_pem_files(c, k)?,
+            (Some(c), Some(k), _) => {
+                warn_if_exposed(k);
+                rb_tls::Identity::from_pem_files(c, k)?
+            }
             (_, _, Some(hosts)) => {
                 let hosts = if hosts.is_empty() { vec!["localhost".to_string()] } else { hosts.clone() };
                 tracing::warn!(?hosts, "serving a throwaway self-signed certificate");
@@ -87,5 +93,13 @@ impl ServerTls {
             }
             None => rb_tls::server_config(identity, alpn)?,
         })
+    }
+}
+
+/// Warns, like ssh, when a private key file is readable by group or others. Hosts without file
+/// modes (`Unavailable`) and read errors stay quiet: loading the key reports those.
+fn warn_if_exposed(key: &std::path::Path) {
+    if let Ok(Some(mode)) = rb_tls::keyfile::exposed(key) {
+        tracing::warn!(key = %key.display(), mode = format_args!("{mode:o}"), "private key is readable by group or others; chmod 600 it");
     }
 }

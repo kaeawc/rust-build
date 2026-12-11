@@ -56,6 +56,10 @@ jobs:
       - run: cargo clippy --locked --all-targets --profile ci -- -D warnings
       # Optional features (OpenTelemetry, database backends) compile and lint too.
       - run: cargo clippy --locked --all-targets --all-features --profile ci -- -D warnings
+      # macOS- and Windows-only code (`cfg(unix)`/`cfg(not(unix))` arms, `target_os` gates) is
+      # type-checked and linted here, on Linux: clippy stops before codegen, so no SDK or linker.
+      - run: scripts/cross-clippy.sh aarch64-apple-darwin --locked --all-features --profile ci
+      - run: scripts/cross-clippy.sh x86_64-pc-windows-msvc --locked --all-features --profile ci
 
   # Dependency policy (deny.toml): one version per crate, no aws-lc/OpenSSL, RustSec advisories,
   # licenses, sources. Reads Cargo.lock only — no compilation.
