@@ -201,6 +201,11 @@ jobs:
           CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: -C target-feature=+crt-static
           MACOSX_DEPLOYMENT_TARGET: "11.0"
         run: cargo build --locked --profile dist -p rb --features full --target "$TARGET"
+      # install-action unpacks the Windows build with unzip, which windows-2025 images stopped
+      # shipping (image 20261207); Chocolatey is on the image.
+      - name: unzip for install-action
+        if: runner.os == 'Windows'
+        run: command -v unzip || choco install unzip --no-progress -y
       - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
         with:
           tool: cargo-cyclonedx
