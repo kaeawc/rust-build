@@ -11,6 +11,8 @@ name: Release
 #   - secret HOMEBREW_TAP_TOKEN in that environment (fine-grained PAT, Contents: read/write on
 #     kaeawc/homebrew-tap). GHCR and attestations use GITHUB_TOKEN.
 #   - optional repo variables: RELEASE_DESKTOP=false (skip desktop), HOMEBREW_TAP=false
+#   - crates.io (only once a crate opts in, see README "Releases → crates.io"): environment
+#     `crates-io`, and a trusted publisher per crate: this repo, `release.yml`, `crates-io`.
 on:
   push:
     tags: ["v*"]
@@ -199,6 +201,11 @@ jobs:
           CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: -C target-feature=+crt-static
           MACOSX_DEPLOYMENT_TARGET: "11.0"
         run: cargo build --locked --profile dist -p rb --features full --target "$TARGET"
+      # install-action unpacks the Windows build with unzip, which windows-2025 images stopped
+      # shipping (image 20261207); Chocolatey is on the image.
+      - name: unzip for install-action
+        if: runner.os == 'Windows'
+        run: command -v unzip || choco install unzip --no-progress -y
       - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
         with:
           tool: cargo-cyclonedx
@@ -476,10 +483,34 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  # crates.io, opt-in: every publishable crate (no `publish = false`) is packaged and built from
+  # its .crate, the way users get it, on every run including dry runs. With none, a no-op.
+  crates:
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    outputs:
+      publishable: ${{ steps.list.outputs.publishable }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup show active-toolchain || rustup toolchain install
+      - name: Publishable crates
+        id: list
+        run: |
+          set -euo pipefail
+          crates=$(bash scripts/release/publish.sh list)
+          echo "${crates:-none}"
+          if [[ -n "$crates" ]]; then publishable=true; else publishable=false; fi
+          echo "publishable=$publishable" >> "$GITHUB_OUTPUT"
+      - name: Package
+        run: bash scripts/release/publish.sh package
+
   # Draft → upload → attest → verify → publish. Re-runs are idempotent: an existing draft gets
   # `upload --clobber`, an already-published release is left alone (GitHub releases are immutable).
   release:
-    needs: [verify, checksums, smoke-cli, smoke-desktop, docker]
+    needs: [verify, checksums, smoke-cli, smoke-desktop, docker, crates]
     if: ${{ !cancelled() && !failure() && needs.verify.outputs.publish == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -630,3 +661,52 @@ jobs:
           REPO: ${{ github.repository }}
           REQUIRE_TOKEN: "1"
         run: bash scripts/release/update-brew-formula.sh
+
+  # Trusted publishing: the job's OIDC token is exchanged for a crates.io token that lives 30
+  # minutes and is revoked at the end, so no registry secret is stored. Resumable: crates already
+  # on the index are skipped, so a rerun carries on, and a rerun of a finished release is a no-op.
+  crates-io:
+    needs: [verify, crates, release]
+    if: ${{ !cancelled() && needs.release.result == 'success' && needs.crates.outputs.publishable == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    environment: crates-io
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      CRATES_API: https://crates.io/api/v1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup show active-toolchain || rustup toolchain install
+      - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
+        with:
+          tool: cargo-semver-checks
+      # Against each crate's last release; a crate's first release has no baseline and is skipped.
+      - name: No accidental breaking change
+        run: bash scripts/release/publish.sh semver
+      - name: Publish
+        run: |
+          set -euo pipefail
+          pending=$(bash scripts/release/publish.sh pending)
+          if [[ -z "$pending" ]]; then echo "nothing to publish: every crate is on the index"; exit 0; fi
+          echo "$pending"
+          ua="rust-build-release (github.com/${GITHUB_REPOSITORY})"
+          jwt=$(curl -fsS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=crates.io" | jq -r .value)
+          echo "::add-mask::$jwt"
+          token=$(JWT="$jwt" jq -n '{jwt: env.JWT}' | curl -sS --fail-with-body -A "$ua" \
+            -H 'Content-Type: application/json' --data @- "$CRATES_API/trusted_publishing/tokens" | jq -r .token)
+          if [[ -z "$token" || "$token" == null ]]; then
+            echo "::error::crates.io issued no token: is a trusted publisher (this repo, release.yml, crates-io) set on every crate?"
+            exit 1
+          fi
+          echo "::add-mask::$token"
+          revoke() {
+            curl -fsS -A "$ua" -X DELETE -H "Authorization: Bearer $token" "$CRATES_API/trusted_publishing/tokens" >/dev/null ||
+              echo "::warning::could not revoke the crates.io token; it expires on its own within 30 minutes"
+          }
+          trap revoke EXIT
+          CARGO_REGISTRY_TOKEN="$token" bash scripts/release/publish.sh publish

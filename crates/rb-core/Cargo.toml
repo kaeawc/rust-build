@@ -5,6 +5,9 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
 publish.workspace = true
 
 [lib]
@@ -23,3 +26,8 @@ ts-rs = { workspace = true, optional = true }
 
 [lints]
 workspace = true
+
+# docs.rs: document every feature, with feature badges on gated items.
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]

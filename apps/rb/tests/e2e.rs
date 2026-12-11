@@ -540,3 +540,308 @@ async fn sni_routes_pick_upstream_and_certificate_and_metrics_are_served() {
     ts.stop().await;
     srv.shutdown().await;
 }
+
+// docs/benchmarks.md is the one source of published numbers (AGENTS.md, "Benchmarks and public
+// docs"): every measured row is dated, names a known machine and a command, and the README only
+// quotes rows that exist.
+fn repo_file(path: &str) -> String {
+    let full = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").join(path);
+    std::fs::read_to_string(&full).unwrap_or_else(|e| panic!("{}: {e}", full.display()))
+}
+
+fn cells(line: &str) -> Option<Vec<&str>> {
+    let inner = line.trim().strip_prefix('|')?.strip_suffix('|')?;
+    Some(inner.split('|').map(str::trim).collect())
+}
+
+fn is_row_id(s: &str) -> bool {
+    let mut c = s.chars();
+    c.next().is_some_and(|f| f.is_ascii_uppercase()) && s.len() > 1 && c.all(|d| d.is_ascii_digit())
+}
+
+fn is_date(s: &str) -> bool {
+    let b = s.as_bytes();
+    b.len() == 10 && b[4] == b'-' && b[7] == b'-' && b.iter().enumerate().all(|(i, c)| i == 4 || i == 7 || c.is_ascii_digit())
+}
+
+fn slug(heading: &str) -> String {
+    heading
+        .trim()
+        .to_lowercase()
+        .chars()
+        .filter_map(|c| match c {
+            ' ' => Some('-'),
+            c if c.is_alphanumeric() || c == '-' || c == '_' => Some(c),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Row ids, the machine ids they may name, and the heading anchors of a benchmarks file.
+fn benchmark_rows(doc: &str) -> (Vec<String>, Vec<String>) {
+    let mut machines = Vec::new();
+    let mut ids = Vec::new();
+    let mut header: Option<Vec<String>> = None;
+    for line in doc.lines() {
+        let Some(row) = cells(line) else {
+            header = None;
+            continue;
+        };
+        let Some(h) = &header else {
+            header = Some(row.iter().map(|s| s.to_string()).collect());
+            continue;
+        };
+        if row.iter().all(|c| c.chars().all(|ch| ch == '-')) {
+            continue;
+        }
+        if h[0] == "Id" {
+            machines.push(row[0].to_string());
+            continue;
+        }
+        assert_eq!(h[0], "Row", "unknown table: {line}");
+        assert!(is_row_id(row[0]), "row id {:?}: {line}", row[0]);
+        assert_eq!(row.len(), h.len(), "cell count: {line}");
+        let col = |name: &str| row[h.iter().position(|c| c == name).unwrap_or_else(|| panic!("no {name} column: {line}"))];
+        for name in ["Measure", "Value", "Runs (range)", "Command"] {
+            if h.iter().any(|c| c == name) {
+                assert!(!col(name).is_empty(), "{} has no {name}", row[0]);
+            }
+        }
+        assert!(is_date(col("Date")), "{} date {:?}", row[0], col("Date"));
+        assert!(machines.iter().any(|m| m == col("Machine")), "{} machine {:?} isn't in Machines", row[0], col("Machine"));
+        assert!(!ids.contains(&row[0].to_string()), "duplicate row {}", row[0]);
+        ids.push(row[0].to_string());
+    }
+    let anchors = doc.lines().filter_map(|l| l.strip_prefix("## ")).map(slug).collect();
+    (ids, anchors)
+}
+
+/// Every `docs/benchmarks.md` link: the anchor must exist, and so must each row id in its text.
+fn check_readme_links(readme: &str, ids: &[String], anchors: &[String]) -> usize {
+    let mut links = 0;
+    for (at, _) in readme.match_indices("](docs/benchmarks.md") {
+        let text = &readme[readme[..at].rfind('[').expect("link text") + 1..at];
+        let rest = &readme[at + "](docs/benchmarks.md".len()..];
+        let target = &rest[..rest.find(')').expect("link end")];
+        if let Some(anchor) = target.strip_prefix('#') {
+            assert!(anchors.iter().any(|a| a == anchor), "README links #{anchor}, which docs/benchmarks.md lacks");
+        }
+        for id in text.split([',', ' ']).filter(|t| is_row_id(t)) {
+            assert!(ids.iter().any(|r| r == id), "README cites row {id}, which docs/benchmarks.md lacks");
+        }
+        links += 1;
+    }
+    links
+}
+
+#[test]
+fn benchmarks_doc_rows_are_complete_and_readme_quotes_only_its_rows() {
+    let (ids, anchors) = benchmark_rows(&repo_file("docs/benchmarks.md"));
+    assert!(!ids.is_empty());
+    let readme = repo_file("README.md");
+    assert!(check_readme_links(&readme, &ids, &anchors) > 0, "README links no benchmark row");
+    // "~170 MB" is an estimate: published numbers are measured, and quoted from a row.
+    assert!(!readme.contains('~'), "README has an approximate number; measure it into docs/benchmarks.md");
+}
+
+#[test]
+#[should_panic(expected = "machine")]
+fn benchmark_rows_need_a_known_machine() {
+    benchmark_rows(
+        "| Id | Machine |\n| --- | --- |\n| `a` | x |\n\n| Row | Measure | Value | Date | Machine | Command |\n| --- | --- | --- | --- | --- | --- |\n| B1 | m | 1 s | 2026-12-10 | `b` | c |\n",
+    );
+}
+
+#[test]
+#[should_panic(expected = "date")]
+fn benchmark_rows_need_a_date() {
+    benchmark_rows(
+        "| Row | Measure | Value | Date | Machine | Command |\n| --- | --- | --- | --- | --- | --- |\n| B1 | m | 1 s | recently | `a` | c |\n",
+    );
+}
+
+#[test]
+#[should_panic(expected = "cites row B9")]
+fn readme_cannot_cite_a_missing_row() {
+    check_readme_links("fast ([B9](docs/benchmarks.md#build-loop))", &["B1".into()], &["build-loop".into()]);
+}
+
+#[test]
+#[should_panic(expected = "#sizes")]
+fn readme_cannot_link_a_missing_section() {
+    check_readme_links("[S1](docs/benchmarks.md#sizes)", &["S1".into()], &["build-loop".into()]);
+}
+
+// scripts/release/publish.sh and set-version.sh (crates.io publishing, README "Releases →
+// crates.io"), run against a throwaway workspace and a local sparse index: no network.
+#[cfg(unix)]
+fn scratch(name: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("rb-e2e-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("create scratch dir");
+    dir
+}
+
+#[cfg(unix)]
+fn write(path: &std::path::Path, text: &str) {
+    std::fs::create_dir_all(path.parent().expect("path has a parent")).expect("create parent dir");
+    std::fs::write(path, text).expect("write file");
+}
+
+#[cfg(unix)]
+fn script(name: &str) -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/release").join(name)
+}
+
+/// Runs publish.sh `cmd` in `ws` with a local index and a cargo stand-in that records every call
+/// except `metadata`. Returns (success, stdout, recorded cargo calls).
+#[cfg(unix)]
+fn publish_sh(ws: &std::path::Path, index: &std::path::Path, cmd: &str) -> (bool, String, String) {
+    let calls = ws.join("calls");
+    let _ = std::fs::remove_file(&calls);
+    let fake = ws.join("fake-cargo");
+    write(&fake, &format!("#!/bin/sh\nif [ \"$1\" = metadata ]; then exec cargo \"$@\"; fi\necho \"$*\" >> '{}'\n", calls.display()));
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).expect("chmod fake cargo");
+    let out = std::process::Command::new("bash")
+        .arg(script("publish.sh"))
+        .arg(cmd)
+        .current_dir(ws)
+        .env("CARGO", &fake)
+        .env("CRATES_INDEX", index)
+        .output()
+        .expect("run publish.sh");
+    let recorded = std::fs::read_to_string(&calls).unwrap_or_default();
+    (out.status.success(), String::from_utf8_lossy(&out.stdout).into_owned(), recorded)
+}
+
+/// A workspace of `ab`, `abc` and `beta` at 0.2.0, plus `gamma`, which keeps `publish = false`.
+#[cfg(unix)]
+fn publish_workspace(name: &str) -> std::path::PathBuf {
+    let ws = scratch(name);
+    write(&ws.join("Cargo.toml"), "[workspace]\nresolver = \"3\"\nmembers = [\"ab\", \"abc\", \"beta\", \"gamma\"]\n");
+    for krate in ["ab", "abc", "beta", "gamma"] {
+        let publish = if krate == "gamma" { "publish = false\n" } else { "" };
+        write(
+            &ws.join(krate).join("Cargo.toml"),
+            &format!("[package]\nname = \"{krate}\"\nversion = \"0.2.0\"\nedition = \"2024\"\n{publish}"),
+        );
+        write(&ws.join(krate).join("src/lib.rs"), "");
+    }
+    ws
+}
+
+#[cfg(unix)]
+fn index_line(name: &str, vers: &str) -> String {
+    format!("{{\"name\":\"{name}\",\"vers\":\"{vers}\"}}\n")
+}
+
+#[test]
+#[cfg(unix)]
+fn publish_skips_crates_on_the_index_and_a_rerun_publishes_nothing() {
+    let ws = publish_workspace("publish");
+    let index = ws.join("index");
+    // Sparse index layout: 2/ab, 3/a/abc, be/ta/beta. `ab` is up, `abc` has only an older release.
+    write(&index.join("2/ab"), &index_line("ab", "0.2.0"));
+    write(&index.join("3/a/abc"), &index_line("abc", "0.1.0"));
+
+    let (ok, out, calls) = publish_sh(&ws, &index, "list");
+    assert!(ok && calls.is_empty());
+    assert_eq!(out, "ab 0.2.0\nabc 0.2.0\nbeta 0.2.0\n", "gamma has publish = false");
+    let (ok, _, calls) = publish_sh(&ws, &index, "package");
+    assert!(ok);
+    assert_eq!(calls, "package --locked -p ab -p abc -p beta\n", "package covers every publishable crate");
+    let (ok, out, _) = publish_sh(&ws, &index, "pending");
+    assert!(ok);
+    assert_eq!(out, "abc 0.2.0\nbeta 0.2.0\n");
+    let (ok, _, calls) = publish_sh(&ws, &index, "semver");
+    assert!(ok);
+    assert_eq!(calls, "semver-checks check-release -p abc\n", "beta has no earlier release to compare with");
+    let (ok, _, calls) = publish_sh(&ws, &index, "publish");
+    assert!(ok);
+    assert_eq!(calls, "publish --locked -p abc -p beta\n");
+
+    // Stopped after abc reached the index (a rate limit, say): the rerun carries on with beta.
+    write(&index.join("3/a/abc"), &(index_line("abc", "0.1.0") + &index_line("abc", "0.2.0")));
+    let (ok, _, calls) = publish_sh(&ws, &index, "publish");
+    assert!(ok);
+    assert_eq!(calls, "publish --locked -p beta\n");
+
+    // Everything is up: rerunning the release publishes nothing and succeeds.
+    write(&index.join("be/ta/beta"), &index_line("beta", "0.2.0"));
+    let (ok, out, calls) = publish_sh(&ws, &index, "publish");
+    assert!(ok, "{out}");
+    assert!(calls.is_empty(), "a finished release published again: {calls}");
+    let (ok, _, calls) = publish_sh(&ws, &index, "semver");
+    assert!(ok && calls.is_empty());
+    let _ = std::fs::remove_dir_all(&ws);
+}
+
+#[test]
+#[cfg(unix)]
+fn publish_is_a_no_op_when_no_crate_opts_in() {
+    let ws = scratch("publish-none");
+    write(&ws.join("Cargo.toml"), "[package]\nname = \"solo\"\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n");
+    write(&ws.join("src/lib.rs"), "");
+    let index = ws.join("index");
+    for cmd in ["list", "pending", "package", "semver", "publish"] {
+        let (ok, _, calls) = publish_sh(&ws, &index, cmd);
+        assert!(ok, "{cmd} failed with nothing publishable");
+        assert!(calls.is_empty(), "{cmd} ran cargo with nothing publishable: {calls}");
+    }
+    let _ = std::fs::remove_dir_all(&ws);
+}
+
+#[test]
+#[cfg(unix)]
+fn publish_stops_when_the_index_cannot_be_read() {
+    let ws = publish_workspace("publish-down");
+    // A port nothing listens on: the lookup fails, which must never read as "not published".
+    let port = std::net::TcpListener::bind("127.0.0.1:0").expect("bind").local_addr().expect("addr").port();
+    let index = std::path::PathBuf::from(format!("http://127.0.0.1:{port}"));
+    for cmd in ["pending", "semver", "publish"] {
+        let (ok, _, calls) = publish_sh(&ws, &index, cmd);
+        assert!(!ok, "{cmd} succeeded without the index");
+        assert!(calls.is_empty(), "{cmd} ran cargo without the index: {calls}");
+    }
+    let _ = std::fs::remove_dir_all(&ws);
+}
+
+#[test]
+#[cfg(unix)]
+fn set_version_rewrites_the_workspace_version_and_internal_pins() {
+    let dir = scratch("set-version");
+    write(&dir.join("Cargo.toml"), &repo_file("Cargo.toml"));
+    write(&dir.join("desktop/Cargo.toml"), &repo_file("desktop/Cargo.toml"));
+    let run = |v: &str| {
+        std::process::Command::new("bash").arg(script("set-version.sh")).arg(v).current_dir(&dir).output().expect("run set-version.sh")
+    };
+
+    let out = run("1.2.3-rc.1");
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let root = std::fs::read_to_string(dir.join("Cargo.toml")).expect("read Cargo.toml");
+    assert!(root.contains("[workspace.package]\nversion = \"1.2.3-rc.1\"\n"));
+    let pins: Vec<&str> = root.lines().filter(|l| l.starts_with("rb-") && l.contains("path = ")).collect();
+    assert!(pins.len() >= 5, "internal deps not found: {pins:?}");
+    for pin in pins {
+        assert!(pin.ends_with(", version = \"=1.2.3-rc.1\" }"), "pin not rewritten: {pin}");
+    }
+    let desktop = std::fs::read_to_string(dir.join("desktop/Cargo.toml")).expect("read desktop/Cargo.toml");
+    assert!(desktop.contains("\nversion = \"1.2.3-rc.1\"\n"));
+
+    assert_eq!(run("1.2").status.code(), Some(2), "a malformed version is refused");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The repository itself: internal deps carry the exact pin set-version.sh rewrites.
+#[test]
+fn internal_dependencies_are_pinned_to_the_workspace_version() {
+    let root = repo_file("Cargo.toml");
+    let version =
+        root.split("[workspace.package]\nversion = \"").nth(1).and_then(|r| r.split('"').next()).expect("workspace.package.version");
+    let pins: Vec<&str> = root.lines().filter(|l| l.starts_with("rb-") && l.contains("path = ")).collect();
+    assert!(!pins.is_empty());
+    for pin in pins {
+        assert!(pin.contains(&format!("version = \"={version}\"")), "{pin}: pin it with version = \"={version}\"");
+    }
+}
