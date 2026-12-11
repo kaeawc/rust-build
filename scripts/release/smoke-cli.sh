@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # smoke-cli.sh <dist> <label> <version> <target>: verify, extract and exercise one rb archive.
-# Runs under bash on Linux, macOS, Windows (Git Bash) and Alpine.
+# Runs under bash on Linux, macOS, Windows (Git Bash) and Alpine. rb ships no sidecar files: an
+# archive that gains one must add it to package-cli.sh and exercise it here.
 set -euo pipefail
 dist="$1" label="$2" version="$3" target="$4"
 name="rb-${label}-${target}"
@@ -17,6 +18,8 @@ case "$archive" in
   *) tar -xzf "$dist/$archive" -C "$work" ;;
 esac
 rb="$work/$name/$exe"
+# Run from the unpacked archive, as a user would: nothing resolves against the source checkout.
+cd "$work"
 
 got="$("$rb" --version | tr -d '\r')"
 [[ "$got" == "rb $version" ]] || { echo "rb --version printed '$got', expected 'rb $version'" >&2; exit 1; }

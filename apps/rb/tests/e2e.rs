@@ -753,7 +753,7 @@ fn write(path: &std::path::Path, text: &str) {
 
 #[cfg(unix)]
 fn script(name: &str) -> std::path::PathBuf {
-    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/release").join(name)
+    repo_root().join("scripts/release").join(name)
 }
 
 /// Runs publish.sh `cmd` in `ws` with a local index and a cargo stand-in that records every call
@@ -907,4 +907,278 @@ fn internal_dependencies_are_pinned_to_the_workspace_version() {
     for pin in pins {
         assert!(pin.contains(&format!("version = \"={version}\"")), "{pin}: pin it with version = \"={version}\"");
     }
+}
+
+// The release-PR flow (README "Releases"): changelog.sh, version.sh, release.sh and notes.sh,
+// run against throwaway git repositories with a local bare origin and stand-ins for cargo and gh.
+
+/// Runs `git args` in `dir` with a fixed identity; panics on failure. Returns stdout.
+#[cfg(unix)]
+fn git(dir: &std::path::Path, args: &[&str]) -> String {
+    let out = std::process::Command::new("git")
+        .args([
+            "-c",
+            "user.name=rb-e2e",
+            "-c",
+            "user.email=rb-e2e@example.invalid",
+            "-c",
+            "init.defaultBranch=main",
+            "-c",
+            "commit.gpgsign=false",
+            "-c",
+            "tag.gpgsign=false",
+        ])
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .expect("run git");
+    assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    String::from_utf8_lossy(&out.stdout).trim().to_owned()
+}
+
+/// Runs a release script in `dir` with `env`; returns (exit code, stdout, stderr).
+#[cfg(unix)]
+fn release_script(dir: &std::path::Path, name: &str, args: &[&str], env: &[(&str, &str)]) -> (Option<i32>, String, String) {
+    let out = std::process::Command::new("bash")
+        .arg(script(name))
+        .args(args)
+        .current_dir(dir)
+        .envs(env.iter().copied())
+        .env("GIT_AUTHOR_NAME", "rb-e2e")
+        .env("GIT_AUTHOR_EMAIL", "rb-e2e@example.invalid")
+        .env("GIT_COMMITTER_NAME", "rb-e2e")
+        .env("GIT_COMMITTER_EMAIL", "rb-e2e@example.invalid")
+        .output()
+        .unwrap_or_else(|e| panic!("run {name}: {e}"));
+    (out.status.code(), String::from_utf8_lossy(&out.stdout).into_owned(), String::from_utf8_lossy(&out.stderr).into_owned())
+}
+
+const CHANGELOG: &str = "# Changelog\n\n## [Unreleased]\n\n### Fixed\n\n- the thing\n\n## [0.1.0] - 2026-01-01\n\n- first\n";
+
+/// A repository holding this checkout's Cargo.toml and desktop/Cargo.toml plus `changelog`, with
+/// one commit on `main`.
+#[cfg(unix)]
+fn release_repo(name: &str, changelog: &str) -> std::path::PathBuf {
+    let dir = scratch(name);
+    write(&dir.join("Cargo.toml"), &repo_file("Cargo.toml"));
+    write(&dir.join("desktop/Cargo.toml"), &repo_file("desktop/Cargo.toml"));
+    write(&dir.join("CHANGELOG.md"), changelog);
+    git(&dir, &["init", "-q"]);
+    git(&dir, &["add", "-A"]);
+    git(&dir, &["commit", "-qm", "init"]);
+    dir
+}
+
+#[cfg(unix)]
+fn mode(out: &str) -> &str {
+    out.lines().find_map(|l| l.strip_prefix("mode=")).unwrap_or_else(|| panic!("no mode in {out}"))
+}
+
+#[test]
+#[cfg(unix)]
+fn changelog_cut_moves_unreleased_entries_under_the_version() {
+    let dir = scratch("changelog");
+    write(&dir.join("CHANGELOG.md"), CHANGELOG);
+    let (code, _, err) = release_script(&dir, "changelog.sh", &["cut", "0.2.0", "2026-12-11"], &[]);
+    assert_eq!(code, Some(0), "{err}");
+    let got = std::fs::read_to_string(dir.join("CHANGELOG.md")).expect("read CHANGELOG.md");
+    assert_eq!(
+        got,
+        "# Changelog\n\n## [Unreleased]\n\n## [0.2.0] - 2026-12-11\n\n### Fixed\n\n- the thing\n\n## [0.1.0] - 2026-01-01\n\n- first\n"
+    );
+    let (_, out, _) = release_script(&dir, "changelog.sh", &["section", "0.2.0"], &[]);
+    assert_eq!(out, "### Fixed\n\n- the thing\n", "section is trimmed of blank lines");
+    let (_, out, _) = release_script(&dir, "changelog.sh", &["section", "0.1.0"], &[]);
+    assert_eq!(out, "- first\n");
+
+    // Unreleased is now empty, and 0.2.0 exists: both refuse.
+    let (code, _, err) = release_script(&dir, "changelog.sh", &["cut", "0.3.0", "2026-12-12"], &[]);
+    assert_eq!(code, Some(1));
+    assert!(err.contains("nothing under"), "{err}");
+    write(&dir.join("CHANGELOG.md"), &CHANGELOG.replace("## [0.1.0]", "## [0.2.0]"));
+    let (code, _, err) = release_script(&dir, "changelog.sh", &["cut", "0.2.0", "2026-12-12"], &[]);
+    assert_eq!(code, Some(1));
+    assert!(err.contains("already has a [0.2.0]"), "{err}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+#[cfg(unix)]
+fn version_decides_release_skip_or_dry_run() {
+    let dir = release_repo("version", CHANGELOG);
+    let first = git(&dir, &["rev-parse", "HEAD"]);
+    let version = |env: &[(&str, &str)]| release_script(&dir, "version.sh", &[], env);
+    let main = |before: &str| version(&[("EVENT", "push"), ("REF_TYPE", "branch"), ("REF_NAME", "main"), ("BEFORE", before)]);
+
+    // A push to main that didn't move the version: nothing to release.
+    let (code, out, err) = main(&first);
+    assert_eq!(code, Some(0), "{err}");
+    assert_eq!(mode(&out), "skip");
+    assert!(out.contains("\npublish=false\n"));
+
+    // A merged release PR: the version moved and has no tag.
+    let (code, _, err) = release_script(&dir, "set-version.sh", &["0.9.0"], &[]);
+    assert_eq!(code, Some(0), "{err}");
+    git(&dir, &["commit", "-qam", "Release v0.9.0"]);
+    let (_, out, _) = main(&first);
+    assert_eq!(mode(&out), "release", "{out}");
+    for line in ["version=0.9.0", "tag=v0.9.0", "label=0.9.0", "publish=true", "prerelease=false"] {
+        assert!(out.lines().any(|l| l == line), "{line} missing from {out}");
+    }
+    let (_, out, _) = main("0000000000000000000000000000000000000000");
+    assert_eq!(mode(&out), "release", "an unknown previous version counts as changed");
+
+    // Once published the tag exists: rerunning that push (or a manual bump.sh push) is a skip.
+    git(&dir, &["tag", "v0.9.0"]);
+    let (_, out, _) = main(&first);
+    assert_eq!(mode(&out), "skip", "{out}");
+
+    // A pushed tag releases when it matches, and is an error when it doesn't.
+    let (code, out, _) = version(&[("EVENT", "push"), ("REF_TYPE", "tag"), ("REF_NAME", "v0.9.0")]);
+    assert_eq!((code, mode(&out)), (Some(0), "release"));
+    let (code, _, err) = version(&[("EVENT", "push"), ("REF_TYPE", "tag"), ("REF_NAME", "v0.9.1")]);
+    assert_eq!(code, Some(1));
+    assert!(err.contains("does not match"), "{err}");
+    let (code, _, _) = version(&[("EVENT", "push"), ("REF_TYPE", "tag"), ("REF_NAME", "vnext")]);
+    assert_eq!(code, Some(1));
+
+    // Dispatch and PRs are dry runs, labelled as dev builds.
+    for event in ["workflow_dispatch", "pull_request"] {
+        let (_, out, _) = version(&[("EVENT", event), ("REF_TYPE", "branch"), ("REF_NAME", "x")]);
+        assert_eq!(mode(&out), "dry-run");
+        assert!(out.lines().any(|l| l.starts_with("label=0.9.0-dev.")), "{out}");
+    }
+
+    // A prerelease version, and a desktop version that drifted.
+    release_script(&dir, "set-version.sh", &["1.0.0-rc.1"], &[]);
+    let (_, out, _) = version(&[("EVENT", "workflow_dispatch")]);
+    assert!(out.lines().any(|l| l == "prerelease=true"), "{out}");
+    let desktop = std::fs::read_to_string(dir.join("desktop/Cargo.toml")).expect("read desktop");
+    write(&dir.join("desktop/Cargo.toml"), &desktop.replace("1.0.0-rc.1", "1.0.0"));
+    let (code, _, err) = version(&[("EVENT", "workflow_dispatch")]);
+    assert_eq!(code, Some(1));
+    assert!(err.contains("desktop/Cargo.toml version 1.0.0"), "{err}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A repo (`release_repo`) pushed to a local bare origin, and stand-ins for cargo and gh that
+/// record their arguments (gh also keeps the PR body). Returns (repo, origin, env).
+#[cfg(unix)]
+fn release_pr_setup(name: &str, changelog: &str) -> (std::path::PathBuf, std::path::PathBuf, Vec<(String, String)>) {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = release_repo(name, changelog);
+    let origin = dir.with_extension("origin.git");
+    let _ = std::fs::remove_dir_all(&origin);
+    git(&dir, &["init", "-q", "--bare", origin.to_str().expect("utf-8 path")]);
+    git(&dir, &["remote", "add", "origin", origin.to_str().expect("utf-8 path")]);
+    git(&dir, &["push", "-q", "origin", "HEAD:refs/heads/main"]);
+    let calls = origin.with_extension("calls");
+    let _ = std::fs::remove_file(&calls);
+    let mut env = vec![("RELEASE_DATE".to_owned(), "2026-12-11".to_owned())];
+    for (tool, body) in [
+        ("cargo", format!("#!/bin/sh\necho \"cargo $*\" >> '{0}'\n", calls.display())),
+        (
+            "gh",
+            format!(
+                "#!/bin/sh\necho \"gh $*\" >> '{0}'\nwhile [ $# -gt 0 ]; do [ \"$1\" = --body-file ] && cat \"$2\" >> '{0}'; shift; done\n",
+                calls.display()
+            ),
+        ),
+    ] {
+        let fake = origin.with_extension(tool);
+        write(&fake, &body);
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).expect("chmod fake");
+        env.push((tool.to_uppercase(), fake.display().to_string()));
+    }
+    (dir, origin, env)
+}
+
+#[test]
+#[cfg(unix)]
+fn release_opens_a_pr_from_a_release_branch_and_never_tags() {
+    let (dir, origin, env) = release_pr_setup("release-pr", CHANGELOG);
+    let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    let (code, _, err) = release_script(&dir, "release.sh", &["0.2.0"], &env);
+    assert_eq!(code, Some(0), "{err}");
+
+    // The branch is on origin with the version, the pins and the changelog moved; no tag anywhere.
+    let branch = git(&origin, &["rev-parse", "refs/heads/release/v0.2.0"]);
+    assert_eq!(git(&origin, &["log", "-1", "--format=%s", &branch]), "Release v0.2.0");
+    let toml = git(&origin, &["show", &format!("{branch}:Cargo.toml")]);
+    assert!(toml.contains("[workspace.package]\nversion = \"0.2.0\"\n") && toml.contains("version = \"=0.2.0\""));
+    assert!(git(&origin, &["show", &format!("{branch}:desktop/Cargo.toml")]).contains("\nversion = \"0.2.0\"\n"));
+    assert!(
+        git(&origin, &["show", &format!("{branch}:CHANGELOG.md")]).contains("## [Unreleased]\n\n## [0.2.0] - 2026-12-11\n\n### Fixed\n")
+    );
+    assert_eq!(git(&origin, &["tag", "-l"]), "", "the release workflow makes the tag, not release.sh");
+    assert_eq!(git(&dir, &["tag", "-l"]), "");
+
+    let calls = std::fs::read_to_string(origin.with_extension("calls")).expect("read calls");
+    assert!(calls.contains("cargo update --workspace --offline\n"), "{calls}");
+    assert!(
+        calls.contains("gh pr create --base main --head release/v0.2.0 --title Release v0.2.0 --body-file ")
+            && calls.ends_with("### Fixed\n\n- the thing\n"),
+        "the PR body is the changelog section: {calls}"
+    );
+
+    // Again: the branch is already on origin.
+    git(&dir, &["switch", "-q", "--detach", "origin/main"]);
+    let (code, _, err) = release_script(&dir, "release.sh", &["0.2.0"], &env);
+    assert_eq!(code, Some(1));
+    assert!(err.contains("already on origin"), "{err}");
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&origin);
+}
+
+#[test]
+#[cfg(unix)]
+fn release_refuses_a_dirty_tree_an_existing_tag_or_an_empty_changelog() {
+    let (dir, origin, env) = release_pr_setup("release-refuse", CHANGELOG);
+    let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    let pushed = |dir: &std::path::Path| git(dir, &["ls-remote", "--heads", "origin", "release/*"]);
+
+    write(&dir.join("stray"), "x");
+    let (code, _, err) = release_script(&dir, "release.sh", &["0.2.0"], &env);
+    assert_eq!(code, Some(1));
+    assert!(err.contains("not clean"), "{err}");
+    std::fs::remove_file(dir.join("stray")).expect("remove stray");
+
+    // The tag only on origin (made by an earlier release) still counts.
+    git(&dir, &["tag", "v0.2.0"]);
+    git(&dir, &["push", "-q", "origin", "v0.2.0"]);
+    git(&dir, &["tag", "-d", "v0.2.0"]);
+    let (code, _, err) = release_script(&dir, "release.sh", &["0.2.0"], &env);
+    assert_eq!(code, Some(1));
+    assert!(err.contains("v0.2.0 exists"), "{err}");
+
+    let (code, _, _) = release_script(&dir, "release.sh", &["0.2"], &env);
+    assert_eq!(code, Some(2), "a malformed version is refused");
+    assert_eq!(pushed(&dir), "");
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&origin);
+
+    let (dir, origin, env) = release_pr_setup("release-empty", "# Changelog\n\n## [Unreleased]\n\n## [0.1.0] - 2026-01-01\n\n- first\n");
+    let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    let (code, _, err) = release_script(&dir, "release.sh", &["0.2.0"], &env);
+    assert_eq!(code, Some(1));
+    assert!(err.contains("nothing under"), "{err}");
+    assert_eq!(pushed(&dir), "", "nothing is pushed for an empty release");
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&origin);
+}
+
+#[test]
+#[cfg(unix)]
+fn notes_cover_an_untagged_commit() {
+    // The release job writes notes before the tag exists, from the commit.
+    let dir = release_repo("notes", CHANGELOG);
+    git(&dir, &["tag", "v0.1.0"]);
+    write(&dir.join("CHANGELOG.md"), &CHANGELOG.replace("## [Unreleased]\n", "## [Unreleased]\n\n## [0.2.0] - 2026-12-11\n"));
+    git(&dir, &["commit", "-qam", "fix the thing"]);
+    let head = git(&dir, &["rev-parse", "HEAD"]);
+    let (code, out, err) = release_script(&dir, "notes.sh", &["v0.2.0", &head], &[("GITHUB_REPOSITORY", "o/r")]);
+    assert_eq!(code, Some(0), "{err}");
+    assert!(out.starts_with("### Fixed\n\n- the thing\n\n## Changes since v0.1.0\n\n- fix the thing ("), "{out}");
+    assert!(out.contains("https://github.com/o/r/releases/download/v0.2.0/"));
+    let _ = std::fs::remove_dir_all(&dir);
 }
