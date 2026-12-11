@@ -177,7 +177,9 @@ mod tests {
 
     #[test]
     fn embedded_list_matches_the_directory() {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../sql/migrations");
+        // Run time, not `env!`: a reused worktree's fresh binary would point at the old checkout.
+        let manifest = std::env::var_os("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR");
+        let dir = std::path::Path::new(&manifest).join("../../sql/migrations");
         let mut on_disk: Vec<String> = std::fs::read_dir(&dir)
             .expect("sql/migrations exists")
             .filter_map(|e| e.ok()?.file_name().into_string().ok())
