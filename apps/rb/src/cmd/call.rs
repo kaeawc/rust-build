@@ -1,5 +1,9 @@
 //! `rb call`: call an operation from the capability table (`rb_server::methods`), in-process or
 //! against a running server (`--url`). With no method name, lists the table.
+//!
+//! The in-process path builds its own state with no job queue, so `users.create` there enqueues no
+//! `user_created` job, and cache invalidation reaches a running server only through a shared cache
+//! backend. Use `--url` to act on a running server exactly as its routes do.
 
 use crate::backend::DbArgs;
 use crate::tlsargs::ClientTls;

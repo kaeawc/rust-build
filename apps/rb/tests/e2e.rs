@@ -172,6 +172,15 @@ async fn capability_table_is_listed_and_callable_over_http() {
 
     let empty = h1.send(http::Method::POST, &srv.url("http", "/api/call/admin.traffic"), &[], None).await.expect("empty body");
     assert_eq!(empty.status, 200);
+    // A cross-site page can send `text/plain` without a preflight; it must not reach a write.
+    let text = [(http::header::CONTENT_TYPE, http::HeaderValue::from_static("text/plain"))];
+    let csrf = h1
+        .send(http::Method::POST, &srv.url("http", "/api/call/users.create"), &text, Some(r#"{"name":"Eve"}"#.into()))
+        .await
+        .expect("text/plain body");
+    assert_eq!(csrf.status, 415);
+    let bare = h1.send(http::Method::POST, &srv.url("http", "/api/call/users.create"), &[], None).await.expect("bare write");
+    assert_eq!(bare.status, 415);
     let unknown = h1.post_json::<_, Value>(&srv.url("http", "/api/call/nope"), &serde_json::json!({})).await;
     assert!(matches!(unknown, Err(rb_client::Error::Status { status: 404, .. })), "{unknown:?}");
     srv.shutdown().await;

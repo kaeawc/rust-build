@@ -103,6 +103,8 @@ make types        # regenerate web/src/api/gen from the Rust DTOs (CI fails on d
 | `POST /api/token`, `GET /api/me` | issue / verify HS256 bearer tokens |
 | `GET /api/admin/traffic` | per-route counts and latency, keyed by matched route |
 | `GET /api/admin/healthchecks` | probe results with latency |
+| `GET /api/methods` | the capability table: each method's name, safety class and params |
+| `POST /api/call/{name}` | call a table method with a JSON params object (`Content-Type: application/json`) |
 | `/ws` | WebSocket echo (HTTP/1.1 upgrade or HTTP/2 extended CONNECT) |
 
 Errors use one envelope: `{"error": {"code": "...", "message": "..."}}`.

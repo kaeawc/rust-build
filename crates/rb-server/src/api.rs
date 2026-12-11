@@ -248,13 +248,37 @@ async fn list_methods() -> Json<Vec<methods::MethodInfo>> {
 
 /// `POST /api/call/{name}`: the body (a JSON object, or empty for no params) goes to the
 /// capability table; the result is the method's JSON.
-async fn call_method(State(s): State<AppState>, Path(name): Path<String>, body: Bytes) -> Result<Json<Value>, ApiError> {
-    let params = if body.iter().all(u8::is_ascii_whitespace) {
-        Value::Null
-    } else {
-        serde_json::from_slice(&body).map_err(|_| ApiError::bad_request("body must be a JSON object"))?
-    };
+///
+/// A body, and any call to a method that changes state, must be `Content-Type: application/json`:
+/// browsers send that type cross-site only after a CORS preflight, which this server never grants,
+/// so a page on another origin can't call `write`/`destructive` methods with a simple POST.
+async fn call_method(
+    State(s): State<AppState>,
+    Path(name): Path<String>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Json<Value>, ApiError> {
+    let empty = body.iter().all(u8::is_ascii_whitespace);
+    let changes_state = methods::find(&name).is_some_and(|m| m.safety != methods::Safety::ReadOnly);
+    if (!empty || changes_state) && !is_json(&headers) {
+        return Err(ApiError::new(
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            "unsupported_media_type",
+            "send the params with Content-Type: application/json",
+        ));
+    }
+    let params =
+        if empty { Value::Null } else { serde_json::from_slice(&body).map_err(|_| ApiError::bad_request("body must be a JSON object"))? };
     methods::call(&s, &name, params).await.map(Json)
+}
+
+/// True when `Content-Type` is `application/json` (parameters such as `charset` allowed).
+fn is_json(headers: &HeaderMap) -> bool {
+    headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.split(';').next())
+        .is_some_and(|t| t.trim().eq_ignore_ascii_case("application/json"))
 }
 
 async fn ws(State(s): State<AppState>, up: WebSocketUpgrade) -> Response {
