@@ -1,17 +1,14 @@
 # Changelog
 
 User-visible changes, in the [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) format.
-Add entries under `## [Unreleased]`; `scripts/release/release.sh X.Y.Z` moves them under the
-release's heading.
+Don't edit this file: add a fragment in [changelog.d/](changelog.d/README.md).
+`scripts/release/release.sh X.Y.Z` folds the fragments and anything still under `## [Unreleased]`
+into the release's heading.
 
 ## [Unreleased]
 
 ### Added
 
-- `scripts/cloud-env-setup.sh` sets up a fresh Linux VM, container or cloud agent: system
-  libraries, the pinned toolchain and every tool at CI's version (ci/tools.txt; downloaded
-  tarballs checked against ci/tools.sha256), then warms the cargo caches. Safe to re-run;
-  `.devcontainer/` runs it.
 - Property and model tests with tear (`tear-pbt`): tunnel path codec, pagination cursors and page
   walks, allowlist rules against a reference, retry delays, token tampering, and models of the
   circuit breaker and rate limiter under a fake clock. PR CI runs them at a fixed seed; a nightly

@@ -57,8 +57,7 @@ mod tests {
     #[test]
     fn restrict_closes_a_world_readable_key() {
         use std::os::unix::fs::PermissionsExt as _;
-        let dir = std::env::temp_dir().join(format!("rb-tls-keyfile-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).expect("dir");
+        let dir = rb_testkit::Scratch::new("tls-keyfile");
         let key = dir.join("key.pem");
         std::fs::write(&key, b"secret").expect("write");
         std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o644)).expect("chmod");
@@ -68,7 +67,6 @@ mod tests {
         assert_eq!(sys::mode(&key).expect("mode") & 0o777, KEY_MODE);
         let missing = exposed(&dir.join("missing.pem")).expect_err("missing file");
         assert!(matches!(missing, Error::Io { .. }), "{missing}");
-        std::fs::remove_dir_all(&dir).expect("cleanup");
     }
 
     #[cfg(not(unix))]

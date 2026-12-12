@@ -6,9 +6,9 @@
 #
 #   scripts/ci/dispatch.sh <workflow> <jobs> [ref]
 #
-#   workflow  ci | web | miri (the event type each workflow listens for)
+#   workflow  ci | web | miri | hosts (the event type each workflow listens for)
 #   jobs      comma-separated job ids without spaces (ci: fmt,scripts,lint,features,deny,semver,test,integration,coverage,build;
-#             web: web,e2e; miri: miri), or "all"
+#             web: web,e2e; miri: miri; hosts: macos,windows), or "all"
 #   ref       branch, tag or commit; default: main. A local commit is expanded to its full SHA.
 #
 # Repository: $GH_REPO, else the `origin` remote.
@@ -18,7 +18,7 @@ usage() { sed -n '/^#   scripts/,/^# Repository/p' "$0" | sed 's/^# \{0,1\}//' >
 [[ $# -ge 2 && $# -le 3 ]] || usage
 workflow=$1 jobs=$2 ref=${3:-main}
 
-case "$workflow" in ci | web | miri) ;; *) echo "unknown workflow: $workflow" >&2; usage ;; esac
+case "$workflow" in ci | web | miri | hosts) ;; *) echo "unknown workflow: $workflow" >&2; usage ;; esac
 [[ "$jobs" =~ ^[a-z0-9_-]+(,[a-z0-9_-]+)*$ ]] || { echo "jobs: comma-separated ids, no spaces" >&2; exit 2; }
 
 if full=$(git rev-parse --verify --quiet "$ref^{commit}" 2>/dev/null) && [[ "$ref" =~ ^[0-9a-f]{7,39}$ ]]; then

@@ -23,6 +23,11 @@
 #                    default https://index.crates.io
 #      CARGO         cargo binary (default cargo); CARGO_REGISTRY_TOKEN for `publish`.
 set -euo pipefail
+# Needs bash 4.4+ (inherit_errexit, mapfile); macOS ships 3.2: `brew install bash`.
+if ((BASH_VERSINFO[0] < 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] < 4))); then
+  echo "$(basename "$0") needs bash 4.4 or newer, not $BASH_VERSION (macOS: brew install bash)" >&2
+  exit 2
+fi
 # Errors inside $(...) must stop the run too (an index error must never read as "unpublished").
 shopt -s inherit_errexit
 

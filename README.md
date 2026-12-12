@@ -201,6 +201,7 @@ cargo run -p rb --features postgres -- jobs work --heartbeat 1m
 | `GET /api/methods` | the capability table: each method's name, safety class and params |
 | `POST /api/call/{name}` | call a table method with a JSON params object (`Content-Type: application/json`) |
 | `/ws` | WebSocket echo (HTTP/1.1 upgrade or HTTP/2 extended CONNECT) |
+| `GET /metrics` | Prometheus text: request counts and latency per route (and job counters with `--jobs`) |
 
 Errors use one envelope: `{"error": {"code": "...", "message": "..."}}`.
 
@@ -286,17 +287,18 @@ Not ported (yet): the web SPA.
 
 ## Releases
 
-A release is a reviewed PR. User-visible changes go under `## [Unreleased]` in
-[CHANGELOG.md](CHANGELOG.md) as they land; then:
+A release is a reviewed PR. Each user-visible change lands with its own fragment in
+[`changelog.d/`](changelog.d/README.md) (the `Changelog` check asks for one); then:
 
 ```bash
 make release VERSION=0.2.0        # scripts/release/release.sh: opens the "Release v0.2.0" PR
 ```
 
-`release.sh` refuses a dirty tree, an existing tag or an empty `[Unreleased]`. It branches
+`release.sh` refuses a dirty tree, an existing tag or nothing to release. It branches
 `release/v0.2.0` from `origin/main`, sets both versions and the internal pins, refreshes the
-lockfiles without upgrading anything, moves the `[Unreleased]` entries under `## [0.2.0] - date`,
-and opens the PR with that section as its body. Merging it runs `.github/workflows/release.yml`.
+lockfiles without upgrading anything, folds the fragments and any `[Unreleased]` entries into
+`## [0.2.0] - date` of [CHANGELOG.md](CHANGELOG.md) (deleting the fragments), and opens the PR with
+that section as its body. Merging it runs `.github/workflows/release.yml`.
 The design is in `docs/research/release-pipeline.md`.
 
 - **What runs:** the `verify` job (`scripts/release/version.sh`) picks a mode. A push to `main`

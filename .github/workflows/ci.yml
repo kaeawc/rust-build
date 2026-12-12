@@ -265,6 +265,12 @@ jobs:
         env:
           PBT_SEED: "20261212"
           PBT_FAILURE_DIR: none
+      # rb_testkit::Scratch removes every test's directory on drop, panics included.
+      - name: Tests left no scratch directories
+        if: steps.changes.outputs.rust == 'true'
+        run: |
+          left=$(find "${TMPDIR:-/tmp}" /tmp -maxdepth 1 -name 'rb-test-*' 2>/dev/null | sort -u)
+          if [ -n "$left" ]; then echo "::error::the tests left scratch directories behind"; echo "$left"; exit 1; fi
       # A test that passed only on retry: a warning on the PR and a line in the summary.
       - if: always() && steps.changes.outputs.rust == 'true'
         run: scripts/ci/flaky.sh
@@ -366,6 +372,11 @@ jobs:
     if: contains(format(',{0},', inputs.jobs || github.event.client_payload.jobs || 'all'), ',coverage,') || (inputs.jobs || github.event.client_payload.jobs || 'all') == 'all'
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    env:
+      # One pool of 8 profile files per test binary, merged at process exit, instead of one
+      # `.profraw` per test process (nextest runs each test in its own): the report step merges a
+      # handful of files. cargo-llvm-cov sets LLVM_PROFILE_FILE itself; this names the files.
+      LLVM_PROFILE_FILE_NAME: "rb-%8m.profraw"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
