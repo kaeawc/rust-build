@@ -44,8 +44,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: devup
-          cache-on-failure: true
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: ${{ github.event_name == 'push' }}
       # The host `rb` drives the stack; the API inside it is built from ci/Dockerfile by compose.
       - run: cargo build --locked --profile ci -p rb
       - run: docker compose -f docker-compose.yml build api

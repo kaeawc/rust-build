@@ -49,9 +49,17 @@ The `Template` workflow checks that `scripts/template/init.py` still renames the
 
 ## Caches
 
-`Swatinem/rust-cache` saves only from pushes to main (never from PRs, dispatches or the merge
-queue) and never on failure: a cancelled or failed run would otherwise save a half-built entry that
-every later run restores. Each job has its own `shared-key`.
+`Swatinem/rust-cache` saves only from main's own runs (pushes, or the schedule for scheduled
+workflows; never PRs, dispatches or the merge queue) and never on failure (no
+`cache-on-failure`): a cancelled or failed run would otherwise save a half-built entry that every
+later run restores. Each job has its own `shared-key`; matrix legs that share one (`integration`)
+build with the same `CARGO_*`/`RUST*` environment, so one entry serves them all.
+
+Budget: 8 GB of GitHub's 10 GB per repository (past 10 GB it evicts the least recently used
+entries, CI's own included). The daily `Audit` workflow's `cache` job deletes superseded entries,
+older copies of a key whose lockfile hash moved on, then fails above the budget with a table of
+groups by size (`scripts/ci/cache-budget.sh`). Over budget: drop or narrow the biggest group's
+`shared-key` sharing, or save it from fewer jobs.
 
 ## Tool versions
 
