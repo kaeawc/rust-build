@@ -35,6 +35,7 @@ impl Latencies {
             self.samples.sort_unstable();
             self.sorted = true;
         }
+        #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "saturating cast, clamped below")]
         let rank = ((p / 100.0) * self.samples.len() as f64).ceil() as usize;
         self.samples[rank.clamp(1, self.samples.len()) - 1]
     }
@@ -43,7 +44,7 @@ impl Latencies {
         if self.samples.is_empty() {
             return Duration::ZERO;
         }
-        self.samples.iter().sum::<Duration>() / self.samples.len() as u32
+        self.samples.iter().sum::<Duration>() / u32::try_from(self.samples.len()).unwrap_or(u32::MAX)
     }
 
     pub fn merge(&mut self, other: &Latencies) {

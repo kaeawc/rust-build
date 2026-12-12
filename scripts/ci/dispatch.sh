@@ -7,7 +7,7 @@
 #   scripts/ci/dispatch.sh <workflow> <jobs> [ref]
 #
 #   workflow  ci | web | miri (the event type each workflow listens for)
-#   jobs      comma-separated job ids without spaces (ci: fmt,lint,deny,test,coverage,build;
+#   jobs      comma-separated job ids without spaces (ci: fmt,scripts,lint,features,deny,test,coverage,build;
 #             web: web,e2e; miri: miri), or "all"
 #   ref       branch, tag or commit; default: main. A local commit is expanded to its full SHA.
 #

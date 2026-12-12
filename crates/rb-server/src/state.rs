@@ -80,7 +80,7 @@ pub(crate) struct Timeouts {
 struct StoreProbe(Arc<dyn UserStore>);
 
 impl Probe for StoreProbe {
-    fn name(&self) -> &str {
+    fn name(&self) -> &'static str {
         "store"
     }
     fn check(&self) -> ProbeFuture<'_> {
@@ -91,7 +91,7 @@ impl Probe for StoreProbe {
 struct CacheProbe(Arc<dyn Cache>);
 
 impl Probe for CacheProbe {
-    fn name(&self) -> &str {
+    fn name(&self) -> &'static str {
         "cache"
     }
     fn check(&self) -> ProbeFuture<'_> {

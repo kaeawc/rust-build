@@ -2,7 +2,7 @@
 //!
 //! [`Hmac256::verify`] checks the signature (constant time, via `ring`), pins the algorithm to
 //! `HS256` (rejecting `alg=none` and algorithm substitution), and enforces `exp`/`nbf` against
-//! an injected [`Clock`] with optional leeway. RSA/ECDSA are intentionally out of scope.
+//! an injected [`Clock`](rb_core::clock::Clock) with optional leeway. RSA/ECDSA are intentionally out of scope.
 
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -76,11 +76,13 @@ impl Hmac256 {
         Hmac256 { key: hmac::Key::new(hmac::HMAC_SHA256, secret), clock: Arc::new(System), leeway: Duration::ZERO }
     }
 
+    #[must_use]
     pub fn with_clock(mut self, clock: SharedClock) -> Self {
         self.clock = clock;
         self
     }
 
+    #[must_use]
     /// Tolerated clock skew for `exp` and `nbf`.
     pub fn with_leeway(mut self, leeway: Duration) -> Self {
         self.leeway = leeway;

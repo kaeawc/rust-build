@@ -14,7 +14,7 @@ on:
   workflow_dispatch:
     inputs:
       jobs:
-        description: "Comma-separated job ids (fmt,scripts,lint,deny,test,coverage,build) or all"
+        description: "Comma-separated job ids (fmt,scripts,lint,features,deny,test,coverage,build) or all"
         required: false
         default: all
         type: string
@@ -106,6 +106,47 @@ jobs:
       # Optional features (OpenTelemetry, database backends) compile and lint too.
       - if: steps.changes.outputs.rust == 'true'
         run: cargo clippy --locked --all-targets --all-features --profile ci -- -D warnings
+      # Doctests are off, so this is what compiles the docs: broken intra-doc links fail here.
+      - if: steps.changes.outputs.rust == 'true'
+        run: cargo doc --locked --workspace --no-deps --all-features --profile ci
+        env:
+          RUSTDOCFLAGS: -D warnings
+
+  # Each feature on its own, per package (cargo-hack, check mode): a feature-gated import that only
+  # compiles under --all-features, or a crate that leans on a feature another crate turned on
+  # through unification, fails here.
+  features:
+    if: contains(format(',{0},', inputs.jobs || github.event.client_payload.jobs || 'all'), ',features,') || (inputs.jobs || github.event.client_payload.jobs || 'all') == 'all'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.ref || github.event.client_payload.ref }}
+          fetch-depth: 2
+      - id: changes
+        run: scripts/ci/changes.sh
+        env:
+          EVENT: ${{ github.event_name }}
+      - if: steps.changes.outputs.rust == 'true'
+        run: rustup show active-toolchain || rustup toolchain install
+      - if: steps.changes.outputs.rust == 'true'
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: features
+          save-if: ${{ github.event_name == 'push' }}
+      - id: tools
+        if: steps.changes.outputs.rust == 'true'
+        run: echo "list=$(scripts/ci/tools.sh install-action cargo-hack)" >> "$GITHUB_OUTPUT"
+      - if: steps.changes.outputs.rust == 'true'
+        uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
+        with:
+          tool: ${{ steps.tools.outputs.list }}
+      - if: steps.changes.outputs.rust == 'true'
+        run: cargo hack check --locked --workspace --each-feature --no-dev-deps --profile ci
+        env:
+          RUSTFLAGS: -D warnings
 
   # Dependency policy (deny.toml): one version per crate, no aws-lc/OpenSSL, RustSec advisories,
   # licenses, sources. Reads Cargo.lock only — no compilation.
@@ -121,11 +162,14 @@ jobs:
       - id: tools
         shell: bash
         # Pinned in ci/tools.txt (one version for CI and `make tools`).
-        run: echo "list=$(scripts/ci/tools.sh install-action cargo-deny)" >> "$GITHUB_OUTPUT"
+        run: echo "list=$(scripts/ci/tools.sh install-action cargo-deny cargo-shear)" >> "$GITHUB_OUTPUT"
       - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
         with:
           tool: ${{ steps.tools.outputs.list }}
       - run: cargo deny --locked check
+      # Unused dependencies, from the manifests and sources, without a build. A false positive
+      # goes in [package.metadata.cargo-shear] ignored = [...], with a reason.
+      - run: cargo shear
 
   # crates.io semver: a PR must not break the public API of a crate that is already published
   # (scripts/release/publish.sh api; README "Releases → crates.io"). A no-op until a crate has a
@@ -207,6 +251,9 @@ jobs:
           tool: ${{ steps.tools.outputs.list }}
       - if: steps.changes.outputs.rust == 'true'
         run: cargo nextest run --locked --cargo-profile ci --profile ci
+      # A test that passed only on retry: a warning on the PR and a line in the summary.
+      - if: always() && steps.changes.outputs.rust == 'true'
+        run: scripts/ci/flaky.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always() && steps.changes.outputs.rust == 'true'
         with:
@@ -293,7 +340,7 @@ jobs:
   # passed or were skipped. On main it also lists the merges this run covers.
   ci:
     if: always()
-    needs: [fmt, scripts, lint, deny, semver, test, coverage, build]
+    needs: [fmt, scripts, lint, features, deny, semver, test, coverage, build]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

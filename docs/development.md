@@ -78,3 +78,48 @@ So code that reads repository files resolves the path at run time:
 `no_compile_time_manifest_dir_outside_build_scripts` fails on any `env!("CARGO_MANIFEST_DIR")`
 outside a `build.rs`. If you do move a worktree, run `cargo clean -p <crate>` for any crate whose
 build output still records a path.
+
+## MSRV
+
+The minimum supported Rust version follows the pinned toolchain: `rust-version` in `Cargo.toml`
+is `rust-toolchain.toml`'s `channel` without the patch, and `clippy.toml`'s `msrv` matches it
+(the e2e test `msrv_matches_the_pinned_toolchain` fails when they drift). Resolver 3 picks
+dependency versions compatible with `rust-version`, so a wrong value silently changes resolution.
+
+Bump them together, with Rune's toolchain (`desktop/`). Dependabot's `rust-toolchain` PR is the
+prompt to do that, not something to merge alone.
+
+A library crate meant for crates.io may declare an older `rust-version`. It then needs a CI job
+that installs that toolchain and runs `cargo check -p <crate> --all-targets`, so the claim is
+tested.
+
+## Lints
+
+`[workspace.lints]` in `Cargo.toml` is the baseline: clippy `pedantic` at warn, with the noisy
+lints allowed by name, and `allow_attributes_without_reason` denied. Silence a lint at the site
+with `#[expect(lint, reason = "...")]`, which also warns once the suppression is no longer needed.
+`clippy.toml` holds thresholds and `disallowed-methods`: `std::thread::sleep` and
+`Command::new` need a reasoned `expect`, because fixed sleeps and per-call spawns are where latency
+hides without showing up in a CPU profile. Wait on the event, pace timed loops against deadlines
+(`next = start + i * period`), and keep one long-lived child rather than spawning per call.
+Rustdoc lints deny broken and private intra-doc links; CI builds the docs with `-D warnings`.
+
+## Tests on a loaded host
+
+Unit tests use the fake `Clock` and `Sleeper` and never wait. Tests that need real threads,
+processes or sockets run on shared CI runners and on laptops building several worktrees, so:
+
+- Assert on absolute wall time only when timing is the feature.
+- Wait on the event or the resource (a line logged, bytes received, a port accepting, CPU used),
+  with a wall-clock cap only as the timeout.
+- Bound durations relative to each other, not to a constant.
+- When a timing test fails only under load, first ask whether the code assumes prompt scheduling.
+  It is often a real bug (work scheduled from a fixed offset bunches up after a late wake-up), and
+  loosening the bound would hide it.
+
+`make stress` (`scripts/stress.sh`) runs the suite with a CPU burner per core and four test
+threads per core, without retries, so load-only failures show up on purpose. CI retries a failed
+test once, and `scripts/ci/flaky.sh` lists every test that passed only on retry as a warning on
+the PR and in the job summary. A heavy test joins a nextest test group (`.config/nextest.toml`)
+with a reason; a slow test gets an override with a reason, never a global timeout bump.
+

@@ -88,6 +88,7 @@ impl<S: Sleeper> Executor<S> {
         Executor { policy, sleeper, rng: Mutex::new(Pcg32::from_entropy()) }
     }
 
+    #[must_use]
     pub fn with_seed(mut self, seed: u64) -> Self {
         self.rng = Mutex::new(Pcg32::seeded(seed));
         self
@@ -199,15 +200,15 @@ mod tests {
         let ex = Executor::new(policy(0.0), Instant::default());
         let r: Result<(), &str> = block_on(ex.run(|_| async { Err("fatal") }, |_| Verdict::Stop));
         assert_eq!(r, Err("fatal"));
-        assert!(ex.sleeper().recorded().is_empty());
+        assert_eq!(ex.sleeper().recorded(), [] as [std::time::Duration; 0]);
     }
 
     #[test]
     fn jitter_stays_within_bounds() {
         let ex = Executor::new(policy(0.2), Instant::default()).with_seed(9);
-        let _: Result<(), ()> = block_on(ex.run(|_| async { Err(()) }, |_| Verdict::Retry));
+        let _: Result<(), ()> = block_on(ex.run(|_| async { Err(()) }, |()| Verdict::Retry));
         for (i, d) in ex.sleeper().recorded().iter().enumerate() {
-            let base = policy(0.0).base_delay(i as u32).as_secs_f64();
+            let base = policy(0.0).base_delay(u32::try_from(i).expect("few retries")).as_secs_f64();
             assert!((d.as_secs_f64() - base).abs() <= base * 0.2 + 1e-9, "{d:?} vs {base}");
         }
     }

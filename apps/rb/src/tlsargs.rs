@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 /// How a client trusts servers.
 #[derive(Args, Clone, Debug, Default)]
-pub struct ClientTls {
+pub(crate) struct ClientTls {
     /// Trust this CA (PEM) in addition to the built-in webpki roots.
     #[arg(long)]
     pub ca: Option<PathBuf>,
@@ -22,7 +22,7 @@ pub struct ClientTls {
 }
 
 impl ClientTls {
-    pub fn options(&self) -> anyhow::Result<rb_tls::ClientOptions> {
+    pub(crate) fn options(&self) -> anyhow::Result<rb_tls::ClientOptions> {
         let trust = if self.insecure {
             rb_tls::Trust::Insecure
         } else if let Some(ca) = &self.ca {
@@ -41,7 +41,7 @@ impl ClientTls {
 
 /// Where a server's certificate comes from.
 #[derive(Args, Clone, Debug, Default)]
-pub struct ServerTls {
+pub(crate) struct ServerTls {
     /// Certificate chain (PEM).
     #[arg(long, requires = "key")]
     pub cert: Option<PathBuf>,
@@ -57,12 +57,12 @@ pub struct ServerTls {
 }
 
 impl ServerTls {
-    pub fn enabled(&self) -> bool {
+    pub(crate) fn enabled(&self) -> bool {
         self.cert.is_some() || self.self_signed.is_some()
     }
 
     /// Builds a server config, or `None` when no TLS flags were given.
-    pub fn config(&self, alpn: &[&[u8]]) -> anyhow::Result<Option<std::sync::Arc<rb_tls::rustls::ServerConfig>>> {
+    pub(crate) fn config(&self, alpn: &[&[u8]]) -> anyhow::Result<Option<std::sync::Arc<rb_tls::rustls::ServerConfig>>> {
         let identity = match (&self.cert, &self.key, &self.self_signed) {
             (Some(c), Some(k), _) => rb_tls::Identity::from_pem_files(c, k)?,
             (_, _, Some(hosts)) => {
@@ -78,7 +78,11 @@ impl ServerTls {
 
     /// A config for `identity` with this server's client-auth policy (`--client-ca`), so every
     /// certificate a server presents enforces the same mTLS rule.
-    pub fn config_for(&self, identity: rb_tls::Identity, alpn: &[&[u8]]) -> anyhow::Result<std::sync::Arc<rb_tls::rustls::ServerConfig>> {
+    pub(crate) fn config_for(
+        &self,
+        identity: rb_tls::Identity,
+        alpn: &[&[u8]],
+    ) -> anyhow::Result<std::sync::Arc<rb_tls::rustls::ServerConfig>> {
         Ok(match &self.client_ca {
             Some(ca) => {
                 let pem = std::fs::read(ca).with_context(|| format!("reading {}", ca.display()))?;

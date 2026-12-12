@@ -38,7 +38,7 @@ How CI is laid out, what a red main means and how to forward-fix it.
    concurrency group, so they never delay or displace main's run, and they don't save caches.
 3. Fix forward on a branch; its PR runs the same job.
 
-Job ids: `ci`: `fmt`, `scripts`, `lint`, `deny`, `test`, `coverage`, `build`. `web`: `web`, `e2e`.
+Job ids: `ci`: `fmt`, `scripts`, `lint`, `features`, `deny`, `test`, `coverage`, `build`. `web`: `web`, `e2e`.
 `miri`: `miri`. Several at once: `fmt,lint`; everything: `all`.
 
 ## Caches

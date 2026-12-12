@@ -9,13 +9,13 @@ use clap::{Parser, Subcommand};
 #[derive(Parser)]
 #[command(name = "rb", version, about = "rust-build: server, client, load generator, TLS tunnel")]
 struct Cli {
-    /// Log filter, e.g. `info`, `rb_server=debug` (also RUST_LOG).
+    /// Log filter, e.g. `info`, `rb_server=debug` (also `RUST_LOG`).
     #[arg(long, global = true, env = "RUST_LOG", default_value = "info")]
     log: String,
     /// Log format: `text` (human) or `json` (one object per line).
     #[arg(long, global = true, env = "RB_LOG_FORMAT", default_value = "text")]
     log_format: rb_telemetry::LogFormat,
-    /// Export traces over OTLP/HTTP to this collector (e.g. http://localhost:4318). Needs a build
+    /// Export traces over OTLP/HTTP to this collector (e.g. <http://localhost:4318>). Needs a build
     /// with `--features otel`.
     #[arg(long, global = true, env = "OTEL_EXPORTER_OTLP_ENDPOINT")]
     otlp_endpoint: Option<String>,

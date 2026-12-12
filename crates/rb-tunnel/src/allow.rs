@@ -51,20 +51,19 @@ impl FromStr for Rule {
         let (host, ports) = split_host_port(s).ok_or_else(|| err("missing :PORTS"))?;
         let ports = match ports {
             "*" => (1, u16::MAX),
-            p => match p.split_once('-') {
-                Some((lo, hi)) => {
+            p => {
+                if let Some((lo, hi)) = p.split_once('-') {
                     let lo = lo.parse::<u16>().map_err(|_| err("bad port"))?;
                     let hi = hi.parse::<u16>().map_err(|_| err("bad port"))?;
                     if lo > hi {
                         return Err(err("port range is reversed"));
                     }
                     (lo, hi)
-                }
-                None => {
+                } else {
                     let p = p.parse::<u16>().map_err(|_| err("bad port"))?;
                     (p, p)
                 }
-            },
+            }
         };
         if host.is_empty() {
             return Err(err("empty host"));
@@ -200,14 +199,13 @@ impl Allowlist {
             return Err(Denied::NotAllowed);
         }
         let bare = host.trim_start_matches('[').trim_end_matches(']');
-        let resolved: Vec<SocketAddr> = match bare.parse::<IpAddr>() {
-            Ok(ip) => vec![SocketAddr::new(ip, port)],
-            Err(_) => {
-                if !self.allows_name(bare, port) && !self.rules.iter().any(|r| matches!(r.host, HostMatch::Cidr { .. })) {
-                    return Err(Denied::NotAllowed);
-                }
-                tokio::net::lookup_host((bare, port)).await.map_err(|e| Denied::Resolve(e.to_string()))?.collect()
+        let resolved: Vec<SocketAddr> = if let Ok(ip) = bare.parse::<IpAddr>() {
+            vec![SocketAddr::new(ip, port)]
+        } else {
+            if !self.allows_name(bare, port) && !self.rules.iter().any(|r| matches!(r.host, HostMatch::Cidr { .. })) {
+                return Err(Denied::NotAllowed);
             }
+            tokio::net::lookup_host((bare, port)).await.map_err(|e| Denied::Resolve(e.to_string()))?.collect()
         };
         self.filter(bare, port, resolved)
     }

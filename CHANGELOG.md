@@ -8,6 +8,16 @@ release's heading.
 
 ### Added
 
+- Lint baseline: clippy `pedantic` with named, reasoned allows; `#[allow]` without a reason is
+  denied (use `#[expect(.., reason = "..")]`); rustdoc lints, and CI builds the docs with
+  `-D warnings`; `clippy.toml` disallows `std::thread::sleep` and `Command::new` without a
+  reasoned `expect`.
+- CI `features` job: every feature of every crate checked on its own (cargo-hack); `deny` job
+  also fails on unused dependencies (cargo-shear).
+- MSRV policy (docs/development.md#msrv): `rust-version` follows the pinned toolchain, and a test
+  fails when `rust-version`, the toolchain and `clippy.toml`'s `msrv` disagree.
+- nextest test groups for the heavy e2e tests; CI lists every test that passed only on retry as a
+  warning (`scripts/ci/flaky.sh`). `make stress` runs the suite under CPU load with no retries.
 - Daily `Audit` workflow: RustSec advisories against the root and desktop lockfiles and
   `bun audit` for web/, reported in one issue that closes itself when clean.
 - Dependabot covers web/ (bun), desktop/ (cargo) and `rust-toolchain.toml`, each with an explicit

@@ -109,7 +109,7 @@ impl Default for RunnerConfig {
             },
             poll_interval: Duration::from_secs(1),
             rescue_after: Duration::from_secs(3600),
-            retain_finished: Duration::from_secs(24 * 3600),
+            retain_finished: Duration::from_hours(24),
             shutdown_grace: Duration::from_secs(30),
             worker_id: format!("{}-{}", std::process::id(), rb_core::idgen::IdGen::next_id(&rb_core::idgen::Random::default())),
         }
@@ -129,11 +129,13 @@ impl Runner {
         Runner { store, clock, cfg, workers: HashMap::new(), periodic: Vec::new() }
     }
 
+    #[must_use]
     pub fn worker(mut self, (kind, worker): (&'static str, Worker)) -> Self {
         self.workers.insert(kind, worker);
         self
     }
 
+    #[must_use]
     pub fn periodic(mut self, p: Periodic) -> Self {
         self.periodic.push(p);
         self
@@ -169,7 +171,7 @@ impl Runner {
             }
             let free = permits.available_permits();
             if free > 0 {
-                match self.store.fetch(queue, free as u32, &self.cfg.worker_id).await {
+                match self.store.fetch(queue, u32::try_from(free).unwrap_or(u32::MAX), &self.cfg.worker_id).await {
                     Ok(jobs) => {
                         let fetched = jobs.len();
                         for job in jobs {
@@ -204,12 +206,12 @@ impl Runner {
 
     async fn execute(&self, job: RawJob) {
         let span = tracing::info_span!("job", kind = %job.kind, queue = %job.queue, id = job.id, attempt = job.attempt);
-        let _enter = span.enter();
+        let entered = span.enter();
         let Some(worker) = self.workers.get(job.kind.as_str()).cloned() else {
             let _ = self.store.fail(&job, &format!("no worker registered for kind {:?}", job.kind), self.backoff(job.attempt)).await;
             return;
         };
-        drop(_enter);
+        drop(entered);
         let result = tokio::time::timeout(worker.timeout, (worker.handler)(job.clone())).await;
         let outcome = match result {
             Ok(Ok(Outcome::Complete)) => self.store.complete(&job).await,
@@ -301,7 +303,7 @@ mod tests {
             .worker(Worker::new(move |args: PingArgs| {
                 let p = p.clone();
                 async move {
-                    assert!(args.message.starts_with("m"));
+                    assert!(args.message.starts_with('m'));
                     p.fetch_add(1, Ordering::SeqCst);
                     Ok(())
                 }

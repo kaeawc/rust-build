@@ -61,6 +61,7 @@ impl Breaker {
         }
     }
 
+    #[must_use]
     /// Called with `(from, to)` on every transition.
     pub fn on_state_change(mut self, f: impl Fn(State, State) + Send + Sync + 'static) -> Self {
         self.on_change = Some(Box::new(f));
@@ -158,7 +159,7 @@ mod tests {
         let changes = Arc::new(Mutex::new(Vec::new()));
         let seen = changes.clone();
         let b = Breaker::new(3, Duration::from_secs(10), Arc::new(clock.clone()))
-            .on_state_change(move |from, to| seen.lock().unwrap_or_else(|e| e.into_inner()).push((from, to)));
+            .on_state_change(move |from, to| seen.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push((from, to)));
 
         for _ in 0..3 {
             assert_eq!(fail(&b), Err(Error::Inner("boom")));
@@ -174,7 +175,7 @@ mod tests {
         clock.advance(Duration::from_secs(10));
         assert_eq!(succeed(&b), Ok(()));
         assert_eq!(b.state(), State::Closed);
-        let log = changes.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let log = changes.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
         assert_eq!(log.first(), Some(&(State::Closed, State::Open)));
         assert_eq!(log.last(), Some(&(State::HalfOpen, State::Closed)));
     }

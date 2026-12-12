@@ -2,7 +2,7 @@
 //!
 //! The client sends an HTTP/2 extended CONNECT (RFC 8441) with `:protocol` = [`PROTOCOL`] and
 //! `:path` = `/tcp/{host}/{port}`, with the host percent-encoded (so `::1` is `%3A%3A1`). Once the
-//! server answers 200, the stream's DATA frames carry the raw TCP bytes, as with WebSockets over
+//! server answers 200, the stream's DATA frames carry the raw TCP bytes, as with `WebSockets` over
 //! HTTP/2. The server also accepts a classic HTTP/2 CONNECT (RFC 9113 §8.5) whose `:authority` is
 //! the target, so standard tooling can use it as a TCP proxy.
 //!

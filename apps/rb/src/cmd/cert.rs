@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 #[derive(clap::Args)]
-pub struct Args {
+pub(crate) struct Args {
     /// DNS names / IPs the certificate is valid for (comma-separated).
     #[arg(long, value_delimiter = ',', default_value = "localhost,127.0.0.1,::1")]
     hosts: Vec<String>,
@@ -10,7 +10,7 @@ pub struct Args {
     out: PathBuf,
 }
 
-pub fn run(a: Args) -> anyhow::Result<()> {
+pub(crate) fn run(a: Args) -> anyhow::Result<()> {
     let ss = rb_tls::self_signed(&a.hosts)?;
     let cert = a.out.join("cert.pem");
     let key = a.out.join("key.pem");
