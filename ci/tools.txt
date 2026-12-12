@@ -20,4 +20,6 @@ typos                  1.53.0    typos-cli
 cargo-cyclonedx        0.5.10
 cargo-shear            1.14.1
 cargo-hack             0.6.46
+# strip:fuzz begin
 cargo-fuzz             0.13.2
+# strip:fuzz end

@@ -26,9 +26,9 @@ fi
 
 git switch -q -c "$branch" origin/main
 bash "$here/set-version.sh" "$new"
-# Refresh both lockfiles (workspace and path-crate versions) without upgrading anything.
+# Refresh the lockfiles (workspace and path-crate versions) without upgrading anything.
 "$cargo" update --workspace --offline
-[[ -f desktop/Cargo.toml ]] && (cd desktop && "$cargo" metadata --format-version 1 >/dev/null)
+[[ -f desktop/Cargo.toml ]] && (cd desktop && "$cargo" metadata --format-version 1 >/dev/null) # strip:desktop
 bash "$here/changelog.sh" cut "$new" "${RELEASE_DATE:-$(date -u +%F)}"
 
 body="$(mktemp)"; trap 'rm -f "$body"' EXIT

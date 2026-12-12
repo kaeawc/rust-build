@@ -7,8 +7,8 @@ and property tests miss. The first run of `tunnel_path` found one: `%5Bz` decode
 
 | Target          | Code                                            | Checks beyond "no panic"                         |
 |-----------------|-------------------------------------------------|--------------------------------------------------|
-| `tunnel_path`   | `rb_tunnel::target::{parse_path, split_target}` | a parsed path re-encodes to the same target      |
-| `allow_rules`   | `rb_tunnel::Allowlist` parse and every check    | —                                                |
+| `tunnel_path`   | `rb_tunnel::target::{parse_path, split_target}` | a parsed path re-encodes to the same target <!-- strip:tunnel --> |
+| `allow_rules`   | `rb_tunnel::Allowlist` parse and every check    | — <!-- strip:tunnel -->                          |
 | `token_verify`  | `rb_tokens::Hmac256::verify`                    | nothing verifies under a key that signed nothing |
 | `cursor_decode` | `rb_core::paginator::decode`                    | a decoded cursor re-encodes to the same value    |
 
@@ -20,7 +20,7 @@ and property tests miss. The first run of `tunnel_path` found one: `%5Bz` decode
 ```bash
 cargo install cargo-fuzz --locked --version "$(scripts/ci/tools.sh version cargo-fuzz)"
 cd fuzz
-cargo fuzz run tunnel_path -- -max_total_time=60
+cargo fuzz run token_verify -- -max_total_time=60
 ```
 
 The first run installs the pinned nightly. A crash writes `fuzz/artifacts/<target>/crash-*` and

@@ -3,7 +3,7 @@ name: i686
 # 32-bit `usize`: size math that is fine on 64 bits can wrap here (a 32768x32768x4 buffer is 0).
 # Runs the unit tests of the crates that parse untrusted sizes or build for small targets on
 # i686 Linux, weekly and on demand: a width bug surfaces here, not in a user's build. Their size
-# math is also linted with `clippy::arithmetic_side_effects` (AGENTS.md). Add a crate to `-p`.
+# math is also linted with `clippy::arithmetic_side_effects` (AGENTS.md). Add a crate to `crates`.
 on:
   schedule:
     - cron: "41 5 * * 1"
@@ -34,6 +34,15 @@ jobs:
       - run: rustup target add i686-unknown-linux-gnu
       # 32-bit libc and the gcc -m32 runtime: the test binaries link, and ring's C compiles.
       - run: scripts/ci/apt-install.sh gcc-multilib
-      - run: >-
-          cargo test --locked --profile ci --target i686-unknown-linux-gnu
-          -p rb-core -p rb-tokens -p rb-tunnel -p rb-boundary-example
+      - name: Unit tests on i686
+        run: |
+          set -euo pipefail
+          crates=(
+            rb-core
+            rb-tokens
+            rb-tunnel # strip:tunnel
+            rb-boundary-example # strip:boundary-example
+          )
+          args=()
+          for c in "${crates[@]}"; do args+=(-p "$c"); done
+          cargo test --locked --profile ci --target i686-unknown-linux-gnu "${args[@]}"

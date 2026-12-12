@@ -41,7 +41,7 @@ while IFS= read -r hit; do
     for dir in "${boundaries[@]}"; do
         [[ $file == "$dir"/* ]] && allowed=1
     done
-    # The workspace-wide `forbid` and the desktop crate's `forbid` are the rule, not a use of it.
+    # The workspace-wide `forbid` (and a separate workspace's own) is the rule, not a use of it.
     [[ $hit =~ unsafe_code[[:space:]]*=[[:space:]]*\"forbid\" || $hit =~ forbid\(unsafe_code\) ]] && allowed=1
     if ((!allowed)); then
         echo "unsafe outside a listed boundary crate: $hit" >&2

@@ -30,6 +30,7 @@ pub struct RouteLabels {
     pub route: String,
 }
 
+// strip:tunnel begin
 #[derive(Clone, Debug, Hash, PartialEq, Eq, EncodeLabelSet)]
 pub struct TunnelLabels {
     /// `server` or `client`.
@@ -42,6 +43,7 @@ pub struct DirectionLabels {
     /// `up` (accepting side → far side) or `down`.
     pub direction: String,
 }
+// strip:tunnel end
 
 fn latency_histogram() -> Histogram {
     // 0.25 ms … ~8 s.
@@ -55,6 +57,7 @@ pub struct Metrics {
     pub http_in_flight: Gauge,
     pub ws_connections: Gauge,
     pub ws_messages: Counter,
+    // strip:tunnel begin
     pub tunnel_connections: Family<TunnelLabels, Counter>,
     pub tunnel_active: Family<TunnelLabels, Gauge>,
     pub tunnel_failures: Family<TunnelLabels, Counter>,
@@ -62,6 +65,7 @@ pub struct Metrics {
     pub tunnel_streams: Family<TunnelLabels, Counter>,
     pub tunnel_denied: Family<TunnelLabels, Counter>,
     pub tunnel_idle_closed: Family<TunnelLabels, Counter>,
+    // strip:tunnel end
 }
 
 impl Metrics {
@@ -82,6 +86,7 @@ impl Metrics {
         root.register("websocket_connections", "Open WebSocket connections", ws_connections.clone());
         root.register("websocket_messages", "WebSocket messages echoed", ws_messages.clone());
 
+        // strip:tunnel begin
         let tunnel_connections = Family::<TunnelLabels, Counter>::default();
         let tunnel_active = Family::<TunnelLabels, Gauge>::default();
         let tunnel_failures = Family::<TunnelLabels, Counter>::default();
@@ -96,6 +101,7 @@ impl Metrics {
         root.register("tunnel_streams", "Multiplexed tunnel streams opened (HTTP/2 mode)", tunnel_streams.clone());
         root.register("tunnel_denied", "Tunnel streams refused by the target allowlist", tunnel_denied.clone());
         root.register("tunnel_idle_closed", "Tunnel streams closed by the idle timeout", tunnel_idle_closed.clone());
+        // strip:tunnel end
 
         Metrics {
             registry: Mutex::new(root),
@@ -104,6 +110,7 @@ impl Metrics {
             http_in_flight,
             ws_connections,
             ws_messages,
+            // strip:tunnel begin
             tunnel_connections,
             tunnel_active,
             tunnel_failures,
@@ -111,6 +118,7 @@ impl Metrics {
             tunnel_streams,
             tunnel_denied,
             tunnel_idle_closed,
+            // strip:tunnel end
         }
     }
 
@@ -145,13 +153,13 @@ mod tests {
         m.observe_http("GET", "/api/users", 200, Duration::from_millis(3));
         m.observe_http("GET", "/api/users", 200, Duration::from_millis(5));
         m.http_in_flight.inc();
-        m.tunnel_bytes.get_or_create(&DirectionLabels { side: "client".into(), direction: "up".into() }).inc_by(17);
+        m.tunnel_bytes.get_or_create(&DirectionLabels { side: "client".into(), direction: "up".into() }).inc_by(17); // strip:tunnel
         let text = m.render();
         assert!(text.contains(r#"rb_build_info{version="1.2.3"} 1"#), "{text}");
         assert!(text.contains(r#"rb_http_requests_total{method="GET",route="/api/users",status="200"} 2"#), "{text}");
         assert!(text.contains(r#"rb_http_request_duration_seconds_count{method="GET",route="/api/users"} 2"#), "{text}");
         assert!(text.contains("rb_http_requests_in_flight 1"), "{text}");
-        assert!(text.contains(r#"rb_tunnel_bytes_total{side="client",direction="up"} 17"#), "{text}");
+        assert!(text.contains(r#"rb_tunnel_bytes_total{side="client",direction="up"} 17"#), "{text}"); // strip:tunnel
         assert!(text.trim_end().ends_with("# EOF"));
     }
 }

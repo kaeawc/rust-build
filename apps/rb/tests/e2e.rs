@@ -749,6 +749,7 @@ async fn migrate_fake_runs_without_a_database() {
     assert!(!bad.status.success(), "a non-numeric version is rejected");
 }
 
+// strip:tunnel begin
 /// A tunnel end running on an ephemeral port until `stop`.
 struct Running {
     addr: SocketAddr,
@@ -996,6 +997,7 @@ async fn sni_routes_pick_upstream_and_certificate_and_metrics_are_served() {
     ts.stop().await;
     srv.shutdown().await;
 }
+// strip:tunnel end
 
 // ---------------------------------------------------------------------------------------------
 // Data layer. Tests named `*_on_test_backend` run on the in-memory fakes by default and, when
@@ -1794,7 +1796,7 @@ fn publish_allows_ignored_files_but_stops_on_uncommitted_changes() {
 fn set_version_rewrites_the_workspace_version_and_internal_pins() {
     let dir = scratch("set-version");
     write(&dir.join("Cargo.toml"), &repo_file("Cargo.toml"));
-    write(&dir.join("desktop/Cargo.toml"), &repo_file("desktop/Cargo.toml"));
+    write(&dir.join("desktop/Cargo.toml"), &repo_file("desktop/Cargo.toml")); // strip:desktop
     let run = |v: &str| {
         std::process::Command::new("bash").arg(script("set-version.sh")).arg(v).current_dir(&dir).output().expect("run set-version.sh")
     };
@@ -1808,8 +1810,10 @@ fn set_version_rewrites_the_workspace_version_and_internal_pins() {
     for pin in pins {
         assert!(pin.ends_with(", version = \"=1.2.3-rc.1\" }"), "pin not rewritten: {pin}");
     }
+    // strip:desktop begin
     let desktop = std::fs::read_to_string(dir.join("desktop/Cargo.toml")).expect("read desktop/Cargo.toml");
     assert!(desktop.contains("\nversion = \"1.2.3-rc.1\"\n"));
+    // strip:desktop end
 
     assert_eq!(run("1.2").status.code(), Some(2), "a malformed version is refused");
 }
@@ -1874,13 +1878,13 @@ fn release_script(dir: &std::path::Path, name: &str, args: &[&str], env: &[(&str
 #[cfg(unix)]
 const CHANGELOG: &str = "# Changelog\n\n## [Unreleased]\n\n### Fixed\n\n- the thing\n\n## [0.1.0] - 2026-01-01\n\n- first\n";
 
-/// A repository holding this checkout's Cargo.toml and desktop/Cargo.toml plus `changelog`, with
+/// A repository holding this checkout's Cargo.toml (and desktop/Cargo.toml) plus `changelog`, with
 /// one commit on `main`.
 #[cfg(unix)]
 fn release_repo(name: &str, changelog: &str) -> rb_testkit::Scratch {
     let dir = scratch(name);
     write(&dir.join("Cargo.toml"), &repo_file("Cargo.toml"));
-    write(&dir.join("desktop/Cargo.toml"), &repo_file("desktop/Cargo.toml"));
+    write(&dir.join("desktop/Cargo.toml"), &repo_file("desktop/Cargo.toml")); // strip:desktop
     write(&dir.join("CHANGELOG.md"), changelog);
     git(&dir, &["init", "-q"]);
     git(&dir, &["add", "-A"]);
@@ -2146,15 +2150,18 @@ fn version_decides_release_skip_or_dry_run() {
     let (_, out, _) = pr("feature", &base);
     assert_eq!(mode(&out), "dry-run", "{out}");
 
-    // A prerelease version, and a desktop version that drifted.
+    // A prerelease version.
     release_script(&dir, "set-version.sh", &["1.0.0-rc.1"], &[]);
     let (_, out, _) = version(&[("EVENT", "workflow_dispatch")]);
     assert!(out.lines().any(|l| l == "prerelease=true"), "{out}");
+    // strip:desktop begin
+    // A desktop version that drifted.
     let desktop = std::fs::read_to_string(dir.join("desktop/Cargo.toml")).expect("read desktop");
     write(&dir.join("desktop/Cargo.toml"), &desktop.replace("1.0.0-rc.1", "1.0.0"));
     let (code, _, err) = version(&[("EVENT", "workflow_dispatch")]);
     assert_eq!(code, Some(1));
     assert!(err.contains("desktop/Cargo.toml version 1.0.0"), "{err}");
+    // strip:desktop end
 }
 
 /// A repo (`release_repo`) pushed to a local bare origin, and stand-ins for cargo and gh that
@@ -2205,7 +2212,7 @@ fn release_opens_a_pr_from_a_release_branch_and_never_tags() {
     assert_eq!(git(&origin, &["log", "-1", "--format=%s", &branch]), "Release v0.2.0");
     let toml = git(&origin, &["show", &format!("{branch}:Cargo.toml")]);
     assert!(toml.contains("[workspace.package]\nversion = \"0.2.0\"\n") && toml.contains("version = \"=0.2.0\""));
-    assert!(git(&origin, &["show", &format!("{branch}:desktop/Cargo.toml")]).contains("\nversion = \"0.2.0\"\n"));
+    assert!(git(&origin, &["show", &format!("{branch}:desktop/Cargo.toml")]).contains("\nversion = \"0.2.0\"\n")); // strip:desktop
     assert!(
         git(&origin, &["show", &format!("{branch}:CHANGELOG.md")])
             .contains("## [Unreleased]\n\n## [0.2.0] - 2026-12-11\n\n### Added\n\n- a new API\n\n### Fixed\n")
