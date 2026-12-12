@@ -110,6 +110,7 @@ cargo c                      # check --all-targets
 cargo t                      # nextest run (or: cargo test)
 make coverage                # line coverage; fails below the floor
 make stress                  # tests under a CPU/fork burner, oversubscribed (ARGS="-p crate")
+scripts/check.sh             # fmt check, clippy, deny, tests; low-disk mode on a small VM (docs/development.md)
 cargo lint                   # clippy --all-targets -D warnings
 cargo fmt --all
 cargo deny check             # dependency policy (cargo binstall cargo-deny)
