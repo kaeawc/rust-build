@@ -98,7 +98,7 @@ make stress ARGS="-p rb-core"
 installed, a shell fallback otherwise):
 
 1. **One-process libtest**: `cargo test -- --test-threads=<16 × cores>`, the whole binaries, no
-   filter. Fork-window flakes (inherited lock or write descriptors) need neighbouring tests'
+   filter. Fork-window flakes (inherited lock or write descriptors) need neighboring tests'
    threads forking, which only a shared process has.
 2. **nextest** with `--test-threads=<4 × cores>`, for timing flakes.
 
