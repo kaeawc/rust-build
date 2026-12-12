@@ -57,3 +57,9 @@ jobs:
           PBT_SEED: ${{ steps.seed.outputs.seed }}
           PBT_MAX_RUNS: ${{ inputs.runs || '50000' }}
           PBT_FAILURE_DIR: none
+      # Model tests over real sockets cost tens of milliseconds a case: a fiftieth of the runs.
+      - run: cargo test --locked --workspace --lib --profile ci -- sockets
+        env:
+          PBT_SEED: ${{ steps.seed.outputs.seed }}
+          PBT_MAX_RUNS: "1000"
+          PBT_FAILURE_DIR: none

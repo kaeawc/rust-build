@@ -1,8 +1,9 @@
 # Changelog
 
 User-visible changes, in the [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) format.
-Add entries under `## [Unreleased]`; `scripts/release/release.sh X.Y.Z` moves them under the
-release's heading.
+Don't edit this file: add a fragment in [changelog.d/](changelog.d/README.md).
+`scripts/release/release.sh X.Y.Z` folds the fragments and anything still under `## [Unreleased]`
+into the release's heading.
 
 ## [Unreleased]
 
@@ -54,13 +55,6 @@ release's heading.
   (one-process libtest at 16 × cores threads and nextest at 4 × cores, under a CPU and fork
   burner), so load flakes show up there first. `docs/timing-tests.md` has the rules for tests
   that use real threads, sockets or processes.
-- Per-operation profiling: `scripts/profile-op.sh <path>` times an operation against
-  production-sized state (1 warm-up, then median, p90, N and the host's load) and splits its CPU
-  into categories (own code, framework, kernel, allocator, serialization, …) from a `perf`
-  capture, with `rb profile split` and the crate-to-category map `scripts/profile/categories.txt`.
-  `rb serve --seed-users N` starts with N synthetic users and `--users-cache-ttl 0s` turns the
-  page cache off; `rb loadgen --json` reports `p90Ms`. docs/benchmarks.md
-  ("Where the time goes") has the worked example.
 - `rb_core::wait::until` / `until_blocking`: wait for a condition with a deadline measured by a
   `Clock`, failing with the name of what was awaited.
 - CI `semver` job: once a crate is on crates.io, a PR that breaks its public API fails
@@ -98,9 +92,6 @@ release's heading.
 
 ### Fixed
 
-- `GET /api/users` with a cursor scanned every in-memory user up to it: a page near the end of
-  100,000 users took 0.182 ms median and 60% of the call's CPU. It now binary-searches the cursor:
-  0.071 ms (docs/benchmarks.md, P1–P2).
 - Circuit breaker: a half-open probe whose call was cancelled (a timeout, a dropped request) kept
   the probe slot forever, so the breaker rejected every later call.
 - Rate limiter: a negative rate drained the bucket below zero; it now never refills.
