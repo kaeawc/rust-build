@@ -31,15 +31,19 @@ How CI is laid out, what a red main means and how to forward-fix it.
    scripts/ci/dispatch.sh ci test <sha>
    ```
 
-   `scripts/ci/dispatch.sh <workflow> <jobs> [ref]` runs any job of `ci`, `web` or `miri` alone,
+   `scripts/ci/dispatch.sh <workflow> <jobs> [ref]` runs any job of `ci`, `web`, `miri` or `hosts` alone,
    at any branch, tag or commit, without a push. It sends a `repository_dispatch` event, which
    needs only Contents write (what a cloud agent session has); the same inputs (`jobs`, `ref`) are
    on each workflow's "Run workflow" button for `workflow_dispatch`. Dispatched runs get their own
    concurrency group, so they never delay or displace main's run, and they don't save caches.
 3. Fix forward on a branch; its PR runs the same job.
 
-Job ids: `ci`: `fmt`, `scripts`, `lint`, `features`, `deny`, `test`, `coverage`, `build`. `web`: `web`, `e2e`.
-`miri`: `miri`. Several at once: `fmt,lint`; everything: `all`.
+Job ids: `ci`: `fmt`, `scripts`, `lint`, `features`, `deny`, `semver`, `test`, `integration`,
+`coverage`, `build`. `web`: `web`, `e2e`. `miri`: `miri`. `hosts`: `macos`, `windows`. Several at
+once: `fmt,lint`; everything: `all`.
+
+The `Hosts` workflow runs the tests on macOS and Windows (CI runs them on Linux and only lints the
+other hosts' `cfg` arms). It isn't part of the `ci` check: a host-only failure is fixed forward.
 
 ## Caches
 
