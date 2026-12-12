@@ -20,8 +20,15 @@ Rust port of golang-build: API server, CLI clients, TLS tunnel, and a Rune deskt
 - A new operation is a `METHODS` entry in `rb-server/src/methods.rs` first (name, help, `Safety`,
   params, handler); `/api/methods`, `/api/call/{name}`, `rb call` and
   `rb mcp` pick it up with no front code.
+- The table walk (e2e `table_walk_calls_every_method_through_every_front`) calls every `METHODS`
+  entry through every front. An entry with required params adds an exceptions-only row to
+  `apps/rb/tests/table-walk/fixtures.json`; a known failure goes in `baseline.json` with a reason.
 - Keep integration tests in `apps/rb/tests/e2e.rs` (one binary). Prefer unit tests in-module.
 - Doctests are disabled; don't rely on them for coverage.
+- Rust line coverage has a floor (`COVERAGE_FLOOR` in the `Makefile`, enforced by the CI
+  `coverage` job): raise the floor with coverage, never lower it. Locally: `make coverage`, or
+  `cargo llvm-cov nextest --workspace --summary-only` (needs `cargo-llvm-cov` and the
+  `llvm-tools-preview` component).
 - No `unsafe` outside the crates in "Unsafe boundaries" below; the workspace forbids it. A new
   boundary crate follows `docs/unsafe-boundaries.md` and is listed there in the same PR
   (`scripts/check-unsafe.sh`, CI `fmt` job, enforces both).
@@ -54,6 +61,7 @@ Rust port of golang-build: API server, CLI clients, TLS tunnel, and a Rune deskt
 ```bash
 cargo c                      # check --all-targets
 cargo t                      # nextest run (or: cargo test)
+make coverage                # line coverage; fails below the floor
 cargo lint                   # clippy --all-targets -D warnings
 cargo fmt --all
 cargo deny check             # dependency policy (cargo binstall cargo-deny)
