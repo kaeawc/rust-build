@@ -35,6 +35,17 @@ echo "$again"
 grep -q '^init: 0 files edited, 0 paths moved$' <<<"$again" || { echo "check: a second init changed the tree" >&2; exit 1; }
 
 [[ -d apps/ac && -d crates/acme-core && ! -e apps/rb ]] || { echo "check: paths were not renamed" >&2; exit 1; }
+
+echo "== update.sh finds the template commit by its tree"
+head=$(git -C "$root" rev-parse HEAD)
+up=$(TEMPLATE_URL="$root" TEMPLATE_REF=HEAD scripts/template/update.sh 2>&1)
+echo "$up"
+grep -qx "commit = \"$head\"" .template.toml || { echo "check: .template.toml should record $head" >&2; exit 1; }
+grep -q '^Up to date with ' <<<"$up" || { echo "check: nothing to take from the commit it came from" >&2; exit 1; }
+patch=$(printf 'diff --git a/crates/rb-core/src/lib.rs b/crates/rb-core/src/lib.rs\n+use rb_core::clock; // rb serve, RB_PORT\n' |
+  python3 scripts/template/init.py --filter --name acme --bin ac --repo example/acme-tools)
+want=$(printf 'diff --git a/crates/acme-core/src/lib.rs b/crates/acme-core/src/lib.rs\n+use acme_core::clock; // ac serve, ACME_PORT')
+[[ "$patch" == "$want" ]] || { printf 'check: --filter gave\n%s\nwant\n%s\n' "$patch" "$want" >&2; exit 1; }
 ((run_tests)) || exit 0
 
 echo "== build and test"

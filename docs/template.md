@@ -27,7 +27,8 @@ scripts/template/init.py --name acme --bin acme --repo you/acme-tools
   (`you/homebrew-tap`), `CODEOWNERS`, `SECURITY.md`'s advisory link, the README title, the desktop
   bundle id (`com.you.`).
 
-It refuses a dirty tree, so `git diff` shows exactly what it did. It rewrites every tracked text
+It refuses a dirty tree, so `git diff` shows exactly what it did, and it records where the project
+came from in `.template.toml` (step 7). It rewrites every tracked text
 file, moves the renamed paths, re-locks the workspace members in each `Cargo.lock` (nothing else
 is updated), runs rustfmt, and lists anything that still names the template (`--strict` makes that
 an error). A second run changes nothing. Links to other repositories it can't know about
@@ -64,9 +65,9 @@ template's names; after step 2 they carry your prefix and binary.
 
 ## 4. Delete the template's own files
 
-
-- `scripts/template/`, `docs/template.md`, `.github/workflows/template.yml`: their job is done,
-  and the workflow fails in a renamed tree.
+- `scripts/template/check.sh` and `.github/workflows/template.yml`: they check the template
+  itself and fail in a renamed tree. Keep `scripts/template/init.py` and `update.sh`,
+  `.template.toml` and this file: they bring in later template changes (step 7).
 - `CHANGELOG.md`: keep the header, empty `## [Unreleased]`; delete the fragments in
   `changelog.d/` (keep its `README.md`).
 - `docs/research/`: the template's design notes. Delete it, or keep what you want to cite.
@@ -98,3 +99,24 @@ The README's "Releases" section, in order: `scripts/release/setup-github.sh` for
 and `crates-io` environments, the `HOMEBREW_TAP_TOKEN` secret (or the `HOMEBREW_TAP=false`
 variable), `RELEASE_DESKTOP=false` without the desktop app, and the first crates.io publish if a
 crate opts in. Then `make release VERSION=X.Y.Z`.
+
+## 7. Updating from the template
+
+A copy from a template keeps no link to the template's history, so fixes to the shared plumbing
+(build profiles, lints, CI, scripts, the test kit) would otherwise never reach the project.
+`.template.toml` records the template, your names, and the template's tree at the copy:
+
+```bash
+scripts/template/update.sh                          # template commits you haven't taken, one line each
+scripts/template/update.sh --patch | git apply -3   # their diff, with your crate prefix and binary
+scripts/template/update.sh --mark                   # after committing: record them as taken
+```
+
+The first run adds a `template` remote, finds the template commit whose tree matches the copy and
+records it in `.template.toml`; commit that. The list covers only the paths a derived project
+shares with the template (`paths` in `update.sh`): build and lint config, `.github`, `ci/`,
+`scripts/`, `rb-testkit` and the development docs. Each template commit there says in its subject
+what changed, so the list reads as the changes to consider. `--patch` renames the diff with the
+same rules as `init.py`; `git apply -3` leaves a conflict where your copy has moved on. Take what
+fits, skip the rest, and `--mark` either way so the next list starts after it.
+
