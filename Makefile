@@ -87,7 +87,8 @@ docker-dev:       ## quick local image (release profile, incremental)
 tools:            ## dev tools as prebuilt binaries, at CI's versions (ci/tools.txt)
 	@command -v cargo-binstall >/dev/null || cargo install --locked $$(scripts/ci/tools.sh binstall cargo-binstall)
 	cargo binstall -y --locked $$(scripts/ci/tools.sh binstall cargo-nextest bacon sccache cargo-deny cargo-llvm-cov typos zizmor)
-	@echo "actionlint $$(scripts/ci/tools.sh version actionlint) and shellcheck $$(scripts/ci/tools.sh version shellcheck): install from their releases or your package manager"
+	pip install --user --no-deps "actionlint-py==$$(scripts/ci/tools.sh version actionlint-py)"
+	@echo "shellcheck $$(scripts/ci/tools.sh version shellcheck): install it from its release or your package manager"
 
 props:            ## property and model tests (tear) at 20x the runs, random seed (docs/development.md)
 	PBT_MAX_RUNS=$${PBT_MAX_RUNS:-50000} cargo test --workspace --lib -- props model

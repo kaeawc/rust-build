@@ -72,10 +72,12 @@ jobs:
           persist-credentials: false
           ref: ${{ inputs.ref || github.event.client_payload.ref }}
       - id: tools
-        run: echo "list=$(scripts/ci/tools.sh install-action actionlint shellcheck typos zizmor)" >> "$GITHUB_OUTPUT"
+        run: echo "list=$(scripts/ci/tools.sh install-action shellcheck typos zizmor)" >> "$GITHUB_OUTPUT"
       - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
         with:
           tool: ${{ steps.tools.outputs.list }}
+      - name: actionlint (PyPI wheel, pinned in ci/tools.txt)
+        run: pip install --user --no-deps "actionlint-py==$(scripts/ci/tools.sh version actionlint-py)"
       - run: scripts/lint.sh --require
 
   # Clippy runs in check mode (metadata only, no codegen or linking) with its own cache.
@@ -144,7 +146,8 @@ jobs:
         with:
           tool: ${{ steps.tools.outputs.list }}
       - if: steps.changes.outputs.rust == 'true'
-        run: cargo hack check --locked --workspace --each-feature --no-dev-deps --profile ci
+        # No --locked: --no-dev-deps rewrites the manifests, so the lockfile changes while it runs.
+        run: cargo hack check --workspace --each-feature --no-dev-deps --profile ci
         env:
           RUSTFLAGS: -D warnings
 
