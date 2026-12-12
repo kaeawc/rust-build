@@ -1,11 +1,14 @@
 #!/usr/bin/env bash
 # version.sh: what this release.yml run does, as key=value lines for $GITHUB_OUTPUT. Run from
 # the checkout (tags fetched). Env: EVENT, REF_TYPE, REF_NAME (github.*), BEFORE (push only: the
-# commit main was at before the push).
+# commit main was at before the push), HEAD_REF and BASE (pull_request only: the PR's branch and
+# the base commit it is diffed against).
 #   mode=release  a vX.Y.Z tag push matching the workspace version, or a push to main that
 #                 changed workspace.package.version to one with no tag yet (a merged release PR)
 #   mode=skip     a push to main that left the version alone, or whose version is already tagged
-#   mode=dry-run  workflow_dispatch and pull requests: build and smoke, publish nothing
+#   mode=dry-run  workflow_dispatch, a release PR (branch release/*), and a PR that edits the
+#                 release build: build and smoke, publish nothing
+#   mode=skip     also any other PR (one that only touched Cargo.toml)
 # Exits 1 (no mode) on a tag that doesn't match the version or a desktop version that differs.
 set -euo pipefail
 ws_version() { python3 -c 'import sys, tomllib; print(tomllib.loads(sys.stdin.read())["workspace"]["package"]["version"])'; }
@@ -41,6 +44,19 @@ elif [[ "$event" == push ]]; then
     mode=skip why="$tag already exists"
   else
     mode=release why="version ${before:-?} -> $version, no $tag yet"
+  fi
+elif [[ "$event" == pull_request ]]; then
+  # The release PR runs the whole build before it is merged; other Cargo.toml PRs end here.
+  changed="?"
+  if [[ -n "${BASE:-}" ]] && files=$(git diff --name-only "$BASE" HEAD 2>/dev/null); then changed=$files; fi
+  if [[ "${HEAD_REF:-}" == release/* ]]; then
+    mode=dry-run why="release PR (a release/ branch)"
+  elif [[ "$changed" == "?" ]]; then
+    mode=dry-run why="pull_request (changed files unknown)"
+  elif grep -qE '^(\.github/workflows/release\.yml|scripts/release/|ci/Dockerfile$|\.dockerignore$)' <<<"$changed"; then
+    mode=dry-run why="PR edits the release build"
+  else
+    mode=skip why="PR doesn't touch the release build"
   fi
 else
   mode=dry-run why="$event"

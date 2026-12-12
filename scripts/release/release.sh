@@ -3,8 +3,9 @@
 # Branches release/vX.Y.Z from origin/main, sets the version (set-version.sh), refreshes both
 # lockfiles without upgrading anything, moves the CHANGELOG.md `## [Unreleased]` entries under
 # `## [X.Y.Z] - today`, commits, pushes and opens a PR whose body is that changelog section.
-# Merging the PR starts .github/workflows/release.yml, which tags vX.Y.Z only once the release
-# is published. (bump.sh is the manual path: commit and tag locally, push both.)
+# The PR runs release.yml as a dry run (every target built, packaged and smoke-tested); merge it
+# once that passes. Merging the PR starts .github/workflows/release.yml, which tags vX.Y.Z only
+# once the release is published. (bump.sh is the manual path: commit and tag locally, push both.)
 # Env: CARGO, GH (stand-ins for tests), RELEASE_DATE (default: today, UTC).
 set -euo pipefail
 new="${1:?usage: release.sh X.Y.Z[-pre]}"
@@ -31,6 +32,7 @@ bash "$here/changelog.sh" cut "$new" "${RELEASE_DATE:-$(date -u +%F)}"
 
 body="$(mktemp)"; trap 'rm -f "$body"' EXIT
 bash "$here/changelog.sh" section "$new" > "$body"
+printf "\n---\n\nMerge once the Release workflow's dry run on this PR passes: merging publishes %s.\n" "$tag" >> "$body"
 git commit -qam "Release $tag"
 git push -q -u origin "$branch"
 "$gh" pr create --base main --head "$branch" --title "Release $tag" --body-file "$body"

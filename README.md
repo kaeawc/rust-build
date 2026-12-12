@@ -215,8 +215,8 @@ The design is in `docs/research/release-pipeline.md`.
 
 - **What runs:** the `verify` job (`scripts/release/version.sh`) picks a mode. A push to `main`
   that changed `workspace.package.version` to a version with no tag is a **release**; any other
-  push to `main` is a **skip** (nothing else runs). "Run workflow" and PRs touching the release
-  machinery are a **dry run**. A pushed `vX.Y.Z` tag is still a release, for the manual path
+  push to `main` is a **skip** (nothing else runs). "Run workflow", the release PR and PRs touching
+  the release machinery are a **dry run**; other PRs that touch `Cargo.toml` skip. A pushed `vX.Y.Z` tag is still a release, for the manual path
   (`scripts/release/bump.sh 0.2.0 --push` commits and tags locally); it must match the version.
 - **The tag comes last:** the release is a draft until everything is uploaded, attested and
   verified; publishing it creates `v0.2.0` at the merged commit. A failed release leaves no tag.
@@ -241,9 +241,11 @@ The design is in `docs/research/release-pipeline.md`.
   over `SHA256SUMS`, is verified with `gh attestation verify`, and is then published. After that:
   SBOM attestations, the multi-arch `ghcr.io/kaeawc/rust-build` image (BuildKit provenance + SBOM
   and an attestation), and `Formula/rust-build.rb` in `kaeawc/homebrew-tap`.
-- **Dry runs:** "Run workflow" (`workflow_dispatch`), and any PR touching `release.yml`,
-  `scripts/release/` or `ci/Dockerfile`, run everything up to publishing. Nothing is pushed, and
-  the artifacts are kept for 14 days.
+- **Dry runs:** "Run workflow" (`workflow_dispatch`), the release PR (`release/` branch), and any
+  PR touching `release.yml`, `scripts/release/` or `ci/Dockerfile`, run everything up to
+  publishing. Nothing is pushed, and the artifacts are kept for 14 days. Merge the release PR once
+  its dry run passes: a target that fails to build, or a macOS binary that won't load on macOS 15,
+  then fails before the tag instead of after.
 
 **One-time setup before the first release:**
 
@@ -275,6 +277,10 @@ deleting its `publish.workspace = true` line. From then on each release run:
 - **Checks semver** with `cargo semver-checks` against each crate's last published version, so a
   breaking change in a minor or patch bump fails before anything is published. A crate's first
   release has no baseline and skips it.
+- **Checks every PR** the same way (CI `semver` job, `publish.sh api`) once a crate has a release:
+  while its version is still the published one, the PR is checked as a minor release, so any
+  breaking change to its public API fails. For an intended break, label the PR `breaking-change`
+  and re-run the job.
 
 Internal dependencies are pinned exactly in root `[workspace.dependencies]`
 (`rb-core = { path = "crates/rb-core", version = "=0.1.0" }`); `make release` rewrites the pins

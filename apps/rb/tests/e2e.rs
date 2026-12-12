@@ -884,12 +884,34 @@ fn publish_skips_crates_on_the_index_and_a_rerun_publishes_nothing() {
 
 #[test]
 #[cfg(unix)]
+fn publish_api_checks_released_crates_as_a_minor_release_until_bumped() {
+    let ws = publish_workspace("publish-api");
+    let index = ws.join("index");
+    // `ab` is at its published version (a PR between releases), `abc` is bumped past its release
+    // (a release PR), `beta` has never been published: no baseline.
+    write(&index.join("2/ab"), &index_line("ab", "0.2.0"));
+    write(&index.join("3/a/abc"), &index_line("abc", "0.1.0"));
+
+    let (ok, out, calls) = publish_sh(&ws, &index, "released");
+    assert!(ok && calls.is_empty());
+    assert_eq!(out, "ab 0.2.0\nabc 0.2.0\n", "beta has no release");
+    let (ok, _, calls) = publish_sh(&ws, &index, "api");
+    assert!(ok);
+    assert_eq!(
+        calls, "semver-checks check-release -p ab --release-type minor\nsemver-checks check-release -p abc\n",
+        "an unbumped crate is checked as a minor release, a bumped one as its bump"
+    );
+    let _ = std::fs::remove_dir_all(&ws);
+}
+
+#[test]
+#[cfg(unix)]
 fn publish_is_a_no_op_when_no_crate_opts_in() {
     let ws = scratch("publish-none");
     write(&ws.join("Cargo.toml"), "[package]\nname = \"solo\"\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n");
     write(&ws.join("src/lib.rs"), "");
     let index = ws.join("index");
-    for cmd in ["list", "pending", "package", "semver", "publish"] {
+    for cmd in ["list", "pending", "package", "semver", "released", "api", "publish"] {
         let (ok, _, calls) = publish_sh(&ws, &index, cmd);
         assert!(ok, "{cmd} failed with nothing publishable");
         assert!(calls.is_empty(), "{cmd} ran cargo with nothing publishable: {calls}");
@@ -904,7 +926,7 @@ fn publish_stops_when_the_index_cannot_be_read() {
     // A port nothing listens on: the lookup fails, which must never read as "not published".
     let port = std::net::TcpListener::bind("127.0.0.1:0").expect("bind").local_addr().expect("addr").port();
     let index = std::path::PathBuf::from(format!("http://127.0.0.1:{port}"));
-    for cmd in ["pending", "semver", "publish"] {
+    for cmd in ["pending", "semver", "released", "api", "publish"] {
         let (ok, _, calls) = publish_sh(&ws, &index, cmd);
         assert!(!ok, "{cmd} succeeded without the index");
         assert!(calls.is_empty(), "{cmd} ran cargo without the index: {calls}");
@@ -1120,12 +1142,31 @@ fn version_decides_release_skip_or_dry_run() {
     let (code, _, _) = version(&[("EVENT", "push"), ("REF_TYPE", "tag"), ("REF_NAME", "vnext")]);
     assert_eq!(code, Some(1));
 
-    // Dispatch and PRs are dry runs, labelled as dev builds.
-    for event in ["workflow_dispatch", "pull_request"] {
-        let (_, out, _) = version(&[("EVENT", event), ("REF_TYPE", "branch"), ("REF_NAME", "x")]);
-        assert_eq!(mode(&out), "dry-run");
-        assert!(out.lines().any(|l| l.starts_with("label=0.9.0-dev.")), "{out}");
-    }
+    // Dispatch is a dry run, labelled as a dev build.
+    let (_, out, _) = version(&[("EVENT", "workflow_dispatch"), ("REF_TYPE", "branch"), ("REF_NAME", "x")]);
+    assert_eq!(mode(&out), "dry-run");
+    assert!(out.lines().any(|l| l.starts_with("label=0.9.0-dev.")), "{out}");
+
+    // PRs: the release PR and PRs that edit the release build are dry runs; a PR that only
+    // touched Cargo.toml (a dependency bump) skips.
+    let base = git(&dir, &["rev-parse", "HEAD"]);
+    let pr = |head_ref: &str, base: &str| version(&[("EVENT", "pull_request"), ("HEAD_REF", head_ref), ("BASE", base)]);
+    let toml = std::fs::read_to_string(dir.join("Cargo.toml")).expect("read Cargo.toml");
+    write(&dir.join("Cargo.toml"), &format!("{toml}\n# a dependency bump\n"));
+    git(&dir, &["commit", "-qam", "bump a dependency"]);
+    let (code, out, err) = pr("dependabot/cargo/x", &base);
+    assert_eq!((code, mode(&out)), (Some(0), "skip"), "{out}{err}");
+    let (_, out, _) = pr("release/v0.9.1", &base);
+    assert_eq!(mode(&out), "dry-run", "the release PR builds everything before it merges");
+    assert!(out.lines().any(|l| l == "publish=false"), "{out}");
+    let (_, out, _) = pr("dependabot/cargo/x", "");
+    assert_eq!(mode(&out), "dry-run", "unknown changed files run the build");
+    std::fs::create_dir_all(dir.join("scripts/release")).expect("mkdir");
+    write(&dir.join("scripts/release/new.sh"), "true\n");
+    git(&dir, &["add", "-A"]);
+    git(&dir, &["commit", "-qm", "edit the release build"]);
+    let (_, out, _) = pr("feature", &base);
+    assert_eq!(mode(&out), "dry-run", "{out}");
 
     // A prerelease version, and a desktop version that drifted.
     release_script(&dir, "set-version.sh", &["1.0.0-rc.1"], &[]);
@@ -1195,8 +1236,10 @@ fn release_opens_a_pr_from_a_release_branch_and_never_tags() {
     assert!(calls.contains("cargo update --workspace --offline\n"), "{calls}");
     assert!(
         calls.contains("gh pr create --base main --head release/v0.2.0 --title Release v0.2.0 --body-file ")
-            && calls.ends_with("### Fixed\n\n- the thing\n"),
-        "the PR body is the changelog section: {calls}"
+            && calls.ends_with(
+                "### Fixed\n\n- the thing\n\n---\n\nMerge once the Release workflow's dry run on this PR passes: merging publishes v0.2.0.\n"
+            ),
+        "the PR body is the changelog section and when to merge: {calls}"
     );
 
     // Again: the branch is already on origin.
