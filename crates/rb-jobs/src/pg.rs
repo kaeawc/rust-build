@@ -176,7 +176,16 @@ impl Store for PgStore {
         Box::pin(async move {
             let c = self.client().await?;
             c.execute(
-                "UPDATE rb_job SET state = 'available', scheduled_at = now()
+                "UPDATE rb_job SET
+                     errors = CASE WHEN attempt >= max_attempts
+                                   THEN errors || jsonb_build_object('attempt', attempt, 'at', now(),
+                                                                     'error', 'rescued: its worker stopped on the last attempt')
+                                   ELSE errors END,
+                     state = CASE WHEN attempt >= max_attempts THEN 'discarded' ELSE 'available' END,
+                     scheduled_at = CASE WHEN attempt >= max_attempts THEN scheduled_at ELSE now() END,
+                     finalized_at = CASE WHEN attempt >= max_attempts THEN now() END,
+                     unique_key = CASE WHEN attempt >= max_attempts AND NOT unique_keep THEN NULL
+                                       ELSE unique_key END
                  WHERE state = 'running' AND attempted_at < now() - make_interval(secs => $1)",
                 &[&secs(older_than)],
             )

@@ -171,7 +171,8 @@ pub trait Store: Send + Sync + 'static {
     fn fail<'a>(&'a self, job: &'a RawJob, error: &'a str, retry_in: Duration) -> BoxFut<'a, Result<(), JobError>>;
     /// Reschedules after `delay` without consuming an attempt.
     fn snooze(&self, job: &RawJob, delay: Duration) -> BoxFut<'_, Result<(), JobError>>;
-    /// Makes jobs running longer than `older_than` runnable again; returns how many.
+    /// Makes jobs running longer than `older_than` runnable again, or discards those that were on
+    /// their last attempt; returns how many it changed.
     fn rescue(&self, older_than: Duration) -> BoxFut<'_, Result<u64, JobError>>;
     /// Claims periodic job `name`'s tick if due (or never run), setting the next run to `next`.
     fn tick_periodic<'a>(&'a self, name: &'a str, next: SystemTime) -> BoxFut<'a, Result<bool, JobError>>;
