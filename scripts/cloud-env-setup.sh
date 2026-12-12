@@ -48,8 +48,8 @@ fi
 # The downloads below are Linux builds; `arm64` alone would also match a Mac.
 [[ "$(uname -s)" == Linux ]] || { echo "cloud-env-setup: Linux only; on macOS use \`make tools\`" >&2; exit 1; }
 case "$(uname -m)" in
-  x86_64) arch=x86_64 bun_arch=x64 ;;
-  aarch64 | arm64) arch=aarch64 bun_arch=aarch64 ;;
+  x86_64) arch=x86_64 ;;
+  aarch64 | arm64) arch=aarch64 ;;
   *) echo "cloud-env-setup: no pinned downloads for $(uname -m)" >&2; exit 1 ;;
 esac
 
@@ -142,7 +142,7 @@ actionlint_py() {
 
 # strip:web begin
 bun_bin() {
-  local v
+  local v bun_arch=${arch/x86_64/x64}
   v=$(version bun)
   [[ "$(bun --version 2>/dev/null)" == "$v" ]] && { echo "bun $v"; return 0; }
   local name="bun-$v-linux-$bun_arch.zip"
