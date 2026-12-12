@@ -31,7 +31,7 @@ How CI is laid out, what a red main means and how to forward-fix it.
    scripts/ci/dispatch.sh ci test <sha>
    ```
 
-   `scripts/ci/dispatch.sh <workflow> <jobs> [ref]` runs any job of `ci`, `web`, `miri` or `hosts` alone,
+   `scripts/ci/dispatch.sh <workflow> <jobs> [ref]` runs any job of `ci`, `web`, `miri`, `hosts` or `template` alone,
    at any branch, tag or commit, without a push. It sends a `repository_dispatch` event, which
    needs only Contents write (what a cloud agent session has); the same inputs (`jobs`, `ref`) are
    on each workflow's "Run workflow" button for `workflow_dispatch`. Dispatched runs get their own
@@ -39,11 +39,13 @@ How CI is laid out, what a red main means and how to forward-fix it.
 3. Fix forward on a branch; its PR runs the same job.
 
 Job ids: `ci`: `fmt`, `scripts`, `lint`, `features`, `deny`, `semver`, `test`, `integration`,
-`coverage`, `build`. `web`: `web`, `e2e`. `miri`: `miri`. `hosts`: `macos`, `windows`. Several at
-once: `fmt,lint`; everything: `all`.
+`coverage`, `build`. `web`: `web`, `e2e`. `miri`: `miri`. `hosts`: `macos`, `windows`. `template`:
+`template`. Several at once: `fmt,lint`; everything: `all`.
 
 The `Hosts` workflow runs the tests on macOS and Windows (CI runs them on Linux and only lints the
 other hosts' `cfg` arms). It isn't part of the `ci` check: a host-only failure is fixed forward.
+The `Template` workflow checks that `scripts/template/init.py` still renames the whole tree
+([docs/template.md](template.md)); also outside `ci`, also fixed forward.
 
 ## Caches
 

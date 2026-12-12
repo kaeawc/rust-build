@@ -1,0 +1,100 @@
+# Using this repository as a template
+
+A new project starts as a copy of this tree that still builds and passes its tests, then gets
+renamed in one command. The template has no `{{placeholders}}`: it stays a working project, and the
+`Template` workflow checks on every change that the rename still works.
+
+## 1. Create the repository
+
+"Use this template" on GitHub, or:
+
+```bash
+gh repo create you/acme-tools --private --template kaeawc/rust-build --clone
+```
+
+## 2. Rename
+
+```bash
+scripts/template/init.py --name acme --bin acme --repo you/acme-tools --dry-run
+scripts/template/init.py --name acme --bin acme --repo you/acme-tools
+```
+
+- `--name` is the crate prefix: `rb-core` → `acme-core`, `rb_core::` → `acme_core::`, `RB_*`
+  environment variables → `ACME_*`, the `rb_` metric names → `acme_`.
+- `--bin` is the CLI and its package (`rb serve` → `acme serve`, `apps/rb` → `apps/acme`); it
+  defaults to `--name`.
+- `--repo` replaces `kaeawc/rust-build` everywhere: the GHCR image, the Homebrew tap and formula
+  (`you/homebrew-tap`), `CODEOWNERS`, `SECURITY.md`'s advisory link, the README title, the desktop
+  bundle id (`com.you.`).
+
+It refuses a dirty tree, so `git diff` shows exactly what it did. It rewrites every tracked text
+file, moves the renamed paths, re-locks the workspace members in each `Cargo.lock` (nothing else
+is updated), runs rustfmt, and lists anything that still names the template (`--strict` makes that
+an error). A second run changes nothing. Links to other repositories it can't know about
+(`kaeawc/golang-build`, the waaagh action) stay and aren't listed.
+
+Then check and commit:
+
+```bash
+cargo c && cargo lint && cargo t
+git add -A && git commit -m "Rename from the template"
+```
+
+## 3. Delete what you won't use
+
+Until a strip command exists ([#7](https://github.com/kaeawc/rust-build/issues/7)), by hand. Each
+component's crate or directory, its line in root `[workspace.dependencies]`, its workflow and its
+README rows go together; `cargo c && cargo t` then names what still refers to it (the e2e tests
+check the README's command and route tables against the CLI and router). The table uses the
+template's names; after step 2 they carry your prefix and binary.
+
+| Component | Paths | Workflow |
+| --- | --- | --- |
+| Desktop app (Rune) | `desktop/` | `desktop.yml` |
+| Web UI | `web/`, `crates/rb-web`, the `web` feature on `apps/rb` | `web.yml` |
+| TLS tunnel | `crates/rb-tunnel`, `apps/rb/src/cmd/tunnel.rs` | |
+| Background jobs | `crates/rb-jobs` | |
+| Postgres and Valkey | `crates/rb-db`, `sql/`, `docker-compose.yml` | `devup.yml` |
+| Fuzzing | `fuzz/`, `docs/fuzzing.md` | `fuzz.yml` |
+| Unsafe boundary example | `crates/rb-boundary-example` (keep `docs/unsafe-boundaries.md`) | `miri.yml` |
+| waaagh agent integration | | `app-broker.yml`, `ci-tick.yml` |
+
+`app-broker.yml` and `ci-tick.yml` only work with the waaagh GitHub App (secrets `GH_APP_ID`,
+`GH_APP_PRIVATE_KEY`); delete both unless you install it.
+
+## 4. Delete the template's own files
+
+
+- `scripts/template/`, `docs/template.md`, `.github/workflows/template.yml`: their job is done,
+  and the workflow fails in a renamed tree.
+- `CHANGELOG.md`: keep the header, empty `## [Unreleased]`; delete the fragments in
+  `changelog.d/` (keep its `README.md`).
+- `docs/research/`: the template's design notes. Delete it, or keep what you want to cite.
+- `docs/benchmarks.md`: every row is a measurement of the template on its machines. Delete the
+  rows (keep the format notes), then measure your own; the README quotes rows by id, so update
+  or drop those sentences with them (`cargo t` checks that the README's row links resolve).
+- The README: replace the introduction and "Mapping from golang-build".
+
+## 5. Repository settings
+
+The README's "Repository security" section lists what the template's own repository has on. On
+the new one:
+
+- **Branch rules** for `main`: require the `ci` check, squash merges only, no deletion or force
+  push. Tag rules: tags immutable.
+- **Actions:** allow GitHub-owned actions plus `Swatinem/rust-cache` and
+  `taiki-e/install-action` (the workflows pin them by SHA); workflow token read-only; require
+  approval for outside contributors' runs.
+- **Security:** secret scanning with push protection, Dependabot alerts and security updates,
+  private vulnerability reporting.
+- **Interaction limit** (collaborators only): `interaction-limits.yml` renews it monthly with an
+  `INTERACTION_LIMITS_TOKEN` secret (a fine-grained token with Administration: write). Without the
+  secret its scheduled run fails; delete the workflow if you don't want the limit.
+- **Labels** the workflows read: `no-changelog`, `breaking-change`.
+
+## 6. Releases
+
+The README's "Releases" section, in order: `scripts/release/setup-github.sh` for the `release`
+and `crates-io` environments, the `HOMEBREW_TAP_TOKEN` secret (or the `HOMEBREW_TAP=false`
+variable), `RELEASE_DESKTOP=false` without the desktop app, and the first crates.io publish if a
+crate opts in. Then `make release VERSION=X.Y.Z`.

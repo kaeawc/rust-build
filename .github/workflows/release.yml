@@ -20,6 +20,8 @@ name: Release
 #   - optional repo variables: RELEASE_DESKTOP=false (skip desktop), HOMEBREW_TAP=false
 #   - crates.io (only once a crate opts in, see README "Releases → crates.io"): environment
 #     `crates-io`, and a trusted publisher per crate: this repo, `release.yml`, `crates-io`.
+#   scripts/release/setup-github.sh makes both environments; scripts/release/first-publish.sh
+#   does the first crates.io publish. The verify job checks both (scripts/release/preflight.sh).
 on:
   push:
     branches: [main]
@@ -91,6 +93,14 @@ jobs:
           set -euo pipefail
           bash scripts/release/version.sh | tee -a "$GITHUB_OUTPUT"
           sed -n 's/^\(mode\|why\|version\|label\|publish\|prerelease\)=/- \1: /p' "$GITHUB_OUTPUT" >> "$GITHUB_STEP_SUMMARY"
+      # One-time setup (crates on crates.io, environments), before anything builds: an error for a
+      # release, a warning on a dry run (the release PR), so it shows before the merge.
+      - name: Release setup
+        if: steps.v.outputs.mode != 'skip'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LEVEL: ${{ steps.v.outputs.publish == 'true' && 'error' || 'warning' }}
+        run: bash scripts/release/preflight.sh "$LEVEL"
       - name: Released commit is on main
         if: steps.v.outputs.publish == 'true'
         run: |
