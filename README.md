@@ -195,17 +195,33 @@ Not ported (yet): Postgres/Valkey backends, migrations, River jobs, the web SPA.
 
 ## Releases
 
-Pushing a `vX.Y.Z` tag runs `.github/workflows/release.yml`. The design is in
-`docs/research/release-pipeline.md`.
+A release is a reviewed PR. User-visible changes go under `## [Unreleased]` in
+[CHANGELOG.md](CHANGELOG.md) as they land; then:
 
 ```bash
-make release VERSION=0.2.0        # scripts/release/bump.sh: bump both versions, run checks, commit, tag
-git push --atomic origin main v0.2.0
+make release VERSION=0.2.0        # scripts/release/release.sh: opens the "Release v0.2.0" PR
 ```
 
-- **Gates:** the tag must match `workspace.package.version` and `desktop/Cargo.toml`, the commit
-  must be on `main`, and the CI workflow must have passed on that SHA (it waits up to 20 minutes).
-  A `-` suffix (`v0.2.0-rc.1`) makes a prerelease: no `latest`, no Homebrew.
+`release.sh` refuses a dirty tree, an existing tag or an empty `[Unreleased]`. It branches
+`release/v0.2.0` from `origin/main`, sets both versions and the internal pins, refreshes the
+lockfiles without upgrading anything, moves the `[Unreleased]` entries under `## [0.2.0] - date`,
+and opens the PR with that section as its body. Merging it runs `.github/workflows/release.yml`.
+The design is in `docs/research/release-pipeline.md`.
+
+- **What runs:** the `verify` job (`scripts/release/version.sh`) picks a mode. A push to `main`
+  that changed `workspace.package.version` to a version with no tag is a **release**; any other
+  push to `main` is a **skip** (nothing else runs). "Run workflow", the release PR and PRs touching
+  the release machinery are a **dry run**; other PRs that touch `Cargo.toml` skip. A pushed `vX.Y.Z` tag is still a release, for the manual path
+  (`scripts/release/bump.sh 0.2.0 --push` commits and tags locally); it must match the version.
+- **The tag comes last:** the release is a draft until everything is uploaded, attested and
+  verified; publishing it creates `v0.2.0` at the merged commit. A failed release leaves no tag.
+- **Safe to rerun:** if a run dies partway, "Re-run failed jobs" finishes it. An existing draft
+  gets `gh release upload --clobber`, a published release is left alone, the image index is
+  re-tagged, the tap commit is skipped when the formula is unchanged, and crates already on
+  crates.io are skipped.
+- **Gates:** `desktop/Cargo.toml` must match `workspace.package.version`, the commit must be on
+  `main`, and the CI workflow must have passed on that SHA (it waits up to 20 minutes). A `-`
+  suffix (`0.2.0-rc.1`) makes a prerelease: no `latest`, no Homebrew.
 - **CLI:** `rb` is built for 7 targets on native runners, with no caches and with
   `--locked --profile dist --features full` (web UI included):
   - Linux gnu and musl, x86_64 and aarch64
@@ -214,20 +230,22 @@ git push --atomic origin main v0.2.0
 
   Each target ships an archive `rb-<ver>-<target>.tar.gz|zip` and a CycloneDX SBOM.
 - **Desktop app:** a macOS `.app` (ad-hoc signed), a Linux tar.gz and a Windows zip.
-- **Checks before publishing:** one sorted `SHA256SUMS`. Each archive is smoke-tested on a clean
-  runner of its own OS/arch (musl inside Alpine). The image is smoke-tested per arch.
+- **Checks before publishing:** one sorted `SHA256SUMS`. Each archive is unpacked and
+  smoke-tested from there on a clean runner of its own OS/arch (musl inside Alpine). The image is smoke-tested per arch.
 - **Publishing:** a draft release is uploaded, gets an `actions/attest` provenance attestation
   over `SHA256SUMS`, is verified with `gh attestation verify`, and is then published. After that:
   SBOM attestations, the multi-arch `ghcr.io/kaeawc/rust-build` image (BuildKit provenance + SBOM
   and an attestation), and `Formula/rust-build.rb` in `kaeawc/homebrew-tap`.
-- **Dry runs:** "Run workflow" (`workflow_dispatch`), and any PR touching `release.yml`,
-  `scripts/release/` or `ci/Dockerfile`, run everything up to publishing. Nothing is pushed, and
-  the artifacts are kept for 14 days.
+- **Dry runs:** "Run workflow" (`workflow_dispatch`), the release PR (`release/` branch), and any
+  PR touching `release.yml`, `scripts/release/` or `ci/Dockerfile`, run everything up to
+  publishing. Nothing is pushed, and the artifacts are kept for 14 days. Merge the release PR once
+  its dry run passes: a target that fails to build, or a macOS binary that won't load on macOS 15,
+  then fails before the tag instead of after.
 
-**One-time setup before the first tag:**
+**One-time setup before the first release:**
 
-1. Settings → Environments → New environment `release`. Add a deployment branch/tag rule: tags
-   `v*`. Optionally add yourself as a required reviewer for a last check before anything goes
+1. Settings → Environments → New environment `release`. Add deployment rules: branch `main` and
+   tags `v*`. Optionally add yourself as a required reviewer for a last check before anything goes
    public.
 2. In that environment, add the secret **`HOMEBREW_TAP_TOKEN`**: a fine-grained personal access
    token for `kaeawc/homebrew-tap` with **Contents: Read and write**. It is the only secret.
@@ -254,6 +272,10 @@ deleting its `publish.workspace = true` line. From then on each release run:
 - **Checks semver** with `cargo semver-checks` against each crate's last published version, so a
   breaking change in a minor or patch bump fails before anything is published. A crate's first
   release has no baseline and skips it.
+- **Checks every PR** the same way (CI `semver` job, `publish.sh api`) once a crate has a release:
+  while its version is still the published one, the PR is checked as a minor release, so any
+  breaking change to its public API fails. For an intended break, label the PR `breaking-change`
+  and re-run the job.
 
 Internal dependencies are pinned exactly in root `[workspace.dependencies]`
 (`rb-core = { path = "crates/rb-core", version = "=0.1.0" }`); `make release` rewrites the pins
@@ -268,7 +290,8 @@ What a crate needs before it can opt in:
 
 **One-time setup, before the first release that publishes a crate:**
 
-1. Settings → Environments → New environment `crates-io`, deployment rule: tags `v*`.
+1. Settings → Environments → New environment `crates-io`, deployment rules: branch `main` and
+   tags `v*`.
 2. Publish each crate's first version by hand (`cargo publish -p <crate>`): crates.io sets up a
    trusted publisher only for a crate that exists.
 3. On crates.io, for each crate: Settings → Trusted Publishing → add GitHub with this repository,

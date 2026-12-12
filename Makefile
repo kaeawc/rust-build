@@ -64,9 +64,9 @@ types-check:      ## fail if web/src/api/gen is stale (generates into target/typ
 	TS_RS_EXPORT_DIR=$(CURDIR)/target/types-check $(TYPES_GEN)
 	diff -r target/types-check web/src/api/gen
 
-release:          ## bump to VERSION, run the checks, commit and tag (push: git push --atomic origin main vVERSION)
+release:          ## open the release PR for VERSION; merging it publishes (manual tag: scripts/release/bump.sh)
 	@test -n "$(VERSION)" || { echo "usage: make release VERSION=x.y.z" >&2; exit 2; }
-	scripts/release/bump.sh $(VERSION)
+	scripts/release/release.sh $(VERSION)
 
 desktop:
 	cd desktop && cargo run

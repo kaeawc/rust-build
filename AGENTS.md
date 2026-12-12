@@ -13,10 +13,13 @@ Rust port of golang-build: API server, CLI clients, TLS tunnel, and a Rune deskt
   `tokio-tungstenite`, which axum depends on), keep our version matched to the framework's and
   bump both together when the framework moves; add a Dependabot `ignore` so it stops proposing
   it. Only add a `skip` in `deny.toml` for duplicates we can't control, with a reason.
+- User-visible changes go under `## [Unreleased]` in `CHANGELOG.md`; `scripts/release/release.sh
+  X.Y.Z` (`make release VERSION=X.Y.Z`) opens the release PR, and merging it publishes.
 - Time goes through `rb_core::clock::Clock`, sleeps in retry through `Sleeper`: tests use fakes,
   never real waits.
 - A new operation is a `METHODS` entry in `rb-server/src/methods.rs` first (name, help, `Safety`,
-  params, handler); `/api/methods`, `/api/call/{name}` and `rb call` pick it up with no front code.
+  params, handler); `/api/methods`, `/api/call/{name}`, `rb call` and
+  `rb mcp` pick it up with no front code.
 - Keep integration tests in `apps/rb/tests/e2e.rs` (one binary). Prefer unit tests in-module.
 - Doctests are disabled; don't rely on them for coverage.
 - No `unsafe` outside the crates in "Unsafe boundaries" below; the workspace forbids it. A new
@@ -77,7 +80,7 @@ safe crates.
 - `crates/rb-core` — clock, idgen, random, retry, circuitbreaker, ratelimit, kv, eventbus, paginator, stats.
 - `crates/rb-tokens` — HS256 tokens.
 - `crates/rb-tls` — rustls (ring) server/client configs, self-signed certs.
-- `crates/rb-server` — axum router (`api.rs`), capability table (`methods.rs`), serve loop (`serve.rs`), state/probes, traffic recorder, `UserStore`.
+- `crates/rb-server` — axum router (`api.rs`), capability table (`methods.rs`) and its MCP front (`mcp.rs`), serve loop (`serve.rs`), state/probes, traffic recorder, `UserStore`.
 - `crates/rb-client` — `HttpClient` (custom TCP+TLS connector, ALPN h2), `ws`, `loadgen`.
 - `crates/rb-tunnel` — TLS tunnel server/client: raw 1:1 and HTTP/2-multiplexed modes (`server.rs`, `client.rs`), target allowlist (`allow.rs`), stream path codec (`target.rs`), relay + idle timeout (`io.rs`).
 - `apps/rb` — CLI; one module per subcommand under `src/cmd/`.

@@ -50,18 +50,24 @@ pub async fn run(a: Args) -> anyhow::Result<()> {
     let result: Value = match &base {
         Some(base) => client()?.post_json(&format!("{base}/api/call/{name}"), &params).await?,
         None => {
-            let cfg = rb_server::Config {
-                store: crate::backend::user_store(&a.db)?,
-                cache: crate::backend::cache(&a.db).await?,
-                token_secret: a.secret.into_bytes(),
-                ..Default::default()
-            };
-            let state = rb_server::AppState::new(cfg);
+            let state = local_state(&a.db, a.secret).await?;
             methods::call(&state, name, params).await.map_err(|e| anyhow::anyhow!("{}: {}", e.code, e.message))?
         }
     };
     println!("{}", serde_json::to_string_pretty(&result)?);
     Ok(())
+}
+
+/// In-process state for the table's handlers (also used by `rb mcp`): no job queue, the store and
+/// cache from `db`.
+pub async fn local_state(db: &DbArgs, secret: String) -> anyhow::Result<rb_server::AppState> {
+    let cfg = rb_server::Config {
+        store: crate::backend::user_store(db)?,
+        cache: crate::backend::cache(db).await?,
+        token_secret: secret.into_bytes(),
+        ..Default::default()
+    };
+    Ok(rb_server::AppState::new(cfg))
 }
 
 /// Builds the params object from `--json` and `key=value` pairs. Values of parameters the local
