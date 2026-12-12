@@ -80,6 +80,9 @@ cargo run -p rb --features full -- serve --migrate --jobs
 cargo run -p rb -- admin status                           # liveness, readiness, protocol, uptime
 ```
 
+The [devup workflow](.github/workflows/devup.yml) starts the whole stack on a CI runner whenever
+it changes, then checks the API with `rb admin status|health|users|traffic`.
+
 ### Tunnel
 
 Each client connection is one TLS connection (raw mode) unless the client names a `--target`.
@@ -151,9 +154,12 @@ cargo run -p rb --features full -- serve --migrate      # apply pending migratio
 - `--migrate` (`RB_MIGRATE_ON_BOOT`) applies pending migrations at boot. Migrations share
   golang-migrate's `schema_migrations` table and advisory lock, so the Go and Rust tools can
   migrate the same database.
-- Integration tests run against real servers when `RB_TEST_DATABASE_URL`,
-  `RB_TEST_DATABASE_TLS_URL` (+ `RB_PG_CA`) and `RB_TEST_VALKEY_URL` are set, and skip otherwise:
-  `cargo nextest run -p rb --features postgres,valkey --test e2e -E 'test(/postgres|valkey/)'`.
+- Data-layer tests (`*_on_test_backend`) run on the in-memory fakes by default; with
+  `RB_TEST_DATABASE_URL` set each gets a throwaway database (`rb_test_<pid>_<n>`, dropped
+  `WITH (FORCE)` when it ends; the role needs `CREATEDB`). The other integration tests run when
+  `RB_TEST_DATABASE_URL`, `RB_TEST_DATABASE_TLS_URL` (+ `RB_PG_CA`) and `RB_TEST_VALKEY_URL` are
+  set, and skip otherwise:
+  `cargo nextest run -p rb --features postgres,valkey --test e2e -E 'test(/postgres|valkey|on_test_backend/)'`.
 
 ### Background jobs
 
@@ -250,7 +256,7 @@ CI (`.github/workflows/ci.yml`): `fmt` (no compile, no cache) · `lint` (clippy,
 plus macOS and Windows targets from Linux via `scripts/cross-clippy.sh`)
 · `test` (nextest, JUnit) · `coverage` (`cargo llvm-cov nextest`, fails below the line-coverage
 floor `COVERAGE_FLOOR` in the `Makefile`, which only ever rises; `lcov.info` artifact) ·
-`integration` (Postgres 17 + Valkey 8 services, TLS to Postgres) · `build` (release `rb` artifact),
+`integration` (matrix over Postgres 15–18, each with Valkey 8, TLS to Postgres) · `build` (release `rb` artifact),
 each with its own
 [rust-cache](https://github.com/Swatinem/rust-cache) key saved only from `main`, `--locked`,
 `CARGO_INCREMENTAL=0`, debuginfo-free `ci` profile, prebuilt tools via `taiki-e/install-action`.
