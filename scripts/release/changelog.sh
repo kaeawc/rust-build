@@ -55,13 +55,15 @@ assembled() {
   local body k title f
   body="$(section Unreleased)"
   # Each entry must sit under a heading this knows, or folding the fragments in would drop it.
-  printf '%s\n' "$body" | awk -v ok="$(printf '### %s\n' Added Changed Deprecated Removed Fixed Security)" '
-    BEGIN {n = split(ok, h, "\n"); for (i = 1; i <= n; i++) known[h[i]] = 1}
+  # (The headings through the environment: macOS's awk refuses a newline in an -v value.)
+  printf '%s\n' "$body" | OK="$(printf '### %s\n' Added Changed Deprecated Removed Fixed Security)" awk '
+    BEGIN {n = split(ENVIRON["OK"], h, "\n"); for (i = 1; i <= n; i++) known[h[i]] = 1}
     /^### / {if (!($0 in known)) {print "unknown heading under Unreleased: " $0 > "/dev/stderr"; bad=1} in_h=1; next}
     NF && !in_h {print "an Unreleased entry is not under a ### heading: " $0 > "/dev/stderr"; bad=1}
     END {exit bad}' || return 1
   for k in "${kinds[@]}"; do
-    title="${k^}"
+    # Capitalized without ${k^}, which macOS's bash 3.2 lacks.
+    title="$(printf '%s' "${k:0:1}" | tr '[:lower:]' '[:upper:]')${k:1}"
     {
       printf '%s\n' "$body" | awk -v t="### $title" '$0 == t {f=1; next} /^### / {f=0} f && NF'
       while IFS= read -r f; do
