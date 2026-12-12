@@ -26,9 +26,9 @@ Rust port of golang-build: API server, CLI clients, TLS tunnel, and a Rune deskt
 - A new operation is a `METHODS` entry in `rb-server/src/methods.rs` first (name, help, `Safety`,
   params, handler); `/api/methods`, `/api/call/{name}`, `rb call` and
   `rb mcp` pick it up with no front code.
-- The table walk (e2e `table_walk_calls_every_method_through_every_front`) calls every `METHODS`
-  entry through every front. An entry with required params adds an exceptions-only row to
-  `apps/rb/tests/table-walk/fixtures.json`; a known failure goes in `baseline.json` with a reason.
+- The e2e table walk calls every `METHODS` entry through every front. An entry with required
+  params adds an exceptions-only row to `apps/rb/tests/table-walk/fixtures.json`; a known failure
+  goes in `baseline.json` with a reason.
 - Keep integration tests in `apps/rb/tests/e2e.rs` (one binary). Prefer unit tests in-module.
 - Parsers, codecs and state machines get tear property or model tests (`props`/`model` modules,
   fake clock only); a bug they find gets a named regression test (docs/development.md).
@@ -52,11 +52,10 @@ Rust port of golang-build: API server, CLI clients, TLS tunnel, and a Rune deskt
 - Sizes from outside (network, files, CLI) use checked math (`usize` is 32 bits on some
   targets): a module that parses them sets `#![deny(clippy::arithmetic_side_effects)]`
   (`rb_tunnel::target`) and uses `checked_*`/`try_from`; the `i686` workflow tests on 32 bits.
-- Rust line coverage has a floor (`COVERAGE_FLOOR` in the `Makefile`, CI `coverage` job, locally
-  `make coverage`): raise the floor with coverage, never lower it.
+- Line coverage has a floor (`COVERAGE_FLOOR`, `make coverage`): raise it, never lower it.
 - No `unsafe` outside the crates in "Unsafe boundaries" below; the workspace forbids it. A new
   boundary crate follows `docs/unsafe-boundaries.md` and is listed there in the same PR
-  (`scripts/check-unsafe.sh`, CI `fmt` job, enforces both).
+  (`scripts/check-unsafe.sh` enforces both).
 - Web: schedule through `Timer` (`web/src/lib/timer.ts`), never bare `setTimeout`; pages take the
   `ApiClient` interface, and tests use `test/fakes` instead of mocking libraries. After changing a
   serialized DTO, run `make types` and commit `web/src/api/gen`. Add shadcn components with
