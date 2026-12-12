@@ -129,9 +129,9 @@ One second is reachable, then, only when the answer already exists. There are th
 
 | Option | Where the green comes from | Push → green |
 | --- | --- | --- |
-| **A. Result cache** | A trusted executor (main CI, the warm machine) ran this job on these exact inputs earlier | ~1 s with a webhook responder; ~5–9 s from an Actions job (C3) |
+| **A. Result cache** | A trusted executor (main CI, the warm machine) ran this job on these exact inputs earlier | A webhook responder: one-second target, unmeasured: two REST calls (≈ 0.3 s each, K4) plus webhook delivery (not yet measured). An Actions job: at least 5 s (C3) |
 | **B. Pre-push attestation** | The author's gate (#78) ran the checks and signed `(key, checks, tools, result)` | same as A |
-| **C. Always-warm machine** | It ran the checks on the pushed tree after the push | ≈ 4 s plus transfer (L13), not one |
+| **C. Always-warm machine** | It ran the checks on the pushed tree after the push | 3.9–4.6 s plus transfer (L13), not one |
 
 C only meets one second for work the machine had already done: a branch it was following, or a
 tree the agent sent it before pushing. Then it is A with the machine as the trusted writer.
@@ -201,9 +201,9 @@ cited rows.
 | Rank | Tool | Expected savings | Cost | Risk | Depends on |
 | --- | --- | --- | --- | --- | --- |
 | 0 | **PR-path trims** (#103) in the existing workflows. Install the pinned toolchain from a cache or image. Restore workspace crates (sccache or per-crate cache). Take the release `build`, `coverage` and the Playwright install off required PR checks; main still runs them. | `ci.yml` PR critical path from 41.5 s (`build`, C7) to about 16 s, the `test` job without toolchain install and recompile (derived: C4 − 8.6 − 7.4 s from C5); a toolchain or sccache restore costs something back, not yet measured | Small: workflow edits | Low. Main still runs everything (needs #97). | #97 |
-| 1 | **`rb-ci attest`** (#104): the pre-push gate signs `(tree key, checks, tools hash, result)`. A verifier checks it. | Every attested PR: one REST call plus a 1.3 ms verify. About 1 s via the responder (3), 5–9 s as an Actions job (C3). | Small. Spike: ~150 lines on `ring`, already a dependency. | Self-attestation, see the trust model. A dirty tree. | #78 (the gate), a signer allowlist, #97 |
+| 1 | **`rb-ci attest`** (#104): the pre-push gate signs `(tree key, checks, tools hash, result)`. A verifier checks it. | Every attested PR: one REST call plus a 1.3 ms verify. Through the responder (3): the one-second target, unmeasured (K4 gives its floor). As an Actions job: at least 5 s (C3). | Small. Spike: 117 lines (`src/attest.rs`, `src/bin/attest.rs`) on `ring`, already a dependency. | Self-attestation, see the trust model. A dirty tree. | #78 (the gate), a signer allowlist, #97 |
 | 2 | **`rb-ci key` + verdict store** (#105): per-job input keys from git blob ids, with verdicts stored by key (a git ref namespace, or an Actions cache entry per key) | Unchanged input sets answer instantly: re-runs, rebases, reverts, and jobs whose inputs a PR didn't touch. 4 of 40 changes needed no tests at all under the strict classifier (K6 data). | Medium | An incomplete key, mitigated by tool 4 | Tool 4 for sound input sets |
-| 3 | **`rb-ci respond`** (#106): a GitHub App webhook receiver that computes the key, looks up 1 or 2, and posts the required check | From the Actions floor (≥ 5 s, C3) to about 1 s. Webhook delivery is [not yet measured](../benchmarks.md#not-yet-measured). | Medium: needs an always-on endpoint and an App | Availability. If it is down, a fallback Actions job posts the same check in 5–9 s. Require the check from that App only, so a plain status can't satisfy it. | 1 or 2; an owner decision on hosting |
+| 3 | **`rb-ci respond`** (#106): a GitHub App webhook receiver that computes the key, looks up 1 or 2, and posts the required check | From the Actions floor (≥ 5 s, C3) toward the one-second target: two REST calls of ≈ 0.3 s each (K4) plus webhook delivery, unmeasured. Webhook delivery is [not yet measured](../benchmarks.md#not-yet-measured). | Medium: needs an always-on endpoint and an App | Availability. If it is down, a fallback Actions job posts the same check in 5–9 s. Require the check from that App only, so a plain status can't satisfy it. | 1 or 2; an owner decision on hosting |
 | 4 | **Input-set classifier in Rust** (#107), replacing `changes.sh`. Compile inputs come from cargo's dep-info (`.d`) files plus the crate graph. Run-time reads are declared, and main audits them (strace as in K5, or a read-only sandbox) and fails on an undeclared read. | Makes 2 sound and widens its hits. As test selection alone, small (K6). | Medium-high | Dynamic traces miss reads on branches the run didn't take. The audit on main turns those into red mains rather than silent greens. | — |
 | 5 | **Always-warm runner** (#108): a self-hosted machine with a hot `target/`, the pinned toolchain and tools, that runs the PR's jobs and records verdicts as a trusted writer | A changed PR's `test` work from 32 s (C4) to about 4 s (L13) | A machine and its operation (#39, #40) | Stale incremental state and baked paths; self-hosted runner security | An owner decision |
 | 6 | **Faster release-script tests** (part of #103): the 1.18 s test (L5) and its siblings shell out to git, bash and python | Lowers the floor under test execution (2.15 s, L4), which no executor can beat while one test takes 1.18 s | Small | None | — |
@@ -283,9 +283,9 @@ would be missed.
 
 1. Land #97 (the backstop) and the PR-path trims (tool 0). PRs get faster with no trust change.
 2. Tool 4's run-time read audit on main, starting as a report. Then tool 2 keyed on it, read by an
-   Actions `verify` job. Unchanged inputs answer in 5–9 s.
-3. Tool 1 in the #78 gate. Attested PRs answer in 5–9 s through the same `verify` job.
-4. Tool 3, if an always-on endpoint is acceptable. Steps 2–3 then answer in about 1 s. Keep the
+   Actions `verify` job. Unchanged inputs answer in one Actions job (at least 5 s, C3).
+3. Tool 1 in the #78 gate. Attested PRs answer through the same `verify` job (at least 5 s, C3).
+4. Tool 3, if an always-on endpoint is acceptable. Steps 2–3 then answer without a runner; the push-to-green time is a target until webhook delivery and posting a check are measured. Keep the
    `verify` job as a fallback.
 5. Tool 5, if a machine is acceptable. It writes verdicts for unattested PRs about 4 s after a
    push.
@@ -295,8 +295,8 @@ red main.
 
 ## 6. Open questions for the owner
 
-1. **Can we run something always-on?** A webhook endpoint (tool 3) is what turns 5–9 s into
-   about 1 s. A build machine (tool 5) is what makes unattested PRs fast. Either, both or neither?
+1. **Can we run something always-on?** A webhook endpoint (tool 3) is what takes the check off
+   Actions (at least 5 s, C3) and toward the one-second target. A build machine (tool 5) is what makes unattested PRs fast. Either, both or neither?
 2. **Whose signatures count?** Per-person or per-agent keys in a committed allowlist, or a single
    key held by the gate in agent VMs? Who reviews changes to the allowlist?
 3. **Which checks stay on every PR?** The proposal above: verification, `deny`, release PRs in
