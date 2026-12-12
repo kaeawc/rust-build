@@ -1316,16 +1316,18 @@ fn includes_outside_crate(source: &str, depth: usize) -> Vec<usize> {
     for (i, line) in source.lines().enumerate() {
         for mac in ["include_str!(", "include_bytes!("] {
             let Some(path) = line.split(mac).nth(1).and_then(|r| r.split('"').nth(1)) else { continue };
-            let mut level = depth as isize;
+            let mut level = depth;
             for part in path.split('/') {
                 match part {
-                    ".." => level -= 1,
+                    ".." => {
+                        let Some(up) = level.checked_sub(1) else {
+                            hits.push(i + 1);
+                            break;
+                        };
+                        level = up;
+                    }
                     "" | "." => {}
                     _ => level += 1,
-                }
-                if level < 0 {
-                    hits.push(i + 1);
-                    break;
                 }
             }
         }
@@ -1363,7 +1365,7 @@ fn include_outside_crate_is_found() {
     let src = "let a = include_str!(\"../sql/x.sql\");\nlet b = include_bytes!(concat!(\"../../../sql/\", $f));\n";
     assert_eq!(includes_outside_crate(src, 1), vec![2]);
     assert_eq!(includes_outside_crate(src, 0), vec![1, 2]);
-    assert!(includes_outside_crate("include_str!(concat!(\"../migrations/\", $file))", 1).is_empty());
+    assert_eq!(includes_outside_crate("include_str!(concat!(\"../migrations/\", $file))", 1), Vec::<usize>::new());
 }
 
 #[test]
