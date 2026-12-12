@@ -110,6 +110,9 @@ COMPONENTS = {
             "scripts/release/smoke-desktop.sh",
         ),
         edits=(
+            Edit("scripts/cloud-env-setup.sh", " [--no-warm] [--desktop]", " [--no-warm]"),
+            Edit("scripts/cloud-env-setup.sh", "warm=true desktop=false", "warm=true"),
+            Edit("docs/development.md", ", `git`, `curl`, and `--desktop` adds Rune's\n  Wayland libraries;", ", `git` and `curl`;"),
             Edit("AGENTS.md", ", and a Rune desktop app.", "."),
             Edit(
                 "AGENTS.md",
@@ -254,6 +257,8 @@ COMPONENTS = {
             ".github/workflows/web.yml",
         ),
         edits=(
+            Edit("docs/development.md", "shellcheck, bun and cargo-binstall itself", "shellcheck and cargo-binstall itself"),
+            Edit("docs/development.md", "(cargo-binstall, shellcheck, bun)", "(cargo-binstall, shellcheck)"),
             Edit(
                 "AGENTS.md",
                 "- Web: schedule through `Timer` (`web/src/lib/timer.ts`), never bare `setTimeout`; pages take the\n"

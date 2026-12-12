@@ -10,7 +10,7 @@
 #   --plan     print the tools and versions it would install, change nothing
 #   --strict   exit 1 if any step failed (default: warn and exit 0, so a setup hook still boots)
 #   --no-warm  skip `cargo fetch`, `cargo check --all-targets` and `cargo nextest run --no-run`
-#   --desktop  also install the desktop app's system libraries (Rune on Linux)
+#   --desktop  also install the desktop app's system libraries (Rune on Linux) strip:desktop
 #
 # Versions: the toolchain from rust-toolchain.toml, every other tool from ci/tools.txt (the file
 # CI reads), and the SHA-256 of each downloaded tarball from ci/tools.sha256. Binaries go in
@@ -24,7 +24,7 @@ for a in "$@"; do
     --plan) plan=true ;;
     --strict) strict=true ;;
     --no-warm) warm=false ;;
-    --desktop) desktop=true ;;
+    --desktop) desktop=true ;; # strip:desktop
     *) sed -n '8,13s/^# \{0,1\}//p' "$0" >&2; exit 2 ;;
   esac
 done
@@ -78,7 +78,7 @@ system_packages() {
   # A C compiler for ring, git and curl for everything else, xz and unzip for the tarballs, pip
   # for actionlint.
   local want=(build-essential pkg-config git curl ca-certificates xz-utils unzip python3-pip)
-  $desktop && want+=(libxkbcommon-dev libwayland-dev)
+  $desktop && want+=(libxkbcommon-dev libwayland-dev) # strip:desktop
   local missing=() p
   for p in "${want[@]}"; do
     dpkg-query -W -f='${Status}' "$p" 2>/dev/null | grep -q 'install ok installed' || missing+=("$p")
