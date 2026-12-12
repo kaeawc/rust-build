@@ -56,6 +56,30 @@ cd desktop && cargo run                                   # desktop app (starts 
 cd desktop && cargo run -- --snap panel.png --scene demo  # render it headless
 ```
 
+### Commands
+
+`rb --help` lists them; `rb <command> --help` gives the flags.
+
+| Command | |
+| --- | --- |
+| `rb serve` | the API server (`--database-url`, `--valkey-url`, `--migrate`, `--jobs`) |
+| `rb get`, `rb ws`, `rb loadgen` | HTTP/1.1 + HTTP/2 client, WebSocket client, load generator |
+| `rb call`, `rb mcp` | the capability table from the command line, or as an MCP server over stdio |
+| `rb token`, `rb cert`, `rb env` | HS256 tokens, self-signed certificates, `.env` presets |
+| `rb tunnel server\|client` | the TLS tunnel |
+| `rb migrate status\|up\|up-one\|down\|force\|list` | schema migrations (`--fake` needs no database) |
+| `rb jobs ping\|counts\|work` | enqueue, count and run background jobs |
+| `rb admin users\|health\|traffic\|status` | inspect a running server over its API (`--url`, `--json`) |
+| `rb devup up\|down\|ps\|logs\|restart\|env` | the local stack in [docker-compose.yml](docker-compose.yml): Postgres 17, Valkey 8, an OTel collector and the API |
+| `rb scaffold crate\|command\|handler <name>` | generate a new crate, subcommand or handler (`--dry-run`; never overwrites) |
+| `rb inspect --scenario steady\|bursty\|noisy` | the event bus under load, as a streaming report |
+
+```bash
+cargo run -p rb -- devup up postgres valkey && eval "$(cargo run -q -p rb -- devup env)"
+cargo run -p rb --features full -- serve --migrate --jobs
+cargo run -p rb -- admin status                           # liveness, readiness, protocol, uptime
+```
+
 ### Tunnel
 
 Each client connection is one TLS connection (raw mode) unless the client names a `--target`.
@@ -244,7 +268,7 @@ time and per-job times: [B4, B5](docs/benchmarks.md#build-loop).
 | `internal/healthcheck` | `rb_server::Probe`, parallel with per-probe timeout |
 | `cmd/loadgen` | `rb loadgen` / `rb_client::loadgen`, and the desktop app's load card |
 | `cmd/onboard --preset --yes` | `rb env --preset` |
-| `cmd/admin` TUI | desktop app (traffic, health, embedded server) |
+| `cmd/admin` TUI | `rb admin`, and the desktop app (traffic, health, embedded server) |
 | `internal/clock`, `idgen`, `random`, `retry`, `circuitbreaker`, `ratelimit`, `kv`, `eventbus`, `paginator`, `tokens` | `rb-core` modules, `rb-tokens` |
 | River jobs | `rb-jobs`, `rb jobs`, `rb serve --jobs` |
 | — | `rb-tls`, `rb-tunnel`, HTTP/2, `wss://`, mTLS |
