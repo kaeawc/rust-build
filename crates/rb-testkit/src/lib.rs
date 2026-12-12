@@ -154,7 +154,7 @@ mod sys {
 }
 
 #[cfg(test)]
-#[expect(clippy::disallowed_methods, reason = "the group tests spawn a shell that starts a grandchild")]
+#[cfg_attr(unix, expect(clippy::disallowed_methods, reason = "the group tests spawn a shell that starts a grandchild"))]
 mod tests {
     use super::*;
 
