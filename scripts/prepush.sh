@@ -9,7 +9,8 @@
 # "start" line before it runs (a hung step is named) and its wall time after; a failure prints the
 # step's output and a one-line `rerun:` command. Installed as the pre-push hook by
 # scripts/install-hooks.sh; skip it once with `git push --no-verify`.
-# Left to CI: coverage, Postgres/Valkey integration, per-feature builds, cross-target clippy, semver.
+# Left to CI: coverage, Postgres/Valkey integration, per-feature builds, cross-target clippy, semver,
+# and the formal checks (docs/verification.md).
 # Portable to macOS's bash 3.2: no associative arrays, no mapfile.
 set -euo pipefail
 
@@ -102,7 +103,7 @@ plan_steps() {
   paths="$(cat)"
   # Tests read files outside the crates too (README.md, AGENTS.md, scripts/): run them for
   # every change CI runs them for.
-  [[ "$(printf '%s\n' "$paths" | "$PREPUSH_DIR/ci/changes.sh" --stdin)" == rust=true ]] && test=1
+  [[ "$(printf '%s\n' "$paths" | "$PREPUSH_DIR/ci/changes.sh" --stdin)" == *rust=true* ]] && test=1
   while IFS= read -r path; do
     case "$path" in
       "") ;;
@@ -234,7 +235,7 @@ main() {
         [[ "$mode" == normal ]] || { echo "prepush: --quick and --all exclude each other" >&2; return 2; }
         mode="${arg#--}" ;;
       --plan) plan_only=1 ;;
-      -h | --help) sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'; return 0 ;;
+      -h | --help) sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'; return 0 ;;
       *) echo "prepush: unknown argument: $arg (try --help)" >&2; return 2 ;;
     esac
   done
