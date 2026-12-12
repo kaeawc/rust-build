@@ -13,8 +13,11 @@ Rust port of golang-build: API server, CLI clients, TLS tunnel, and a Rune deskt
   `tokio-tungstenite`, which axum depends on), keep our version matched to the framework's and
   bump both together when the framework moves; add a Dependabot `ignore` so it stops proposing
   it. Only add a `skip` in `deny.toml` for duplicates we can't control, with a reason.
-- User-visible changes go under `## [Unreleased]` in `CHANGELOG.md`; `scripts/release/release.sh
-  X.Y.Z` (`make release VERSION=X.Y.Z`) opens the release PR, and merging it publishes.
+- User-visible changes add a fragment, `changelog.d/<slug>.<added|changed|deprecated|removed|
+  fixed|security>.md` with `- ` bullets; never edit `CHANGELOG.md` directly (the `Changelog`
+  check fails a PR that changes shipped code without one, unless labeled `no-changelog`).
+  `scripts/release/release.sh X.Y.Z` (`make release VERSION=X.Y.Z`) folds them into
+  `CHANGELOG.md` and opens the release PR, and merging it publishes.
 - Time goes through `rb_core::clock::Clock`, sleeps in retry through `Sleeper`: tests use fakes,
   never real waits.
 - Tests that need real threads, sockets or processes follow `docs/timing-tests.md`: no assertion
@@ -39,6 +42,11 @@ Rust port of golang-build: API server, CLI clients, TLS tunnel, and a Rune deskt
   `integration` matrix runs it on every supported Postgres major. Passing on the fake but failing
   on Postgres is a bug; a check skipped for a gap in the fake cites the issue filed for it.
 - Doctests are disabled; don't rely on them for coverage.
+- Tests leave nothing behind and read nothing from the host. Files go in an
+  `rb_testkit::Scratch` (removed on drop, on panic too; `Scratch::short` for Unix sockets), never
+  a hand-made temp dir (clippy disallows `std::env::temp_dir`) or a trailing `remove_dir_all`.
+  A stand-in script ends in `exec` so no child outlives it; nextest fails a test that leaks one
+  (`leak-timeout`), and CI fails a run that leaves an `rb-test-*` directory.
 - Platform code: gate the glue, never the logic. Logic lives in code that builds on every host
   so its tests run in Linux CI; only thin FFI/OS glue sits behind `cfg`, with a stub on other
   hosts that returns a typed `Unavailable` error (pattern: `rb_tls::keyfile`). A whole
@@ -64,6 +72,22 @@ Rust port of golang-build: API server, CLI clients, TLS tunnel, and a Rune deskt
   together. After changing root dependencies, run `cd desktop && cargo check` and commit
   `desktop/Cargo.lock`.
 
+## Layout
+
+Parallel PRs conflict on shared append points and long multi-item lines, not on code. Keep files
+shaped so two changes touch different lines:
+
+- One item per line, sorted where order doesn't matter (dependency lists, `mod` lines, enum
+  variants, table rows). Don't grow a line that lists many items; give each its own line.
+- No length-typed arrays (`[T; N]`) for registries: adding an entry shouldn't edit the length.
+- A new entry goes in its own file where the tool allows it: changelog fragments in `changelog.d/`,
+  migrations in `sql/migrations/`, a subcommand in `apps/rb/src/cmd/`.
+- Tables that mirror code are checked against it: the README's command and route tables
+  (e2e `readme_command_table_matches_the_cli`, `readme_route_table_matches_the_router`), the TS
+  types (`make types`).
+- `merge=union` (`.gitattributes`) only for files of independent bullets whose order doesn't
+  matter (`docs/benchmarks-pending.md`); never for anything with structure.
+
 ## Benchmarks and public docs
 
 - `docs/benchmarks.md` is the one source of numbers. Each row: our value, the comparison tool's
@@ -74,8 +98,8 @@ Rust port of golang-build: API server, CLI clients, TLS tunnel, and a Rune deskt
   is labeled so.
 - A change that moves a published number updates its row in the same PR. A performance PR with no
   row adds one, or says why the win isn't user-visible.
-- Never publish an estimate or a number from memory: an unmeasured claim goes under "Not yet
-  measured" until it is.
+- Never publish an estimate or a number from memory: an unmeasured claim is a bullet in
+  `docs/benchmarks-pending.md` until it is.
 - Lead with what a user feels and link to the mechanism; state limits plainly.
 - `cargo t` checks that every measured row has a date, a machine and a command, and that the
   README's row links resolve.
@@ -121,6 +145,7 @@ safe crates.
 
 - `crates/rb-core` — clock, idgen, random, retry, circuitbreaker, ratelimit, kv, eventbus, paginator, stats, wait.
 - `crates/rb-tokens` — HS256 tokens.
+- `crates/rb-testkit` — test support (dev-dependency only): `Scratch` directories removed on drop.
 - `crates/rb-tls` — rustls (ring) server/client configs, self-signed certs, key file permissions (`keyfile`: the `cfg`-gating example).
 - `crates/rb-server` — axum router (`api.rs`), capability table (`methods.rs`) and its MCP front (`mcp.rs`), serve loop (`serve.rs`), state/probes, traffic recorder, `UserStore`.
 - `crates/rb-db` — Postgres pool + TLS (`pg.rs`, feature `postgres`), golang-migrate-compatible migrations (`migrate.rs`, files in `sql/migrations`), `ValkeyCache` (`valkey.rs`, feature `valkey`). Features on `apps/rb`: `postgres`, `valkey`, `full`.

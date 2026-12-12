@@ -20,6 +20,7 @@ not_rust() {
     .github/workflows/web.yml | .github/workflows/desktop.yml | .github/workflows/miri.yml) return 0 ;;
     .github/workflows/ci-tick.yml | .github/workflows/app-broker.yml | .github/workflows/audit.yml) return 0 ;;
     .github/workflows/interaction-limits.yml | .github/dependabot.yml | .github/CODEOWNERS) return 0 ;;
+    .github/workflows/changelog.yml) return 0 ;;
     _typos.toml | .shellcheckrc | .editorconfig) return 0 ;;
     .github/*.md | LICENSE* | *.md) [[ "$1" != */* || "$1" == .github/* ]] ;;
     *) return 1 ;;

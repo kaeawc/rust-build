@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Open the release PR. Usage: scripts/release/release.sh X.Y.Z[-pre]
 # Branches release/vX.Y.Z from origin/main, sets the version (set-version.sh), refreshes both
-# lockfiles without upgrading anything, moves the CHANGELOG.md `## [Unreleased]` entries under
-# `## [X.Y.Z] - today`, commits, pushes and opens a PR whose body is that changelog section.
+# lockfiles without upgrading anything, folds the changelog.d/ fragments and any CHANGELOG.md
+# `## [Unreleased]` entries into `## [X.Y.Z] - today` (changelog.sh cut, which deletes the
+# fragments), commits, pushes and opens a PR whose body is that changelog section.
 # The PR runs release.yml as a dry run (every target built, packaged and smoke-tested); merge it
 # once that passes. Merging the PR starts .github/workflows/release.yml, which tags vX.Y.Z only
 # once the release is published. (bump.sh is the manual path: commit and tag locally, push both.)

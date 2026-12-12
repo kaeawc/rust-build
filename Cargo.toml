@@ -25,6 +25,7 @@ publish = false
 [workspace.dependencies]
 rb-core = { path = "crates/rb-core", version = "=0.1.0" }
 rb-tokens = { path = "crates/rb-tokens", version = "=0.1.0" }
+rb-testkit = { path = "crates/rb-testkit", version = "=0.1.0" }
 rb-tls = { path = "crates/rb-tls", version = "=0.1.0" }
 rb-server = { path = "crates/rb-server", version = "=0.1.0" }
 rb-client = { path = "crates/rb-client", version = "=0.1.0" }

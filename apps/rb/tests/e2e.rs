@@ -1469,12 +1469,10 @@ fn readme_cannot_link_a_missing_section() {
 
 // scripts/release/publish.sh and set-version.sh (crates.io publishing, README "Releases →
 // crates.io"), run against a throwaway workspace and a local sparse index: no network.
+/// A fresh directory for one test, removed when it drops, on a failed assertion too (rb-testkit).
 #[cfg(unix)]
-fn scratch(name: &str) -> std::path::PathBuf {
-    let dir = std::env::temp_dir().join(format!("rb-e2e-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).expect("create scratch dir");
-    dir
+fn scratch(name: &str) -> rb_testkit::Scratch {
+    rb_testkit::Scratch::new(&format!("e2e-{name}"))
 }
 
 #[cfg(unix)]
@@ -1511,7 +1509,7 @@ fn publish_sh(ws: &std::path::Path, index: &std::path::Path, cmd: &str) -> (bool
 
 /// A workspace of `ab`, `abc` and `beta` at 0.2.0, plus `gamma`, which keeps `publish = false`.
 #[cfg(unix)]
-fn publish_workspace(name: &str) -> std::path::PathBuf {
+fn publish_workspace(name: &str) -> rb_testkit::Scratch {
     let ws = scratch(name);
     write(&ws.join("Cargo.toml"), "[workspace]\nresolver = \"3\"\nmembers = [\"ab\", \"abc\", \"beta\", \"gamma\"]\n");
     for krate in ["ab", "abc", "beta", "gamma"] {
@@ -1568,7 +1566,6 @@ fn publish_skips_crates_on_the_index_and_a_rerun_publishes_nothing() {
     assert!(calls.is_empty(), "a finished release published again: {calls}");
     let (ok, _, calls) = publish_sh(&ws, &index, "semver");
     assert!(ok && calls.is_empty());
-    let _ = std::fs::remove_dir_all(&ws);
 }
 
 #[test]
@@ -1590,7 +1587,6 @@ fn publish_api_checks_released_crates_as_a_minor_release_until_bumped() {
         calls, "semver-checks check-release -p ab --release-type minor\nsemver-checks check-release -p abc\n",
         "an unbumped crate is checked as a minor release, a bumped one as its bump"
     );
-    let _ = std::fs::remove_dir_all(&ws);
 }
 
 #[test]
@@ -1605,7 +1601,6 @@ fn publish_is_a_no_op_when_no_crate_opts_in() {
         assert!(ok, "{cmd} failed with nothing publishable");
         assert!(calls.is_empty(), "{cmd} ran cargo with nothing publishable: {calls}");
     }
-    let _ = std::fs::remove_dir_all(&ws);
 }
 
 #[test]
@@ -1620,7 +1615,6 @@ fn publish_stops_when_the_index_cannot_be_read() {
         assert!(!ok, "{cmd} succeeded without the index");
         assert!(calls.is_empty(), "{cmd} ran cargo without the index: {calls}");
     }
-    let _ = std::fs::remove_dir_all(&ws);
 }
 
 #[test]
@@ -1646,7 +1640,6 @@ fn set_version_rewrites_the_workspace_version_and_internal_pins() {
     assert!(desktop.contains("\nversion = \"1.2.3-rc.1\"\n"));
 
     assert_eq!(run("1.2").status.code(), Some(2), "a malformed version is refused");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// The repository itself: internal deps carry the exact pin set-version.sh rewrites.
@@ -1712,7 +1705,7 @@ const CHANGELOG: &str = "# Changelog\n\n## [Unreleased]\n\n### Fixed\n\n- the th
 /// A repository holding this checkout's Cargo.toml and desktop/Cargo.toml plus `changelog`, with
 /// one commit on `main`.
 #[cfg(unix)]
-fn release_repo(name: &str, changelog: &str) -> std::path::PathBuf {
+fn release_repo(name: &str, changelog: &str) -> rb_testkit::Scratch {
     let dir = scratch(name);
     write(&dir.join("Cargo.toml"), &repo_file("Cargo.toml"));
     write(&dir.join("desktop/Cargo.toml"), &repo_file("desktop/Cargo.toml"));
@@ -1753,7 +1746,111 @@ fn changelog_cut_moves_unreleased_entries_under_the_version() {
     let (code, _, err) = release_script(&dir, "changelog.sh", &["cut", "0.2.0", "2026-12-12"], &[]);
     assert_eq!(code, Some(1));
     assert!(err.contains("already has a [0.2.0]"), "{err}");
-    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The rows of the README table under `heading`: each row's first cell.
+fn readme_table_keys(heading: &str) -> Vec<String> {
+    let readme = repo_file("README.md");
+    let at = readme.find(&format!("\n{heading}\n")).unwrap_or_else(|| panic!("README has no {heading}"));
+    let body = &readme[at + heading.len() + 2..];
+    let body = &body[..body.find("\n#").unwrap_or(body.len())];
+    body.lines()
+        .filter(|l| l.starts_with("| `"))
+        .map(|l| l.trim_start_matches("| ").split(" |").next().unwrap_or_default().to_owned())
+        .collect()
+}
+
+/// README "Commands" names every `rb` subcommand and no other: a hand-kept table that mirrors the
+/// code drifts unless something checks it (AGENTS.md, "Layout").
+#[test]
+fn readme_command_table_matches_the_cli() {
+    let help = std::process::Command::new(env!("CARGO_BIN_EXE_rb")).arg("--help").output().expect("rb --help");
+    let help = String::from_utf8_lossy(&help.stdout);
+    let commands = help.split("Commands:\n").nth(1).expect("rb --help lists commands");
+    let mut cli: Vec<&str> =
+        commands.lines().take_while(|l| l.starts_with("  ")).filter_map(|l| l.split_whitespace().next()).filter(|c| *c != "help").collect();
+    let mut readme: Vec<String> = readme_table_keys("### Commands")
+        .iter()
+        .flat_map(|cell| cell.split("`rb ").skip(1).map(|c| c.split([' ', '`']).next().unwrap_or_default().to_owned()).collect::<Vec<_>>())
+        .collect();
+    cli.sort_unstable();
+    readme.sort();
+    assert_eq!(readme, cli, "README \"### Commands\" and `rb --help` list different subcommands");
+}
+
+/// README "API" lists every route the router serves and no other.
+#[test]
+fn readme_route_table_matches_the_router() {
+    let src = repo_file("crates/rb-server/src/api.rs");
+    let build = &src[src.find("fn build(").expect("api.rs has fn build")..];
+    let build = &build[..build.find("\n}\n").expect("end of fn build")];
+    // Routes before `let app` are nested under /api.
+    let split = build.find("let app = Router::new()").expect("the top-level router");
+    let mut router: Vec<String> = build
+        .match_indices(".route(\"")
+        .map(|(at, m)| {
+            let path = &build[at + m.len()..];
+            let path = &path[..path.find('"').expect("closing quote")];
+            if at < split { format!("/api{path}") } else { path.to_owned() }
+        })
+        .collect();
+    let mut readme: Vec<String> = readme_table_keys("### API")
+        .iter()
+        .flat_map(|cell| {
+            cell.split('`')
+                .filter_map(|code| code.split_whitespace().last().filter(|p| p.starts_with('/')))
+                .map(|p| p.split('?').next().unwrap_or_default().to_owned())
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    router.sort();
+    readme.sort();
+    readme.dedup();
+    assert_eq!(readme, router, "README \"### API\" and the router (rb-server api.rs) list different routes");
+}
+
+/// changelog.d/ fragments fold into the release section by kind, after Unreleased's own entries
+/// and in file-name order; the fragments are deleted, and a malformed one stops the cut.
+#[test]
+#[cfg(unix)]
+fn changelog_cut_folds_fragments_in_by_kind_and_deletes_them() {
+    let dir = scratch("changelog-fragments");
+    write(&dir.join("CHANGELOG.md"), CHANGELOG);
+    write(&dir.join("changelog.d/README.md"), "not a fragment\n");
+    write(&dir.join("changelog.d/b-retry.fixed.md"), "- retry \\[no longer\\] panics\n");
+    write(&dir.join("changelog.d/a-cache.fixed.md"), "- cache\n  keeps its entries\n");
+    write(&dir.join("changelog.d/zz-api.added.md"), "- a new API\n");
+    let (code, _, err) = release_script(&dir, "changelog.sh", &["check"], &[]);
+    assert_eq!(code, Some(0), "{err}");
+    let (code, _, err) = release_script(&dir, "changelog.sh", &["cut", "0.2.0", "2026-12-12"], &[]);
+    assert_eq!(code, Some(0), "{err}");
+    let (_, out, _) = release_script(&dir, "changelog.sh", &["section", "0.2.0"], &[]);
+    assert_eq!(out, "### Added\n\n- a new API\n\n### Fixed\n\n- the thing\n- cache\n  keeps its entries\n- retry \\[no longer\\] panics\n");
+    let left: Vec<_> =
+        std::fs::read_dir(dir.join("changelog.d")).expect("read changelog.d").map(|e| e.expect("entry").file_name()).collect();
+    assert_eq!(left, ["README.md"], "the fragments are folded in and deleted");
+
+    // Fragments alone are enough to cut: Unreleased is empty now.
+    write(&dir.join("changelog.d/later.changed.md"), "- later\n");
+    let (code, _, err) = release_script(&dir, "changelog.sh", &["cut", "0.3.0", "2026-12-13"], &[]);
+    assert_eq!(code, Some(0), "{err}");
+    let (_, out, _) = release_script(&dir, "changelog.sh", &["section", "0.3.0"], &[]);
+    assert_eq!(out, "### Changed\n\n- later\n");
+
+    // A badly named or written fragment, or an entry outside a known heading, stops the cut.
+    write(&dir.join("changelog.d/x.misc.md"), "- x\n");
+    write(&dir.join("changelog.d/y.fixed.md"), "prose\n");
+    let (code, _, err) = release_script(&dir, "changelog.sh", &["cut", "0.4.0", "2026-12-14"], &[]);
+    assert_eq!(code, Some(1));
+    assert!(err.contains("x.misc.md: name it") && err.contains("y.fixed.md: write '- ' bullets"), "{err}");
+    std::fs::remove_file(dir.join("changelog.d/x.misc.md")).expect("rm");
+    std::fs::remove_file(dir.join("changelog.d/y.fixed.md")).expect("rm");
+    let text = std::fs::read_to_string(dir.join("CHANGELOG.md")).expect("read CHANGELOG.md");
+    write(&dir.join("CHANGELOG.md"), &text.replace("## [Unreleased]\n", "## [Unreleased]\n\n### Notes\n\n- x\n"));
+    write(&dir.join("changelog.d/z.fixed.md"), "- z\n");
+    let (code, _, err) = release_script(&dir, "changelog.sh", &["cut", "0.4.0", "2026-12-14"], &[]);
+    assert_eq!(code, Some(1));
+    assert!(err.contains("unknown heading under Unreleased: ### Notes"), "{err}");
 }
 
 /// apps/rb/Cargo.toml's `cargo binstall` templates name the archive package-cli.sh builds and the
@@ -1790,7 +1887,6 @@ fn binstall_metadata_names_the_packaged_archive() {
     let (code, _, err) = release_script(&dir, "check-binstall.sh", &["dist", "0.2.0"], &env);
     assert_eq!(code, Some(1));
     assert!(err.contains("rb-0.2.0-aarch64-apple-darwin.tar.gz, which is not in dist"), "{err}");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -1868,22 +1964,20 @@ fn version_decides_release_skip_or_dry_run() {
     let (code, _, err) = version(&[("EVENT", "workflow_dispatch")]);
     assert_eq!(code, Some(1));
     assert!(err.contains("desktop/Cargo.toml version 1.0.0"), "{err}");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// A repo (`release_repo`) pushed to a local bare origin, and stand-ins for cargo and gh that
-/// record their arguments (gh also keeps the PR body). Returns (repo, origin, env).
+/// record their arguments (gh also keeps the PR body) in the origin's directory as `calls`.
+/// Returns (repo, origin, env).
 #[cfg(unix)]
-fn release_pr_setup(name: &str, changelog: &str) -> (std::path::PathBuf, std::path::PathBuf, Vec<(String, String)>) {
+fn release_pr_setup(name: &str, changelog: &str) -> (rb_testkit::Scratch, rb_testkit::Scratch, Vec<(String, String)>) {
     use std::os::unix::fs::PermissionsExt;
     let dir = release_repo(name, changelog);
-    let origin = dir.with_extension("origin.git");
-    let _ = std::fs::remove_dir_all(&origin);
+    let origin = scratch(&format!("{name}-origin"));
     git(&dir, &["init", "-q", "--bare", origin.to_str().expect("utf-8 path")]);
     git(&dir, &["remote", "add", "origin", origin.to_str().expect("utf-8 path")]);
     git(&dir, &["push", "-q", "origin", "HEAD:refs/heads/main"]);
-    let calls = origin.with_extension("calls");
-    let _ = std::fs::remove_file(&calls);
+    let calls = origin.join("calls");
     let mut env = vec![("RELEASE_DATE".to_owned(), "2026-12-11".to_owned())];
     for (tool, body) in [
         ("cargo", format!("#!/bin/sh\necho \"cargo $*\" >> '{0}'\n", calls.display())),
@@ -1895,7 +1989,7 @@ fn release_pr_setup(name: &str, changelog: &str) -> (std::path::PathBuf, std::pa
             ),
         ),
     ] {
-        let fake = origin.with_extension(tool);
+        let fake = origin.join(tool);
         write(&fake, &body);
         std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).expect("chmod fake");
         env.push((tool.to_uppercase(), fake.display().to_string()));
@@ -1908,6 +2002,10 @@ fn release_pr_setup(name: &str, changelog: &str) -> (std::path::PathBuf, std::pa
 fn release_opens_a_pr_from_a_release_branch_and_never_tags() {
     let (dir, origin, env) = release_pr_setup("release-pr", CHANGELOG);
     let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    write(&dir.join("changelog.d/api.added.md"), "- a new API\n");
+    git(&dir, &["add", "-A"]);
+    git(&dir, &["commit", "-qm", "a change with a fragment"]);
+    git(&dir, &["push", "-q", "origin", "HEAD:refs/heads/main"]);
     let (code, _, err) = release_script(&dir, "release.sh", &["0.2.0"], &env);
     assert_eq!(code, Some(0), "{err}");
 
@@ -1918,12 +2016,14 @@ fn release_opens_a_pr_from_a_release_branch_and_never_tags() {
     assert!(toml.contains("[workspace.package]\nversion = \"0.2.0\"\n") && toml.contains("version = \"=0.2.0\""));
     assert!(git(&origin, &["show", &format!("{branch}:desktop/Cargo.toml")]).contains("\nversion = \"0.2.0\"\n"));
     assert!(
-        git(&origin, &["show", &format!("{branch}:CHANGELOG.md")]).contains("## [Unreleased]\n\n## [0.2.0] - 2026-12-11\n\n### Fixed\n")
+        git(&origin, &["show", &format!("{branch}:CHANGELOG.md")])
+            .contains("## [Unreleased]\n\n## [0.2.0] - 2026-12-11\n\n### Added\n\n- a new API\n\n### Fixed\n")
     );
+    assert_eq!(git(&origin, &["ls-tree", "--name-only", &branch, "changelog.d/"]), "", "the release commit deletes the fragments");
     assert_eq!(git(&origin, &["tag", "-l"]), "", "the release workflow makes the tag, not release.sh");
     assert_eq!(git(&dir, &["tag", "-l"]), "");
 
-    let calls = std::fs::read_to_string(origin.with_extension("calls")).expect("read calls");
+    let calls = std::fs::read_to_string(origin.join("calls")).expect("read calls");
     assert!(calls.contains("cargo update --workspace --offline\n"), "{calls}");
     assert!(
         calls.contains("gh pr create --base main --head release/v0.2.0 --title Release v0.2.0 --body-file ")
@@ -1938,14 +2038,12 @@ fn release_opens_a_pr_from_a_release_branch_and_never_tags() {
     let (code, _, err) = release_script(&dir, "release.sh", &["0.2.0"], &env);
     assert_eq!(code, Some(1));
     assert!(err.contains("already on origin"), "{err}");
-    let _ = std::fs::remove_dir_all(&dir);
-    let _ = std::fs::remove_dir_all(&origin);
 }
 
 #[test]
 #[cfg(unix)]
 fn release_refuses_a_dirty_tree_an_existing_tag_or_an_empty_changelog() {
-    let (dir, origin, env) = release_pr_setup("release-refuse", CHANGELOG);
+    let (dir, _origin, env) = release_pr_setup("release-refuse", CHANGELOG);
     let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
     let pushed = |dir: &std::path::Path| git(dir, &["ls-remote", "--heads", "origin", "release/*"]);
 
@@ -1966,17 +2064,13 @@ fn release_refuses_a_dirty_tree_an_existing_tag_or_an_empty_changelog() {
     let (code, _, _) = release_script(&dir, "release.sh", &["0.2"], &env);
     assert_eq!(code, Some(2), "a malformed version is refused");
     assert_eq!(pushed(&dir), "");
-    let _ = std::fs::remove_dir_all(&dir);
-    let _ = std::fs::remove_dir_all(&origin);
 
-    let (dir, origin, env) = release_pr_setup("release-empty", "# Changelog\n\n## [Unreleased]\n\n## [0.1.0] - 2026-01-01\n\n- first\n");
+    let (dir, _origin, env) = release_pr_setup("release-empty", "# Changelog\n\n## [Unreleased]\n\n## [0.1.0] - 2026-01-01\n\n- first\n");
     let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
     let (code, _, err) = release_script(&dir, "release.sh", &["0.2.0"], &env);
     assert_eq!(code, Some(1));
     assert!(err.contains("nothing under"), "{err}");
     assert_eq!(pushed(&dir), "", "nothing is pushed for an empty release");
-    let _ = std::fs::remove_dir_all(&dir);
-    let _ = std::fs::remove_dir_all(&origin);
 }
 
 #[test]
@@ -1992,5 +2086,4 @@ fn notes_cover_an_untagged_commit() {
     assert_eq!(code, Some(0), "{err}");
     assert!(out.starts_with("### Fixed\n\n- the thing\n\n## Changes since v0.1.0\n\n- fix the thing ("), "{out}");
     assert!(out.contains("https://github.com/o/r/releases/download/v0.2.0/"));
-    let _ = std::fs::remove_dir_all(&dir);
 }
