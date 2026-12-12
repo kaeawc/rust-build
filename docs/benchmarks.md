@@ -14,6 +14,7 @@ CI machine says so in its machine column.
 | `cloud-4` | Claude Code cloud VM: 4 vCPU Intel Xeon @ 2.10 GHz, 15 GiB RAM, Linux 6.18, rustc 1.99.1. A shared host, not a quiet one: load average was 1.7–4.9 during these runs, and server and load generator share its 4 cores. |
 | `gha` | GitHub-hosted `ubuntu-latest` runners (shared machines), as `.github/workflows/ci.yml` uses them: warm `rust-cache`, `ci` profile. |
 | `cloud-4b` | Claude Code cloud VM: 4 vCPU Intel Xeon @ 2.30 GHz, 15 GiB RAM, Linux 6.18, rustc 1.99.1 (default linker: rust-lld). A shared host, not a quiet one: load average 0.5–4.0 during these runs. GitHub API calls from it go through an HTTPS proxy. |
+| `m3max-busy` | Apple M3 Max (16 CPUs), 128 GiB RAM, macOS 26.6.2, rustc 1.99.1. A busy machine, not a quiet one: self-hosted CI runners were building on it, so compare the variants in a row with each other, not with other machines. |
 
 ## Build loop
 
@@ -26,8 +27,7 @@ What you wait for between saving a file and seeing the result.
 | B3 | `cargo t` (every test, nextest) after a one-line edit in `rb-core` | 2.73 s | 5 (2.45–2.83 s) | 2026-12-10 | `cloud-4` | as B2, timing `'cargo t --no-fail-fast'` |
 | B4 | CI wall time, push to `main` (jobs run in parallel) | 52 s | 3 (44–99 s) | 2026-12-10 | `gha` | `gh api "repos/kaeawc/rust-build/actions/runs/<id>"`: `updated_at − run_started_at` for the last 3 green `main` runs of `ci.yml` |
 | B5 | CI job times: `fmt` · `deny` · `lint` · `test` · `build` | 14 · 15 · 22 · 32 · 47 s | 3 (fmt 13–16, deny 14–16, lint 20–31, test 24–94, build 42–52 s) | 2026-12-10 | `gha` | `gh api "repos/kaeawc/rust-build/actions/runs/<id>/jobs"`: `completed_at − started_at` per job, same 3 runs as B4 |
-| B8 | `cargo test --workspace --no-run` after a one-line edit in `rb-core`: dev `codegen-units = 16` (now the default) against 256 (the incremental default) | 1.93 s (256 units: 2.50 s) | 6 each, 2 rounds alternated (16: 1.68–2.38 s; 256: 1.93–2.63 s); load 0.8–4.6 | 2026-12-12 | `cloud-4b` | `scripts/bench-variants.sh -p 'echo "// b $RANDOM" >> crates/rb-core/src/lib.rs' -c 'git checkout -q -- crates/rb-core/src/lib.rs' -- 'cargo test --workspace --no-run -q' -- CARGO_PROFILE_DEV_CODEGEN_UNITS=256 CARGO_PROFILE_DEV_CODEGEN_UNITS=16` |
-| B9 | As B8, from an empty `target/` (dependencies downloaded) | 32.98 s (256 units: 35.58 s) | 3 each (16: 32.01–34.06 s; 256: 34.36–37.19 s); load 4.6–5.0 | 2026-12-12 | `cloud-4b` | `scripts/bench-variants.sh -r 1 -p 'cargo clean -q' -- 'cargo test --workspace --no-run -q' -- CARGO_PROFILE_DEV_CODEGEN_UNITS=256 CARGO_PROFILE_DEV_CODEGEN_UNITS=16` |
+| B8 | `cargo test --workspace --no-run` after a one-line edit in `rb-core`: dev `codegen-units = 16` (now the default) against cargo's default (256 units for our incremental crates, 16 for dependencies) | 1.81 s (cargo's default: 4.04 s) | 15 each, 5 rounds alternated (16: 1.03–4.10 s; default: 1.99–8.78 s); 16 units had the lower median in every round; load 57–66 on 16 CPUs | 2026-12-12 | `m3max-busy` | on `2588060` (before the change): `CARGO_BUILD_JOBS=16 scripts/bench-variants.sh -r 5 -n 3 -p 'echo "// b $RANDOM" >> crates/rb-core/src/lib.rs' -c 'git checkout -q -- crates/rb-core/src/lib.rs' -- 'cargo test --workspace --no-run -q' -- RB_DEFAULT=1 CARGO_PROFILE_DEV_CODEGEN_UNITS=16` (`RB_DEFAULT=1` sets nothing) |
 
 ## Sizes
 

@@ -6,7 +6,11 @@
 #   scripts/bench-variants.sh [-r ROUNDS] [-n RUNS] [-p PREPARE] [-c CONCLUDE] -- CMD -- VARIANT...
 #   scripts/bench-variants.sh -p 'echo "// b $RANDOM" >> crates/rb-core/src/lib.rs' \
 #     -c 'git checkout -q -- crates/rb-core/src/lib.rs' -- 'cargo test --workspace --no-run -q' -- \
-#     'CARGO_PROFILE_DEV_CODEGEN_UNITS=256' 'CARGO_PROFILE_DEV_CODEGEN_UNITS=16'
+#     'RB_DEFAULT=1' 'CARGO_PROFILE_DEV_CODEGEN_UNITS=16'
+#
+# Compare against cargo's real default with a variable nothing reads (RB_DEFAULT=1 above). Naming the
+# default value isn't the same: CARGO_PROFILE_DEV_CODEGEN_UNITS=256 also applies to dependencies,
+# which get 16 by default.
 #
 # Writes hyperfine JSON per variant and round to ${OUT:-target/bench-variants}, prints each
 # variant's median and range over all rounds, and the load average before and after. hyperfine
@@ -23,6 +27,8 @@ cmd=${1:?command}; shift
 (($# >= 2)) || { echo "need at least two variants" >&2; exit 2; }
 command -v hyperfine >/dev/null || { echo "hyperfine not found (cargo binstall hyperfine)" >&2; exit 1; }
 out=${OUT:-target/bench-variants}; mkdir -p "$out"
+# Earlier invocations' results and target dirs would be pooled with, or warm, this one's.
+rm -rf "${out:?}"/v*-r*.json "${out:?}"/target-[0-9]*
 dir_of() { echo "$out/target-$1"; }
 echo "load before: $(cut -d' ' -f1-3 /proc/loadavg 2>/dev/null || uptime)"
 i=0
