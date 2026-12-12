@@ -1044,6 +1044,42 @@ fn changelog_cut_moves_unreleased_entries_under_the_version() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// apps/rb/Cargo.toml's `cargo binstall` templates name the archive package-cli.sh builds and the
+/// binary inside it; a template that drifts from the archive layout fails the check.
+#[test]
+#[cfg(unix)]
+fn binstall_metadata_names_the_packaged_archive() {
+    let dir = scratch("binstall");
+    let target = "x86_64-unknown-linux-gnu";
+    write(&dir.join(format!("target/{target}/dist/rb")), "rb");
+    write(&dir.join("README.md"), "readme");
+    write(&dir.join("LICENSE"), "license");
+    let (code, _, err) = release_script(&dir, "package-cli.sh", &["0.2.0", target], &[]);
+    assert_eq!(code, Some(0), "{err}");
+
+    let manifest = repo_root().join("apps/rb/Cargo.toml");
+    let manifest = manifest.to_str().expect("utf-8 path");
+    let env = [("MANIFEST", manifest), ("TARGETS", target)];
+    let (code, out, err) = release_script(&dir, "check-binstall.sh", &["dist", "0.2.0"], &env);
+    assert_eq!(code, Some(0), "{err}");
+    assert!(out.contains(&format!("rb-0.2.0-{target}.tar.gz → rb-0.2.0-{target}/rb")), "{out}");
+
+    // A `v` in the archive's directory (the tag has one, the archive doesn't) is caught.
+    let drifted = dir.join("drifted.toml");
+    write(&drifted, &repo_file("apps/rb/Cargo.toml").replace("bin-dir = \"rb-", "bin-dir = \"rb-v"));
+    let env = [("MANIFEST", drifted.to_str().expect("utf-8 path")), ("TARGETS", target)];
+    let (code, _, err) = release_script(&dir, "check-binstall.sh", &["dist", "0.2.0"], &env);
+    assert_eq!(code, Some(1));
+    assert!(err.contains(&format!("bin-dir rb-v0.2.0-{target}/rb is not in")), "{err}");
+
+    // A target with no archive in dist is caught too.
+    let env = [("MANIFEST", manifest), ("TARGETS", "aarch64-apple-darwin")];
+    let (code, _, err) = release_script(&dir, "check-binstall.sh", &["dist", "0.2.0"], &env);
+    assert_eq!(code, Some(1));
+    assert!(err.contains("rb-0.2.0-aarch64-apple-darwin.tar.gz, which is not in dist"), "{err}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 #[cfg(unix)]
 fn version_decides_release_skip_or_dry_run() {

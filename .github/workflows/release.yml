@@ -264,7 +264,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          sparse-checkout: scripts/release
+          sparse-checkout: |
+            scripts/release
+            apps/rb
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: cli-*
@@ -282,6 +284,10 @@ jobs:
           sha256sum -- * | sort -k2 > "$RUNNER_TEMP/SHA256SUMS"
           mv "$RUNNER_TEMP/SHA256SUMS" SHA256SUMS
           cat SHA256SUMS
+      # `cargo binstall rb` reads apps/rb/Cargo.toml's templates: every target's URL and binary
+      # path must name an archive and a file this run built.
+      - name: cargo binstall metadata matches the archives
+        run: bash scripts/release/check-binstall.sh dist "$LABEL"
       # The formula is rendered on every run, so a template or checksum mistake shows up in dry runs.
       - name: Homebrew formula renders
         env:

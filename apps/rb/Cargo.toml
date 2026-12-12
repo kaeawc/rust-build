@@ -56,6 +56,18 @@ tracing.workspace = true
 # The e2e suite mounts a stand-in fallback router (what `--features web` mounts).
 axum.workspace = true
 
+# `cargo binstall rb`: download the release archive instead of compiling. Names and layout match
+# scripts/release/package-cli.sh (`rb-<ver>-<target>/rb`, no `v` in the archive name);
+# scripts/release/check-binstall.sh checks them against every release's archives.
+[package.metadata.binstall]
+pkg-url = "{ repo }/releases/download/v{ version }/rb-{ version }-{ target }.tar.gz"
+bin-dir = "rb-{ version }-{ target }/{ bin }{ binary-ext }"
+pkg-fmt = "tgz"
+
+[package.metadata.binstall.overrides.x86_64-pc-windows-msvc]
+pkg-url = "{ repo }/releases/download/v{ version }/rb-{ version }-{ target }.zip"
+pkg-fmt = "zip"
+
 # docs.rs: document every feature, with feature badges on gated items.
 [package.metadata.docs.rs]
 all-features = true
