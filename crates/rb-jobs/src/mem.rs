@@ -1,7 +1,7 @@
 //! In-memory [`Store`]: same state machine as Postgres, with time from a `Clock` so tests drive
 //! retries, scheduling, uniqueness windows, periodic ticks and rescue without sleeping.
 
-use crate::{Counts, JobError, JobId, NewJob, RawJob, Store};
+use crate::{Counts, JobError, JobId, NEVER, NewJob, RawJob, Store};
 use rb_core::cache::BoxFut;
 use rb_core::clock::{SharedClock, lock};
 use std::collections::{BTreeMap, HashMap};
@@ -34,13 +34,11 @@ struct Inner {
     periodic: HashMap<String, SystemTime>,
 }
 
-/// How far ahead "never" is: a retry or snooze delay past what `SystemTime` holds (a handler that
-/// snoozes for `Duration::MAX`) schedules the job this far out instead of panicking.
-const NEVER: Duration = Duration::from_secs(1 << 40);
-
-/// `now + d`, saturating at `now + NEVER`.
+/// `now + d`, with `d` clamped to [`NEVER`] so it can't overflow `SystemTime`.
 fn after(now: SystemTime, d: Duration) -> SystemTime {
-    now.checked_add(d).or_else(|| now.checked_add(NEVER)).unwrap_or(now)
+    let d = d.min(NEVER);
+    // A clock within NEVER of SystemTime's end is not one a job store runs under.
+    now.checked_add(d).unwrap_or(now)
 }
 
 pub struct MemStore {

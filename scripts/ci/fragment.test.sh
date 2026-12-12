@@ -14,6 +14,7 @@ check() {
 }
 check 0 "" "" docs/ci.md scripts/lint.sh .github/workflows/ci.yml
 check 0 "" "" apps/rb/tests/e2e.rs web/test/x.test.ts web/e2e/a.spec.ts
+check 0 "" "" crates/rb-testkit/src/lib.rs
 check 1 "" "" crates/rb-core/src/retry.rs
 check 1 "" "" web/src/routes/index.tsx
 check 1 "" "" desktop/src/main.rs

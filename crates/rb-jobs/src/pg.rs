@@ -1,7 +1,7 @@
 //! Postgres [`Store`]: claims with `FOR UPDATE SKIP LOCKED`, wakes workers with `LISTEN/NOTIFY`
 //! (delivered only on commit), and supports enqueueing inside the caller's transaction.
 
-use crate::{Counts, JobError, JobId, NewJob, RawJob, Store};
+use crate::{Counts, JobError, JobId, NEVER, NewJob, RawJob, Store};
 use rb_core::cache::BoxFut;
 use rb_db::pg::tokio_postgres::{AsyncMessage, GenericClient};
 use rb_db::pg::{Pool, PooledClient};
@@ -72,8 +72,9 @@ impl PgStore {
     }
 }
 
+/// Seconds for `make_interval`, clamped to [`NEVER`]: `Duration::MAX` is out of an interval's range.
 fn secs(d: Duration) -> f64 {
-    d.as_secs_f64()
+    d.min(NEVER).as_secs_f64()
 }
 
 impl Store for PgStore {

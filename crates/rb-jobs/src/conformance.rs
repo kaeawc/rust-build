@@ -46,11 +46,28 @@ async fn fetch(s: &Arc<dyn Store>, limit: u32) -> Vec<RawJob> {
 }
 
 /// Runs every check, each on a fresh store.
+/// A retry or snooze of `Duration::MAX` (a handler that means "never") schedules the job far out
+/// instead of failing or panicking: clamped to [`crate::NEVER`] by every store.
+pub async fn a_huge_delay_schedules_the_job_far_out(h: &impl Harness) {
+    let s = h.fresh().await;
+    plain(h, &s, 1, InsertOpts { max_attempts: 2, ..InsertOpts::default() }).await;
+    plain(h, &s, 2, InsertOpts::default()).await;
+    let got = fetch(&s, 2).await;
+    assert_eq!(got.len(), 2);
+    s.fail(&got[0], "boom", Duration::MAX).await.expect("fail with Duration::MAX");
+    s.snooze(&got[1], Duration::MAX).await.expect("snooze with Duration::MAX");
+    h.advance(Duration::from_hours(24 * 365)).await;
+    assert_eq!(fetch(&s, 2).await.len(), 0, "not due for centuries");
+    let c = s.counts().await.expect("counts");
+    assert_eq!((c.available, c.running), (2, 0));
+}
+
 pub async fn run_all(h: &impl Harness) {
     retries_with_backoff_then_discards(h).await;
     priority_scheduling_and_snooze(h).await;
     rescue_makes_stuck_jobs_runnable(h).await;
     rescue_discards_a_job_on_its_last_attempt(h).await;
+    a_huge_delay_schedules_the_job_far_out(h).await;
     uniqueness_by_args_and_period(h).await;
     claims_under_contention_are_exclusive(h).await;
     periodic_tick_runs_exactly_once(h).await;

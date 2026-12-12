@@ -45,7 +45,7 @@ check() {
   if [[ -d "$dir" ]]; then
     while IFS= read -r f; do
       echo "$f: only changelog.d/<slug>.<kind>.md files belong here" >&2; bad=1
-    done < <(find "$dir" -mindepth 1 -maxdepth 1 ! -name '*.md' -o -mindepth 1 -maxdepth 1 -type d)
+    done < <(find "$dir" -mindepth 1 -maxdepth 1 \( ! -name '*.md' -o -type d \))
   fi
   return "$bad"
 }
