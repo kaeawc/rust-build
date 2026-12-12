@@ -113,3 +113,22 @@ hunk where your copy has moved on (a 3-way `-3` can't work: the patch's blob ids
 template's, its text is renamed). Take what
 fits, skip the rest, and `--mark` either way so the next list starts after it.
 
+## Transferring the repository
+
+A transfer or rename (to an organization, say) leaves every hard-coded `owner/name` pointing at the
+old one. GitHub redirects most web links, but not all git clients follow the redirect, and
+identity checks compare the name exactly, so they turn off without failing. Replace the old
+`owner/name` everywhere (`git grep -n old-owner/old-name`), which covers:
+
+- `.github/home-repository`: the self-hosted runner gate ([ci.md](ci.md#self-hosted-runners)).
+  Until it's updated, Hosts runs on hosted runners and warns on every run.
+- `Cargo.toml`'s `repository` (and `homepage`, if set): crates.io and docs.rs link to it.
+- The README's badges, clone URLs and install commands; `SECURITY.md`'s advisory link; `CODEOWNERS`.
+- `release.yml`'s `IMAGE` (`ghcr.io/owner/name`) and the Homebrew tap (`owner/homebrew-tap`):
+  existing users' `brew` and `docker pull` keep the old names until they switch.
+- `.template.toml`'s `repo`.
+
+Outside the tree: crates.io trusted publishers name the repository, so re-add them under the new
+name (`scripts/release/first-publish.sh` prints the values); redo the environments and secrets if
+the repository was recreated rather than moved (step 5, step 6).
+

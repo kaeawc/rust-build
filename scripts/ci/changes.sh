@@ -27,7 +27,7 @@ not_rust() {
     fuzz/* | .github/workflows/fuzz.yml) return 0 ;; # strip:fuzz
     scripts/template/* | .github/workflows/template.yml) return 0 ;;
     scripts/repo/*) return 0 ;;
-    .github/labels.tsv) return 0 ;;
+    .github/labels.tsv | .github/home-repository) return 0 ;;
     _typos.toml | .shellcheckrc | .editorconfig) return 0 ;;
     .github/*.md | LICENSE* | *.md) [[ "$1" != */* || "$1" == .github/* ]] ;;
     *) return 1 ;;

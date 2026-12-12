@@ -35,6 +35,7 @@ echo "$again"
 grep -q '^init: 0 files edited, 0 paths moved$' <<<"$again" || { echo "check: a second init changed the tree" >&2; exit 1; }
 
 [[ -d apps/ac && -d crates/acme-core && ! -e apps/rb ]] || { echo "check: paths were not renamed" >&2; exit 1; }
+[[ "$(cat .github/home-repository)" == example/acme-tools ]] || { echo "check: .github/home-repository (the runner gate) was not renamed" >&2; exit 1; }
 
 echo "== update.sh finds the template commit by its tree"
 head=$(git -C "$root" rev-parse HEAD)
