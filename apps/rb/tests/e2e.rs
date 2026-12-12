@@ -1513,7 +1513,8 @@ fn binstall_metadata_names_the_packaged_archive() {
     let target = "x86_64-unknown-linux-gnu";
     write(&dir.join(format!("target/{target}/dist/rb")), "rb");
     write(&dir.join("README.md"), "readme");
-    write(&dir.join("LICENSE"), "license");
+    write(&dir.join("LICENSE-MIT"), "license");
+    write(&dir.join("LICENSE-APACHE"), "license");
     let (code, _, err) = release_script(&dir, "package-cli.sh", &["0.2.0", target], &[]);
     assert_eq!(code, Some(0), "{err}");
 
