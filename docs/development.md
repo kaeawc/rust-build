@@ -151,3 +151,40 @@ PR CI runs them at a fixed seed (`PBT_SEED` in `ci.yml`). The nightly `Propertie
 `make props` run 50,000 cases per property at a random seed. A bug they find gets a named minimal
 regression test beside the fix (see `a_cancelled_probe_frees_the_slot`). Local failures are saved
 in `.tear-failures/` (ignored by git) and replayed first on the next run.
+
+## Cloud agents and fresh VMs
+
+A fresh VM, container or cloud agent starts with no Rust toolchain. `scripts/cloud-env-setup.sh`
+installs everything a session needs, and the versions match CI's:
+
+- the system libraries: a C compiler for ring, `git`, `curl`, and `--desktop` adds Rune's
+  Wayland libraries;
+- the toolchain from `rust-toolchain.toml`;
+- every tool in `ci/tools.txt`, the file CI's install steps read:
+  - nextest, deny, llvm-cov, typos, zizmor and the rest, through `cargo binstall`;
+  - shellcheck, bun and cargo-binstall itself, as release tarballs checked against
+    `ci/tools.sha256`;
+  - actionlint, from its PyPI wheel, as CI installs it.
+
+It then warms the caches with `cargo fetch`, `cargo check --all-targets` and
+`cargo nextest run --no-run`, so the first `cargo c` and `cargo t` don't start cold.
+
+```bash
+scripts/cloud-env-setup.sh            # everything, then warm the caches
+scripts/cloud-env-setup.sh --plan     # what it would install, at which versions
+scripts/cloud-env-setup.sh --no-warm  # tools only
+```
+
+It's safe to re-run: a tool already at its pinned version is skipped. A step that fails, such as
+an unreachable host, prints a warning, and the rest still run. The summary names what failed,
+and the script exits 0 so that a setup hook still boots; `--strict` exits 1 instead.
+
+- **Cloud agents.** Paste `scripts/cloud-env-setup.sh` into the environment's setup script. It
+  runs from the checkout's root. You can also build a VM snapshot after one run, so later
+  sessions start warm.
+- **Codespaces and VS Code.** `.devcontainer/devcontainer.json` runs the same script on create.
+- **Bumping a tool.** Change its line in `ci/tools.txt`. For a tool the script downloads as a
+  tarball (cargo-binstall, shellcheck, bun), also add the new tarball's SHA-256 to
+  `ci/tools.sha256`, for both x86_64 and aarch64. Bun's release publishes its sums in
+  `SHASUMS256.txt`. The e2e test `tool_pins_agree_across_ci_and_the_setup_script` fails when a
+  hash is missing, or when the workflows' `BUN_VERSION` differs from `ci/tools.txt`.
