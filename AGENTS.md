@@ -26,9 +26,9 @@ Rust port of golang-build: API server, CLI clients, TLS tunnel, and a Rune deskt
 - A new operation is a `METHODS` entry in `rb-server/src/methods.rs` first (name, help, `Safety`,
   params, handler); `/api/methods`, `/api/call/{name}`, `rb call` and
   `rb mcp` pick it up with no front code.
-- The table walk (e2e `table_walk_calls_every_method_through_every_front`) calls every `METHODS`
-  entry through every front. An entry with required params adds an exceptions-only row to
-  `apps/rb/tests/table-walk/fixtures.json`; a known failure goes in `baseline.json` with a reason.
+- The e2e table walk calls every `METHODS` entry through every front. An entry with required
+  params adds an exceptions-only row to `apps/rb/tests/table-walk/fixtures.json`; a known failure
+  goes in `baseline.json` with a reason.
 - Keep integration tests in `apps/rb/tests/e2e.rs` (one binary). Prefer unit tests in-module.
 - Parsers, codecs and state machines get tear property or model tests (`props`/`model` modules,
   fake clock only); a bug they find gets a named regression test (docs/development.md).
@@ -41,8 +41,9 @@ Rust port of golang-build: API server, CLI clients, TLS tunnel, and a Rune deskt
 - Tests leave nothing behind and read nothing from the host. Files go in an
   `rb_testkit::Scratch` (removed on drop, on panic too; `Scratch::short` for Unix sockets), never
   a hand-made temp dir (clippy disallows `std::env::temp_dir`) or a trailing `remove_dir_all`.
-  A stand-in script ends in `exec` so no child outlives it; nextest fails a test that leaks one
-  (`leak-timeout`), and CI fails a run that leaves an `rb-test-*` directory.
+  A stand-in script ends in `exec`; a child that may start its own uses
+  `rb_testkit::spawn_group` (group killed on drop). CI runs tests under `scripts/leak-check.sh`,
+  which fails on a leftover `rb-test-*` dir or process.
 - Platform code: gate the glue, never the logic. Logic builds on every host so Linux CI tests
   it; only thin FFI/OS glue sits behind `cfg`, with a stub elsewhere that returns a typed
   `Unavailable` error (pattern: `rb_tls::keyfile`). A platform-only crate gates itself with
@@ -51,11 +52,10 @@ Rust port of golang-build: API server, CLI clients, TLS tunnel, and a Rune deskt
 - Sizes from outside (network, files, CLI) use checked math (`usize` is 32 bits on some
   targets): a module that parses them sets `#![deny(clippy::arithmetic_side_effects)]`
   (`rb_tunnel::target`) and uses `checked_*`/`try_from`; the `i686` workflow tests on 32 bits.
-- Rust line coverage has a floor (`COVERAGE_FLOOR` in the `Makefile`, CI `coverage` job, locally
-  `make coverage`): raise the floor with coverage, never lower it.
+- Line coverage has a floor (`COVERAGE_FLOOR`, `make coverage`): raise it, never lower it.
 - No `unsafe` outside the crates in "Unsafe boundaries" below; the workspace forbids it. A new
   boundary crate follows `docs/unsafe-boundaries.md` and is listed there in the same PR
-  (`scripts/check-unsafe.sh`, CI `fmt` job, enforces both).
+  (`scripts/check-unsafe.sh` enforces both).
 - Web: schedule through `Timer` (`web/src/lib/timer.ts`), never bare `setTimeout`; pages take the
   `ApiClient` interface, and tests use `test/fakes` instead of mocking libraries. After changing a
   serialized DTO, run `make types` and commit `web/src/api/gen`. Add shadcn components with
@@ -123,7 +123,7 @@ make web-e2e                 # web: Playwright + axe against rb serve --features
 cargo nextest run -p rb --features postgres,valkey --test e2e -E 'test(/postgres|valkey|on_test_backend/)'
 ```
 
-After any change: `cargo c && cargo lint && cargo t`. Before pushing: `scripts/check.sh`.
+After any change: `cargo c && cargo lint && cargo t`. Before pushing: `scripts/prepush.sh`.
 
 ## Unsafe boundaries
 
@@ -145,10 +145,11 @@ safe crates.
 - `crates/rb-client` — `HttpClient` (custom TCP+TLS connector, ALPN h2), `ws`, `loadgen`.
 - `crates/rb-tunnel` — TLS tunnel server/client: raw 1:1 and HTTP/2-multiplexed modes (`server.rs`, `client.rs`), target allowlist (`allow.rs`), stream path codec (`target.rs`), relay + idle timeout (`io.rs`).
 - `apps/rb` — CLI; one module per subcommand under `src/cmd/`.
+- `scripts/template/strip.py` — drops optional components (`--list`); their lines carry `strip:<component>` markers or are edits in `strip.py`, and the `strip` workflow fails on a leftover (docs/strip.md).
 - `crates/rb-web` — embeds `web/dist` (feature `web` on `apps/rb`); `rb_server::router_with_fallback` mounts it.
 - `web/` — TypeScript SPA (bun 1.4.5): `src/routes/` (TanStack file routes), `src/api/` (client behind
   an `ApiClient` interface; `gen/` is ts-rs output, never hand-edited), `src/components/ui/` (vendored
   shadcn, `-b radix`), `test/` (bun:test + fakes), `e2e/` (Playwright + axe against `rb serve`).
-- `scripts/check.sh` — the pre-push gate (tests: `scripts/check_test.sh`; hook: `make hooks`).
+- `scripts/prepush.sh` — the pre-push gate: CI's commands for what changed (hook: `make hooks`).
 - `fuzz/` — cargo-fuzz targets for the network parsers: own workspace, pinned nightly (docs/fuzzing.md).
 - `desktop/` — Rune app: `backend.rs` (network on a shared tokio runtime), `view.rs`, `main.rs` (state, actions, poll, tests).

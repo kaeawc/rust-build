@@ -192,15 +192,16 @@ async fn capability_table_is_listed_and_callable_over_http() {
 #[test]
 fn mcp_serves_the_capability_table_over_stdio() {
     use std::io::Write as _;
-    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_rb"))
-        .args(["mcp", "--log", "debug"])
-        .env_remove("DATABASE_URL")
-        .env_remove("VALKEY_URL")
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .expect("spawn rb mcp");
+    let mut child = rb_testkit::spawn_group(
+        std::process::Command::new(env!("CARGO_BIN_EXE_rb"))
+            .args(["mcp", "--log", "debug"])
+            .env_remove("DATABASE_URL")
+            .env_remove("VALKEY_URL")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped()),
+    )
+    .expect("spawn rb mcp");
     let input = [
         r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"e2e","version":"0"}}}"#,
         r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
@@ -208,7 +209,7 @@ fn mcp_serves_the_capability_table_over_stdio() {
         r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"users.create","arguments":{"name":"Hedy"}}}"#,
         r#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"users.list","arguments":{"pageSize":100}}}"#,
     ];
-    child.stdin.take().expect("stdin").write_all(format!("{}\n", input.join("\n")).as_bytes()).expect("write");
+    child.child().stdin.take().expect("stdin").write_all(format!("{}\n", input.join("\n")).as_bytes()).expect("write");
     let out = child.wait_with_output().expect("rb mcp exits at EOF");
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
 
@@ -358,16 +359,17 @@ fn walk_mcp(listed: &[&str], calls: &[(String, Call)]) -> Vec<Result<Value, (Str
         );
     }
     let input: String = lines.iter().map(|l| format!("{l}\n")).collect();
-    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_rb"))
-        .arg("mcp")
-        .env_remove("DATABASE_URL")
-        .env_remove("VALKEY_URL")
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .expect("spawn rb mcp");
-    child.stdin.take().expect("stdin").write_all(input.as_bytes()).expect("write");
+    let mut child = rb_testkit::spawn_group(
+        std::process::Command::new(env!("CARGO_BIN_EXE_rb"))
+            .arg("mcp")
+            .env_remove("DATABASE_URL")
+            .env_remove("VALKEY_URL")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped()),
+    )
+    .expect("spawn rb mcp");
+    child.child().stdin.take().expect("stdin").write_all(input.as_bytes()).expect("write");
     let out = child.wait_with_output().expect("rb mcp exits at EOF");
     assert!(out.status.success(), "rb mcp: {}", String::from_utf8_lossy(&out.stderr));
     let replies: Vec<Value> = String::from_utf8_lossy(&out.stdout).lines().filter_map(|l| serde_json::from_str(l).ok()).collect();
@@ -749,6 +751,7 @@ async fn migrate_fake_runs_without_a_database() {
     assert!(!bad.status.success(), "a non-numeric version is rejected");
 }
 
+// strip:tunnel begin
 /// A tunnel end running on an ephemeral port until `stop`.
 struct Running {
     addr: SocketAddr,
@@ -996,6 +999,7 @@ async fn sni_routes_pick_upstream_and_certificate_and_metrics_are_served() {
     ts.stop().await;
     srv.shutdown().await;
 }
+// strip:tunnel end
 
 // ---------------------------------------------------------------------------------------------
 // Data layer. Tests named `*_on_test_backend` run on the in-memory fakes by default and, when
@@ -1270,6 +1274,47 @@ fn rust_sources(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
         } else if path.extension().is_some_and(|e| e == "rs") && name != "build.rs" {
             out.push(path);
         }
+    }
+}
+
+/// One version per tool (ci/tools.txt): every tarball `scripts/cloud-env-setup.sh` downloads at
+/// the pinned version has a SHA-256 in ci/tools.sha256, so bumping a version without its hash fails
+/// here, not on someone's new VM.
+/// The web workflows' `BUN_VERSION` is the pinned bun too. strip:web
+#[test]
+fn tool_pins_agree_across_ci_and_the_setup_script() {
+    let tools = repo_file("ci/tools.txt");
+    let version = |tool: &str| {
+        tools
+            .lines()
+            .filter(|l| !l.starts_with('#'))
+            .find_map(|l| {
+                let mut f = l.split_whitespace();
+                (f.next() == Some(tool)).then(|| f.next().expect("a version").to_string())
+            })
+            .unwrap_or_else(|| panic!("ci/tools.txt: no {tool}"))
+    };
+    let sums = repo_file("ci/tools.sha256");
+    let names: Vec<&str> = sums.lines().filter_map(|l| l.split_whitespace().nth(1)).collect();
+    let (binstall, shellcheck) = (version("cargo-binstall"), version("shellcheck"));
+    let mut wants = Vec::new();
+    for arch in ["x86_64", "aarch64"] {
+        wants.push(format!("cargo-binstall-{binstall}-{arch}-unknown-linux-musl.tgz"));
+        wants.push(format!("shellcheck-v{shellcheck}.linux.{arch}.tar.xz"));
+    }
+    // strip:web begin
+    let bun = version("bun");
+    for wf in ["web.yml", "audit.yml", "release.yml"] {
+        let text = repo_file(&format!(".github/workflows/{wf}"));
+        let pinned: Vec<&str> = text.lines().filter_map(|l| l.trim().strip_prefix("BUN_VERSION:")).map(str::trim).collect();
+        assert_eq!(pinned, [bun.as_str()], "{wf}: BUN_VERSION vs ci/tools.txt");
+    }
+    for arch in ["x64", "aarch64"] {
+        wants.push(format!("bun-{bun}-linux-{arch}.zip"));
+    }
+    // strip:web end
+    for want in &wants {
+        assert!(names.contains(&want.as_str()), "ci/tools.sha256 has no {want}: add its SHA-256");
     }
 }
 
@@ -1794,7 +1839,7 @@ fn publish_allows_ignored_files_but_stops_on_uncommitted_changes() {
 fn set_version_rewrites_the_workspace_version_and_internal_pins() {
     let dir = scratch("set-version");
     write(&dir.join("Cargo.toml"), &repo_file("Cargo.toml"));
-    write(&dir.join("desktop/Cargo.toml"), &repo_file("desktop/Cargo.toml"));
+    write(&dir.join("desktop/Cargo.toml"), &repo_file("desktop/Cargo.toml")); // strip:desktop
     let run = |v: &str| {
         std::process::Command::new("bash").arg(script("set-version.sh")).arg(v).current_dir(&dir).output().expect("run set-version.sh")
     };
@@ -1808,8 +1853,10 @@ fn set_version_rewrites_the_workspace_version_and_internal_pins() {
     for pin in pins {
         assert!(pin.ends_with(", version = \"=1.2.3-rc.1\" }"), "pin not rewritten: {pin}");
     }
+    // strip:desktop begin
     let desktop = std::fs::read_to_string(dir.join("desktop/Cargo.toml")).expect("read desktop/Cargo.toml");
     assert!(desktop.contains("\nversion = \"1.2.3-rc.1\"\n"));
+    // strip:desktop end
 
     assert_eq!(run("1.2").status.code(), Some(2), "a malformed version is refused");
 }
@@ -1874,13 +1921,13 @@ fn release_script(dir: &std::path::Path, name: &str, args: &[&str], env: &[(&str
 #[cfg(unix)]
 const CHANGELOG: &str = "# Changelog\n\n## [Unreleased]\n\n### Fixed\n\n- the thing\n\n## [0.1.0] - 2026-01-01\n\n- first\n";
 
-/// A repository holding this checkout's Cargo.toml and desktop/Cargo.toml plus `changelog`, with
+/// A repository holding this checkout's Cargo.toml (and desktop/Cargo.toml) plus `changelog`, with
 /// one commit on `main`.
 #[cfg(unix)]
 fn release_repo(name: &str, changelog: &str) -> rb_testkit::Scratch {
     let dir = scratch(name);
     write(&dir.join("Cargo.toml"), &repo_file("Cargo.toml"));
-    write(&dir.join("desktop/Cargo.toml"), &repo_file("desktop/Cargo.toml"));
+    write(&dir.join("desktop/Cargo.toml"), &repo_file("desktop/Cargo.toml")); // strip:desktop
     write(&dir.join("CHANGELOG.md"), changelog);
     git(&dir, &["init", "-q"]);
     git(&dir, &["add", "-A"]);
@@ -1934,9 +1981,38 @@ fn agents_md_keeps_its_sections_and_size_budget() {
     );
     let map = agents.find("\n## Map\n").expect("a Map section");
     let (rules, map) = agents.split_at(map);
-    assert!(rules.len() <= 9_000, "AGENTS.md rules are {} bytes, over the 9,000 budget", rules.len());
-    assert!(map.len() <= 3_000, "AGENTS.md Map is {} bytes, over the 3,000 budget: one line per crate", map.len());
+    // Measured with the template's names: a renamed copy's longer prefix (rb_core -> acme_core) isn't
+    // growth, and the budget would otherwise depend on the name chosen in init.py.
+    let (rules_len, map_len) = (len_as_template(rules), len_as_template(map));
+    assert!(rules_len <= 9_000, "AGENTS.md rules are {rules_len} bytes (as the template), over the 9,000 budget");
+    assert!(map_len <= 3_000, "AGENTS.md Map is {map_len} bytes (as the template), over the 3,000 budget: one line per crate");
     assert!(!agents.contains("Push directly to `main`"), "branch and PR, never push to main");
+}
+
+/// `text`'s length in bytes with the names init.py gave this copy (`.template.toml`'s `name` and
+/// `bin`) counted as the template's `rb`; the plain length in the template itself.
+fn len_as_template(text: &str) -> usize {
+    let Ok(origin) = std::fs::read_to_string(repo_root().join(".template.toml")) else { return text.len() };
+    let field = |key: &str| {
+        origin.lines().find_map(|l| l.strip_prefix(&format!("{key} = \"")).and_then(|v| v.strip_suffix('"')).map(str::to_owned))
+    };
+    let (Some(name), Some(bin)) = (field("name"), field("bin")) else { return text.len() };
+    let upper = name.to_uppercase();
+    let prefixes = [format!("{name}-"), format!("{name}_"), format!("{upper}_")];
+    let extra = |word: &str| word.len().saturating_sub(2);
+    let growth: usize = text
+        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '-' || c == '_'))
+        .map(|token| {
+            if token == bin {
+                extra(&bin)
+            } else if prefixes.iter().any(|p| token.starts_with(p.as_str())) {
+                extra(&name)
+            } else {
+                0
+            }
+        })
+        .sum();
+    text.len().saturating_sub(growth)
 }
 
 /// The rows of the README table under `heading`: each row's first cell.
@@ -2146,15 +2222,18 @@ fn version_decides_release_skip_or_dry_run() {
     let (_, out, _) = pr("feature", &base);
     assert_eq!(mode(&out), "dry-run", "{out}");
 
-    // A prerelease version, and a desktop version that drifted.
+    // A prerelease version.
     release_script(&dir, "set-version.sh", &["1.0.0-rc.1"], &[]);
     let (_, out, _) = version(&[("EVENT", "workflow_dispatch")]);
     assert!(out.lines().any(|l| l == "prerelease=true"), "{out}");
+    // strip:desktop begin
+    // A desktop version that drifted.
     let desktop = std::fs::read_to_string(dir.join("desktop/Cargo.toml")).expect("read desktop");
     write(&dir.join("desktop/Cargo.toml"), &desktop.replace("1.0.0-rc.1", "1.0.0"));
     let (code, _, err) = version(&[("EVENT", "workflow_dispatch")]);
     assert_eq!(code, Some(1));
     assert!(err.contains("desktop/Cargo.toml version 1.0.0"), "{err}");
+    // strip:desktop end
 }
 
 /// A repo (`release_repo`) pushed to a local bare origin, and stand-ins for cargo and gh that
@@ -2205,7 +2284,7 @@ fn release_opens_a_pr_from_a_release_branch_and_never_tags() {
     assert_eq!(git(&origin, &["log", "-1", "--format=%s", &branch]), "Release v0.2.0");
     let toml = git(&origin, &["show", &format!("{branch}:Cargo.toml")]);
     assert!(toml.contains("[workspace.package]\nversion = \"0.2.0\"\n") && toml.contains("version = \"=0.2.0\""));
-    assert!(git(&origin, &["show", &format!("{branch}:desktop/Cargo.toml")]).contains("\nversion = \"0.2.0\"\n"));
+    assert!(git(&origin, &["show", &format!("{branch}:desktop/Cargo.toml")]).contains("\nversion = \"0.2.0\"\n")); // strip:desktop
     assert!(
         git(&origin, &["show", &format!("{branch}:CHANGELOG.md")])
             .contains("## [Unreleased]\n\n## [0.2.0] - 2026-12-11\n\n### Added\n\n- a new API\n\n### Fixed\n")
@@ -2277,4 +2356,54 @@ fn notes_cover_an_untagged_commit() {
     assert_eq!(code, Some(0), "{err}");
     assert!(out.starts_with("### Fixed\n\n- the thing\n\n## Changes since v0.1.0\n\n- fix the thing ("), "{out}");
     assert!(out.contains("https://github.com/o/r/releases/download/v0.2.0/"));
+}
+
+/// `scripts/leak-check.sh <cmd>` with its own temp dir, so the entries these checks plant never
+/// reach the real one and other tests' scratch dirs never count.
+#[cfg(target_os = "linux")]
+fn leak_check(tmp: &std::path::Path, script: &str) -> (Option<i32>, String) {
+    leak_check_in(tmp, tmp, script)
+}
+
+/// `leak_check` with `dirs` as the directory it searches and `tmp` as the command's `TMPDIR`.
+#[cfg(target_os = "linux")]
+fn leak_check_in(tmp: &std::path::Path, dirs: &std::path::Path, script: &str) -> (Option<i32>, String) {
+    let out = std::process::Command::new(repo_root().join("scripts/leak-check.sh"))
+        .args(["sh", "-c", script])
+        .env("TMPDIR", tmp)
+        .env("LEAK_CHECK_DIRS", dirs)
+        .stdin(std::process::Stdio::null())
+        .output()
+        .expect("run leak-check.sh");
+    (out.status.code(), String::from_utf8_lossy(&out.stderr).into_owned())
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn leak_check_fails_a_run_that_leaves_a_dir_or_a_process() {
+    let tmp = scratch("leak-check");
+    let (code, err) = leak_check(&tmp, "mkdir \"$TMPDIR/rb-test-made-and-removed\"; rmdir \"$TMPDIR/rb-test-made-and-removed\"");
+    assert_eq!(code, Some(0), "{err}");
+
+    let (code, err) = leak_check(&tmp, "exit 7");
+    assert_eq!(code, Some(7), "the command's own failure wins: {err}");
+
+    let (code, err) = leak_check(&tmp, "mkdir \"$TMPDIR/rb-test-left-behind\" \"$TMPDIR/other\"");
+    assert_eq!(code, Some(3), "{err}");
+    assert!(err.contains("rb-test-left-behind") && !err.contains("other"), "only `rb-test-` entries count: {err}");
+
+    // A directory given as a symlink is searched too: macOS's /tmp is one (-> private/tmp).
+    let real = tmp.join("real");
+    let link = tmp.join("link");
+    std::fs::create_dir(&real).expect("mkdir real");
+    std::os::unix::fs::symlink(&real, &link).expect("symlink");
+    let (code, err) = leak_check_in(&real, &link, "mkdir \"$TMPDIR/rb-test-behind-a-link\"");
+    assert_eq!(code, Some(3), "{err}");
+    assert!(err.contains("rb-test-behind-a-link"), "{err}");
+
+    // The bug behind #69: a shell stopped by pid orphans its child, which let go of the output,
+    // so nextest's leak-timeout can't see it. The sweep lists the `sleep` and kills it.
+    let (code, err) = leak_check(&tmp, "sleep 600 >/dev/null 2>&1 & exit 0");
+    assert_eq!(code, Some(3), "{err}");
+    assert!(err.contains("sleep 600"), "{err}");
 }

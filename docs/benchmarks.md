@@ -27,6 +27,8 @@ What you wait for between saving a file and seeing the result.
 | B3 | `cargo t` (every test, nextest) after a one-line edit in `rb-core` | 2.73 s | 5 (2.45–2.83 s) | 2026-12-10 | `cloud-4` | as B2, timing `'cargo t --no-fail-fast'` |
 | B4 | CI wall time, push to `main` (jobs run in parallel) | 52 s | 3 (44–99 s) | 2026-12-10 | `gha` | `gh api "repos/kaeawc/rust-build/actions/runs/<id>"`: `updated_at − run_started_at` for the last 3 green `main` runs of `ci.yml` |
 | B5 | CI job times: `fmt` · `deny` · `lint` · `test` · `build` | 14 · 15 · 22 · 32 · 47 s | 3 (fmt 13–16, deny 14–16, lint 20–31, test 24–94, build 42–52 s) | 2026-12-10 | `gha` | `gh api "repos/kaeawc/rust-build/actions/runs/<id>/jobs"`: `completed_at − started_at` per job, same 3 runs as B4 |
+| B6 | Desktop: clean `cargo test --no-run` (dependencies already downloaded), before → after `[profile.test.package."*"] opt-level = 0` | 264.2 s → 75.4 s wall; 966 → 245 CPU-s (user + sys) | 3 each, interleaved (before 260.2–265.6 s, 961–975 CPU-s; after 74.8–78.3 s, 230–245 CPU-s) | 2026-12-12 | `cloud-4` | in `desktop/`, with `libxkbcommon-dev libwayland-dev` installed and `CARGO_INCREMENTAL=0`, per manifest: `cargo clean -q && time cargo test --no-run -q` (bash `time`: real, user + sys) |
+| B7 | Desktop: `cargo test` after B6's build (5 headless view and backend tests), before → after | 0.27 s → 0.43 s | 3 each (before 0.26–0.28 s; after 0.42–0.45 s) | 2026-12-12 | `cloud-4` | as B6, then `time cargo test -q` |
 | B8 | `cargo test --workspace --no-run` after a one-line edit in `rb-core`: dev `codegen-units = 16` (now the default) against cargo's default (256 units for our incremental crates, 16 for dependencies) | 1.81 s (cargo's default: 4.04 s) | 15 each, 5 rounds alternated (16: 1.03–4.10 s; default: 1.99–8.78 s); 16 units had the lower median in every round; load 57–66 on 16 CPUs | 2026-12-12 | `m3max-busy` | on `2588060` (before the change): `CARGO_BUILD_JOBS=16 scripts/bench-variants.sh -r 5 -n 3 -p 'echo "// b $RANDOM" >> crates/rb-core/src/lib.rs' -c 'git checkout -q -- crates/rb-core/src/lib.rs' -- 'cargo test --workspace --no-run -q' -- RB_DEFAULT=1 CARGO_PROFILE_DEV_CODEGEN_UNITS=16` (`RB_DEFAULT=1` sets nothing) |
 | B9 | Every test binary rebuilt after touching `rb-core` (all features), by linker: rust-lld (the x86_64 Linux default) · mold 2.30 | 3.26 · 3.48 s | 5 each, interleaved (3.07–3.43 · 3.24–4.53 s) | 2026-12-12 | `cloud-4` | `touch crates/rb-core/src/lib.rs && cargo test --workspace --all-features --no-run -q`, mold with `RUSTFLAGS='-C link-arg=-fuse-ld=mold'`, each in its own warm target dir |
 
@@ -39,6 +41,7 @@ What you wait for between saving a file and seeing the result.
 | S3 | Root `target/` after S2, then building every test (what `cargo t` adds) | 1.19 GB (470 MB `incremental/`) | 1 (a size, not a timing) | 2026-12-11 | `cloud-4` | as S2, then `cargo nextest run --no-run` |
 | S4 | Root `target/` after S3, then a release `rb` | 1.71 GB (609 MB `incremental/`) | 1 (a size, not a timing) | 2026-12-11 | `cloud-4` | as S3, then `cargo build --release -p rb` |
 | S5 | `desktop/target/` of the same worktree after `cargo check --all-targets` | 626 MB | 1 (a size, not a timing) | 2026-12-11 | `cloud-4` | in `<dir>/desktop`: `cargo check --all-targets && du -sb target` |
+| S6 | Root `target/` of a fresh clone after `scripts/check.sh` in low-disk mode (fmt, clippy, deny, every test built and run; 2 build jobs) | 629 MB (no `incremental/`) | 1 (a size, not a timing) | 2026-12-12 | `cloud-4` | `RB_LOW_DISK=1 RB_LOW_DISK_MEM_KB=4194304 scripts/check.sh && du -sb target` |
 
 ## Runtime
 
@@ -114,7 +117,7 @@ Throwaway prototypes in `tools/ci-spikes` (its own workspace, not built by CI): 
 ## Where an operation's time goes
 
 `scripts/profile-op.sh` ([how it works](development.md#where-an-operations-time-goes)): one release
-`rb serve` with line tables, seeded with `-u` users; per operation, 200 timed calls over one
+`rb serve` (named frames from its symbols; release strips line tables), seeded with `-u` users; per operation, 200 timed calls over one
 keep-alive connection from a Python client (the client's time is included, the same for every
 operation), then 2 s of `perf record` on the server while the operation runs back to back. Shares
 are of on-CPU samples, by the first categorized frame from the leaf; the four largest are listed.

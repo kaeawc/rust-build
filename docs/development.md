@@ -176,8 +176,8 @@ scripts/profile-op.sh -u 500000 -t 5 users-deep     # -t: the 5 frames behind ea
 
 For each operation the script:
 
-1. Builds a release `rb` with line tables (in `target/profiling`, so your normal release build
-   isn't touched).
+1. Builds the release `rb`. perf names frames from its symbols; the release profile strips line
+   tables (`strip = "debuginfo"`), so a frame is a function, not a line.
 2. Starts one `rb serve` and seeds it with `-u` users. This is the large-state fixture.
 3. Makes 1 warm-up call and `-n` timed calls (default 200) over one keep-alive connection from a
    Python client, and prints the median, the p90 and the load average. The client's own time is in
@@ -198,7 +198,14 @@ What it can't see:
   above the CPU the samples account for, look for waits.
 - `users-page` is served from the users cache after its first call (30 s TTL). A tight loop of one
   URL measures the cache. `users-deep` uses a different cursor on every call, so every call misses
-  and reaches the store.
+  and reaches the store. There are only `-u`/2 cursors, though: with a small `-u` or a long `-s`
+  the loop reuses them and hits the cache, and the script warns when it does.
+- `users-deep`'s timed calls page from the end of the list, but its profiling loop starts about
+  three quarters of the way in, past the cursors the timed calls used. A cost that grows with depth
+  is a little smaller in the profile than in the timing: the "before" store shares in O3 and O5
+  understate it.
+- A failed `perf record` stops the script with perf's message. The usual cause is
+  `perf_event_paranoid` above 2.
 
 It needs Linux, `perf` and `perf_event_paranoid` ≤ 2. On Ubuntu, install `linux-tools-generic`.
 On a cloud VM, `/usr/bin/perf` refuses the kernel; the script then uses the versioned binary under
@@ -321,3 +328,76 @@ If a fast path is ever added, keep it from drifting from the clap definition:
   being ignored.
 - A test parses each accepted form both ways and compares every field.
 - Add a before/after row from `scripts/cli-start.sh`.
+
+## Cloud agents and fresh VMs
+
+A fresh VM, container or cloud agent starts with no Rust toolchain. `scripts/cloud-env-setup.sh`
+installs everything a session needs, and the versions match CI's:
+
+- the system libraries: a C compiler for ring, `git`, `curl`, and `--desktop` adds Rune's
+  Wayland libraries;
+- the toolchain from `rust-toolchain.toml`;
+- every tool in `ci/tools.txt`, the file CI's install steps read:
+  - nextest, deny, llvm-cov, typos, zizmor and the rest, through `cargo binstall`;
+  - shellcheck, bun and cargo-binstall itself, as release tarballs checked against
+    `ci/tools.sha256`;
+  - actionlint, from its PyPI wheel, as CI installs it.
+
+It then warms the caches with `cargo fetch`, `cargo check --all-targets` and
+`cargo nextest run --no-run`, so the first `cargo c` and `cargo t` don't start cold.
+
+```bash
+scripts/cloud-env-setup.sh            # everything, then warm the caches
+scripts/cloud-env-setup.sh --plan     # what it would install, at which versions
+scripts/cloud-env-setup.sh --no-warm  # tools only
+```
+
+It's safe to re-run: a tool already at its pinned version is skipped. A step that fails, such as
+an unreachable host, prints a warning, and the rest still run. The summary names what failed,
+and the script exits 0 so that a setup hook still boots; `--strict` exits 1 instead.
+
+- **Cloud agents.** Paste `scripts/cloud-env-setup.sh` into the environment's setup script. It
+  runs from the checkout's root. You can also build a VM snapshot after one run, so later
+  sessions start warm.
+- **Codespaces and VS Code.** `.devcontainer/devcontainer.json` runs the same script on create.
+- **Bumping a tool.** Change its line in `ci/tools.txt`. For a tool the script downloads as a
+  tarball (cargo-binstall, shellcheck, bun), also add the new tarball's SHA-256 to
+  `ci/tools.sha256`, for both x86_64 and aarch64. Bun's release publishes its sums in
+  `SHASUMS256.txt`. The e2e test `tool_pins_agree_across_ci_and_the_setup_script` fails when a
+  hash is missing, or when the workflows' `BUN_VERSION` differs from `ci/tools.txt`.
+
+## Small VMs: low-disk mode
+
+A small VM or cloud agent (4 vCPU, 4 GiB of RAM, 10 GB of disk) can run out of disk or memory
+under the default `dev` profile: incremental output is 470 MB of the 1.19 GB a test build leaves
+in `target/` ([S3](benchmarks.md#sizes)), and every parallel rustc or linker takes its own
+memory. Low-disk mode builds without incremental output or debuginfo, runs fewer jobs, and checks
+free disk before a build starts. After every gate, `target/` holds 629 MB in the mode
+([S6](benchmarks.md#sizes)).
+
+Switch it on with `RB_LOW_DISK=1`. Without the variable, `scripts/low-disk.sh` switches it on by
+itself when the disk holding `target/` has less than 20 GB free (`RB_LOW_DISK_FREE_GB`) or the
+host has less than 8 GB of RAM (`RB_LOW_DISK_RAM_GB`); `RB_LOW_DISK=0` keeps it off. In the mode:
+
+- `CARGO_INCREMENTAL=0` and `CARGO_PROFILE_DEV_DEBUG=0`: no `incremental/` and no debuginfo;
+- `CARGO_BUILD_JOBS`: one job per 1.5 GiB of RAM, at most the CPU count (2 on a 4 GiB VM); a
+  value you set wins;
+- before building, `target/*/incremental` and the output of other target triples (what
+  `scripts/cross-clippy.sh` leaves) are deleted;
+- a preflight fails with "N GB free, need M" before a build instead of an ENOSPC mid-link. It
+  needs 3 GB in the mode and 6 GB otherwise; set `RB_MIN_FREE_GB` to change that.
+
+```bash
+scripts/check.sh                       # fmt check, clippy, deny, tests, in the mode when it applies
+scripts/check.sh --no-test             # without the tests
+scripts/low-disk.sh status             # whether the mode is on, and why
+eval "$(scripts/low-disk.sh env)"      # the mode's variables in this shell, for plain cargo
+scripts/low-disk.sh preflight [GB]     # just the free-disk check
+scripts/low-disk.sh prune              # just the pruning
+```
+
+`scripts/cloud-env-setup.sh` switches the mode on for the VM it sets up when it applies: it
+exports `RB_LOW_DISK=1` from `~/.profile` and `~/.bashrc`, and writes the settings to
+`$CARGO_HOME/config.toml`, so a plain `cargo t` in a later session gets them too (it leaves a
+config file it didn't write alone and prints the lines to add). Incremental builds are what make
+an edit-rebuild loop fast, so on a machine with room, leave the mode off.
