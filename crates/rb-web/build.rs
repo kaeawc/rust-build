@@ -9,9 +9,12 @@ use std::path::PathBuf;
 fn main() {
     let manifest = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
     let candidates = [manifest.join("../../web/dist"), manifest.join("dist")];
-    for dist in &candidates {
-        // A directory: Cargo rescans it recursively, so rebuilding the UI re-embeds it.
-        println!("cargo:rerun-if-changed={}", dist.display());
+    // A directory: Cargo rescans it recursively, so rebuilding the UI re-embeds it.
+    println!("cargo:rerun-if-changed={}", candidates[0].display());
+    // Cargo treats a missing path as always changed. The crate's own `dist/` exists only while
+    // packaging, so naming it in a checkout would rebuild this crate on every command.
+    if candidates[1].is_dir() {
+        println!("cargo:rerun-if-changed={}", candidates[1].display());
     }
     let dir = if let Some(dist) = candidates.iter().find(|d| d.join("index.html").is_file()) {
         dist.canonicalize().expect("canonical web UI dir")
