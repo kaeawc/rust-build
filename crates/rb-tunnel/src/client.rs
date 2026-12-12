@@ -160,7 +160,6 @@ impl Connector {
             drop(session);
             match self.connect_stream(&mut sender, target.as_ref()).await {
                 Ok(s) => return Ok((s, true)),
-                Err(StreamError::Refused(e)) => return Err(e),
                 Err(StreamError::Connection(e)) if attempt == 0 => {
                     tracing::debug!(error = %e, "multiplexed connection failed; reconnecting");
                     let mut session = self.session.lock().await;
@@ -168,7 +167,7 @@ impl Connector {
                         *session = Session::Unknown;
                     }
                 }
-                Err(StreamError::Connection(e)) => return Err(e),
+                Err(StreamError::Refused(e) | StreamError::Connection(e)) => return Err(e),
             }
         }
         Err("unreachable: retry loop exhausted".into())

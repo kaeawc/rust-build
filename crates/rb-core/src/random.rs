@@ -51,21 +51,29 @@ impl Random for Pcg32 {
     fn next_u32(&mut self) -> u32 {
         let old = self.state;
         self.state = old.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(self.inc);
+        // PCG-XSH-RR: the output is the low 32 bits of the xorshift, by definition.
+        #[expect(clippy::cast_possible_truncation, reason = "PCG keeps the low 32 bits")]
         let xorshifted = (((old >> 18) ^ old) >> 27) as u32;
-        let rot = (old >> 59) as u32;
+        let rot = u32::try_from(old >> 59).expect("5 bits");
         xorshifted.rotate_right(rot)
     }
 }
 
+/// A uniform index in `[0, len)`.
+fn below_len(r: &mut impl Random, len: usize) -> usize {
+    let n = r.below(len as u64);
+    usize::try_from(n).expect("below(len) < len, which fits in usize")
+}
+
 /// Picks one element uniformly.
 pub fn pick<'a, T>(r: &mut impl Random, items: &'a [T]) -> Option<&'a T> {
-    if items.is_empty() { None } else { items.get(r.below(items.len() as u64) as usize) }
+    if items.is_empty() { None } else { items.get(below_len(r, items.len())) }
 }
 
 /// Fisher–Yates shuffle in place.
 pub fn shuffle<T>(r: &mut impl Random, items: &mut [T]) {
     for i in (1..items.len()).rev() {
-        let j = r.below(i as u64 + 1) as usize;
+        let j = below_len(r, i + 1);
         items.swap(i, j);
     }
 }

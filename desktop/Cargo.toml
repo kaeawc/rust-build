@@ -4,7 +4,7 @@ description = "Rune desktop control panel for rust-build: health, traffic, load 
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.99"
-license = "MIT"
+license = "MIT OR Apache-2.0"
 publish = false
 
 # A workspace of its own: Rune is a ~170 MB git dependency with a GPU stack. Keeping it out of the
