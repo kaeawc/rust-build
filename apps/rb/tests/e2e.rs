@@ -647,6 +647,64 @@ fn no_compile_time_manifest_dir_outside_build_scripts() {
     assert!(hits.is_empty(), "read CARGO_MANIFEST_DIR at run time (std::env::var_os), not with env!: {hits:?}");
 }
 
+/// Lines in `source` (at `depth` directories below its crate root) whose `include_str!` or
+/// `include_bytes!` path climbs out of the crate. `cargo package` leaves such files out, so the
+/// crate can't be published (README "Releases → crates.io").
+fn includes_outside_crate(source: &str, depth: usize) -> Vec<usize> {
+    let mut hits = Vec::new();
+    for (i, line) in source.lines().enumerate() {
+        for mac in ["include_str!(", "include_bytes!("] {
+            let Some(path) = line.split(mac).nth(1).and_then(|r| r.split('"').nth(1)) else { continue };
+            let mut level = depth as isize;
+            for part in path.split('/') {
+                match part {
+                    ".." => level -= 1,
+                    "" | "." => {}
+                    _ => level += 1,
+                }
+                if level < 0 {
+                    hits.push(i + 1);
+                    break;
+                }
+            }
+        }
+    }
+    hits
+}
+
+#[test]
+fn no_crate_embeds_files_from_outside_its_directory() {
+    let root = repo_root();
+    let mut hits = Vec::new();
+    let mut crates = 0;
+    for group in ["apps", "crates"] {
+        for entry in std::fs::read_dir(root.join(group)).expect("read crate dir").flatten() {
+            let krate = entry.path();
+            if !krate.join("Cargo.toml").is_file() {
+                continue;
+            }
+            crates += 1;
+            let mut files = Vec::new();
+            rust_sources(&krate.join("src"), &mut files);
+            for f in files {
+                let depth = f.parent().and_then(|p| p.strip_prefix(&krate).ok()).map_or(0, |p| p.components().count());
+                let src = std::fs::read_to_string(&f).unwrap_or_default();
+                hits.extend(includes_outside_crate(&src, depth).into_iter().map(|n| format!("{}:{n}", f.display())));
+            }
+        }
+    }
+    assert!(crates > 5, "found only {crates} crates");
+    assert!(hits.is_empty(), "embed files from inside the crate so it packages for crates.io: {hits:?}");
+}
+
+#[test]
+fn include_outside_crate_is_found() {
+    let src = "let a = include_str!(\"../sql/x.sql\");\nlet b = include_bytes!(concat!(\"../../../sql/\", $f));\n";
+    assert_eq!(includes_outside_crate(src, 1), vec![2]);
+    assert_eq!(includes_outside_crate(src, 0), vec![1, 2]);
+    assert!(includes_outside_crate("include_str!(concat!(\"../migrations/\", $file))", 1).is_empty());
+}
+
 #[test]
 fn baked_manifest_dir_is_found() {
     let src = concat!("let a = 1;\nlet p = env!(", "\"CARGO_MANIFEST_DIR\");\n");

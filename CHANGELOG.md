@@ -22,3 +22,5 @@ release's heading.
 - The release PR runs the whole release build as a dry run (every target built, packaged and
   smoke-tested from its archive), so a broken target fails before the merge, not after the tag.
   Other PRs that touch only `Cargo.toml` skip the release workflow in seconds.
+- `rb-db`'s migrations moved from `sql/migrations` to `crates/rb-db/migrations`, inside the crate,
+  so `rb-db` can be packaged for crates.io.

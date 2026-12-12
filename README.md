@@ -273,9 +273,11 @@ What a crate needs before it can opt in:
 
 - Every internal crate it depends on is publishable too (crates.io needs them all).
 - No git dependencies (crates.io rejects them).
-- Nothing read from outside the crate directory: `rb-db` (`sql/migrations`) and `rb-web`
-  (`web/dist`) can't be published as they are. Tests that read outside it go in `exclude`, as
-  `apps/rb` does with `tests/`.
+- Nothing embedded from outside the crate directory (`rb-db` keeps its migrations in
+  `crates/rb-db/migrations` for this; an e2e test fails on an `include_str!` that climbs out).
+  Tests that read outside it go in `exclude`, as `apps/rb` does with `tests/`. `rb-web` packages,
+  but its build script embeds `web/dist` only from a checkout, so a published `rb-web` serves
+  "web UI not built".
 
 **One-time setup, before the first release that publishes a crate:**
 
