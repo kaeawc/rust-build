@@ -78,8 +78,11 @@ with a SHA-256 check, its version in `ci/tools.txt`.
 
 `scripts/lint.sh` (`make lint-scripts`, CI job `scripts`): actionlint (with shellcheck over every
 `run:` block), shellcheck over `*.sh`, typos in US English (`_typos.toml`), zizmor at medium and
-above (offline: the online audits can't read private action repositories), and the scripts' own
-`*.test.sh`. Locally a missing tool is skipped; CI passes `--require`.
+above (offline: the online audits can't read private action repositories), relative links in every
+tracked `*.md` (`scripts/ci/links.py`: the file exists and the `#anchor` is a heading there; no
+fetching, so a flaky site can't fail a PR), and the scripts' own `*.test.sh`. Locally a missing
+tool is skipped; CI passes `--require`. Not adopted: shfmt (a style-only rewrite of every script)
+and yamllint (actionlint already parses every workflow).
 
 
 ## Running the dependency tools locally
