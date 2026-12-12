@@ -18,7 +18,7 @@ not_rust() {
     docs/benchmarks.md | README.md | AGENTS.md) return 1 ;;
     docs/* | web/* | .claude/* | .github/ISSUE_TEMPLATE/* | changelog.d/*) return 0 ;;
     .github/workflows/web.yml | .github/workflows/desktop.yml | .github/workflows/miri.yml) return 0 ;;
-    .github/workflows/ci-tick.yml | .github/workflows/app-broker.yml) return 0 ;;
+    .github/workflows/ci-tick.yml | .github/workflows/app-broker.yml | .github/workflows/audit.yml) return 0 ;;
     .github/workflows/interaction-limits.yml | .github/dependabot.yml | .github/CODEOWNERS) return 0 ;;
     _typos.toml | .shellcheckrc | .editorconfig) return 0 ;;
     .github/*.md | LICENSE* | *.md) [[ "$1" != */* || "$1" == .github/* ]] ;;

@@ -8,6 +8,12 @@ release's heading.
 
 ### Added
 
+- Daily `Audit` workflow: RustSec advisories against the root and desktop lockfiles and
+  `bun audit` for web/, reported in one issue that closes itself when clean.
+- Dependabot covers web/ (bun), desktop/ (cargo) and `rust-toolchain.toml`, each with an explicit
+  cooldown.
+- CONTRIBUTING.md, issue forms (bug, feature; security reports go to SECURITY.md) and a PR
+  template.
 - `scripts/lint.sh` (`make lint-scripts`, CI job `scripts`): actionlint, shellcheck, typos
   (US English) and zizmor over workflows, scripts and docs.
 - `rb mcp`: an MCP server over stdio with one tool per capability-table method. Tool annotations

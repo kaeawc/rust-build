@@ -5,7 +5,7 @@
 #
 #   scripts/lint.sh [--require] [actionlint|shellcheck|typos|zizmor|scripts]...
 set -uo pipefail
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/.." || exit 1
 
 require=false
 if [[ "${1:-}" == --require ]]; then
