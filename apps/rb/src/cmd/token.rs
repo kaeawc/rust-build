@@ -1,7 +1,7 @@
 use rb_tokens::{Hmac256, StandardClaims};
 
 #[derive(clap::Subcommand)]
-pub enum Command {
+pub(crate) enum Command {
     /// Print a signed token.
     Issue {
         #[arg(long)]
@@ -20,7 +20,7 @@ pub enum Command {
     },
 }
 
-pub fn run(c: Command) -> anyhow::Result<()> {
+pub(crate) fn run(c: Command) -> anyhow::Result<()> {
     match c {
         Command::Issue { sub, ttl, secret } => {
             let s = Hmac256::new(secret.as_bytes());

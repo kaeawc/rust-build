@@ -1,5 +1,6 @@
 //! End-to-end: real server on an ephemeral port, real client, real TLS. One test binary for the
 //! whole suite (each `tests/*.rs` file links its own binary, so they're kept together).
+#![expect(clippy::disallowed_methods, reason = "end-to-end tests drive the built binary and the scripts as child processes")]
 
 use rb_client::{ClientOptions, HttpClient};
 use rb_core::paginator::Page;
@@ -63,9 +64,9 @@ async fn plaintext_api_h1_and_h2c() {
 
     let health = h1.get(&srv.url("http", "/healthz")).await.expect("healthz");
     assert_eq!(health.status, 200);
-    assert_eq!(health.headers.get("cache-control").map(|v| v.as_bytes()), Some(&b"no-store"[..]));
+    assert_eq!(health.headers.get("cache-control").map(http::HeaderValue::as_bytes), Some(&b"no-store"[..]));
     assert!(health.headers.contains_key("x-request-id"));
-    assert_eq!(health.headers.get("x-content-type-options").map(|v| v.as_bytes()), Some(&b"nosniff"[..]));
+    assert_eq!(health.headers.get("x-content-type-options").map(http::HeaderValue::as_bytes), Some(&b"nosniff"[..]));
 
     let info: Value = h1.get_json(&srv.url("http", "/api/info")).await.expect("info");
     assert_eq!(info["httpVersion"], "HTTP/1.1");
@@ -77,12 +78,12 @@ async fn plaintext_api_h1_and_h2c() {
 
     // Pagination + caching + invalidation.
     let first = h1.get(&srv.url("http", "/api/users?pageSize=2")).await.expect("users");
-    assert_eq!(first.headers.get("x-cache").map(|v| v.as_bytes()), Some(&b"miss"[..]));
+    assert_eq!(first.headers.get("x-cache").map(http::HeaderValue::as_bytes), Some(&b"miss"[..]));
     let page: Page<User> = first.json().expect("page");
     assert_eq!(page.items.iter().map(|u| u.id).collect::<Vec<_>>(), vec![1, 2]);
     assert!(page.has_more);
     let again = h1.get(&srv.url("http", "/api/users?pageSize=2")).await.expect("users");
-    assert_eq!(again.headers.get("x-cache").map(|v| v.as_bytes()), Some(&b"hit"[..]));
+    assert_eq!(again.headers.get("x-cache").map(http::HeaderValue::as_bytes), Some(&b"hit"[..]));
     let cursor = page.next_cursor.expect("cursor");
     let next: Page<User> = h1.get_json(&srv.url("http", &format!("/api/users?pageSize=10&cursor={cursor}"))).await.expect("next");
     assert_eq!(next.items.first().map(|u| u.id), Some(3));
@@ -91,7 +92,7 @@ async fn plaintext_api_h1_and_h2c() {
     let created: User = h1.post_json(&srv.url("http", "/api/users"), &serde_json::json!({"name": "Margaret"})).await.expect("create");
     assert_eq!(created.id, 6);
     let after = h1.get(&srv.url("http", "/api/users?pageSize=2")).await.expect("users");
-    assert_eq!(after.headers.get("x-cache").map(|v| v.as_bytes()), Some(&b"miss"[..]), "create invalidated the cache");
+    assert_eq!(after.headers.get("x-cache").map(http::HeaderValue::as_bytes), Some(&b"miss"[..]), "create invalidated the cache");
 
     let bad = h1.post_json::<_, Value>(&srv.url("http", "/api/users"), &serde_json::json!({"name": " "})).await;
     assert!(matches!(bad, Err(rb_client::Error::Status { status: 400, .. })));
@@ -268,19 +269,17 @@ fn walk_plan(listed: &[Value], fixtures: &Value) -> Vec<(String, Result<Call, St
         .iter()
         .filter_map(|m| m["name"].as_str().map(|name| (name, m)))
         .map(|(name, m)| {
-            let plan = match fixtures["methods"].get(name) {
-                Some(f) => Ok(Call {
+            let plan = if let Some(f) = fixtures["methods"].get(name) {
+                Ok(Call {
                     params: f.get("params").cloned().unwrap_or_else(|| serde_json::json!({})),
                     expect: f["expect"].as_str().map(str::to_owned),
-                }),
-                None => {
-                    let required: Vec<&str> =
-                        m["inputSchema"]["required"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
-                    if required.is_empty() {
-                        Ok(Call { params: serde_json::json!({}), expect: None })
-                    } else {
-                        Err(format!("no fixture; requires {}", required.join(", ")))
-                    }
+                })
+            } else {
+                let required: Vec<&str> = m["inputSchema"]["required"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+                if required.is_empty() {
+                    Ok(Call { params: serde_json::json!({}), expect: None })
+                } else {
+                    Err(format!("no fixture; requires {}", required.join(", ")))
                 }
             };
             (name.to_owned(), plan)
@@ -604,7 +603,7 @@ async fn fallback_router_serves_unmatched_paths_but_api_keeps_json_404s() {
         assert_eq!((r.status.as_u16(), &r.body[..]), (200, &b"<html>spa</html>"[..]), "{path}");
         // The server's layers wrap the fallback too.
         assert!(r.headers.contains_key("x-request-id"), "{path}");
-        assert_eq!(r.headers.get("x-frame-options").map(|v| v.as_bytes()), Some(&b"DENY"[..]));
+        assert_eq!(r.headers.get("x-frame-options").map(http::HeaderValue::as_bytes), Some(&b"DENY"[..]));
     }
     for path in ["/api/nope", "/api/users/1/missing"] {
         let r = c.get(&format!("http://{addr}{path}")).await.expect("api 404");
@@ -690,7 +689,7 @@ async fn admin_commands_against_a_live_server() {
     let url = srv.url("http", "");
     let admin = |rest: &[&str]| {
         let mut args: Vec<String> = ["admin", "--url", &url].map(String::from).to_vec();
-        args.extend(rest.iter().map(|s| s.to_string()));
+        args.extend(rest.iter().map(ToString::to_string));
         rb_cli(args)
     };
 
@@ -731,7 +730,7 @@ async fn admin_commands_against_a_live_server() {
 /// `rb migrate --fake` needs no database: the CI smoke for the migrate command.
 #[tokio::test]
 async fn migrate_fake_runs_without_a_database() {
-    let migrate = |rest: &[&str]| rb_cli(["migrate", "--fake"].iter().chain(rest).map(|s| s.to_string()).collect());
+    let migrate = |rest: &[&str]| rb_cli(["migrate", "--fake"].iter().chain(rest).map(ToString::to_string).collect());
     let embedded = rb_db::migrate::MIGRATIONS;
     let last = embedded.last().expect("migrations").version;
 
@@ -803,7 +802,7 @@ async fn tunnel_client(mut opts: rb_tunnel::ClientOptions) -> Running {
 /// A self-signed CA-less identity, the server config (optionally requiring that same certificate
 /// from clients: mTLS) and client TLS options (presenting it when `mtls`).
 fn tunnel_tls(names: &[&str], mtls: bool) -> (Arc<rb_tls::rustls::ServerConfig>, rb_tls::ClientOptions) {
-    let ss = rb_tls::self_signed(&names.iter().map(|n| n.to_string()).collect::<Vec<_>>()).expect("cert");
+    let ss = rb_tls::self_signed(&names.iter().map(std::string::ToString::to_string).collect::<Vec<_>>()).expect("cert");
     let server = if mtls {
         rb_tls::server_config_mtls(ss.identity.clone(), &ss.identity.certs, &[]).expect("cfg")
     } else {
@@ -860,7 +859,7 @@ async fn http_through_a_tls_tunnel_in_raw_and_multiplexed_modes_with_mtls() {
             assert_eq!(resp.expect("through tunnel").status, 200, "{mode:?}");
         }
         let mut ws = rb_client::ws::connect(&format!("ws://{local}/ws"), rb_tls::ClientOptions::default()).await.expect("ws via tunnel");
-        assert_eq!(rb_client::ws::round_trip(&mut ws, "tunnelled").await.expect("echo").0, "tunnelled");
+        assert_eq!(rb_client::ws::round_trip(&mut ws, "tunneled").await.expect("echo").0, "tunneled");
         let _ = ws.close(None).await;
         drop(ws);
         tc.settle().await;
@@ -999,8 +998,11 @@ async fn sni_routes_pick_upstream_and_certificate_and_metrics_are_served() {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Postgres 17 / Valkey 8 (features `postgres` / `valkey`). Each test skips unless its
-// `RB_TEST_*` variable points at a server; CI's `integration` job sets them all.
+// Data layer. Tests named `*_on_test_backend` run on the in-memory fakes by default and, when
+// `RB_TEST_DATABASE_URL` is set (feature `postgres`), on a throwaway database of their own
+// (`rb_db::testdb`); CI's `integration` job runs them on every supported Postgres major. A test
+// that passes on the fake but fails on Postgres is a bug in the test, the code or the fake.
+// The remaining Postgres/Valkey tests skip unless their `RB_TEST_*` variable is set.
 // ---------------------------------------------------------------------------------------------
 
 #[cfg(any(feature = "postgres", feature = "valkey"))]
@@ -1012,33 +1014,65 @@ fn test_env(var: &str) -> Option<String> {
     v
 }
 
-/// Migrations up → down → up, then `PgUserStore` on the migrated schema. One test, because
-/// migrating down drops the tables any concurrent test would use.
 #[cfg(feature = "postgres")]
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn postgres_migrations_round_trip_and_user_store() {
-    use rb_db::migrate::{MIGRATIONS, Migrator};
-    use rb_server::{NewUser, PgUserStore, UserStore};
+type TestDb = rb_db::testdb::TestDatabase;
+#[cfg(not(feature = "postgres"))]
+type TestDb = std::convert::Infallible;
 
-    let Some(url) = test_env("RB_TEST_DATABASE_URL") else { return };
-    let pool = rb_db::pg::pool(&url, 4).expect("pool");
-    let m = rb_db::pg::PgMigrator::new(pool.clone());
-    let users_table = async || -> bool {
-        let c = pool.get().await.expect("conn");
-        let row = c.query_one("SELECT to_regclass('users') IS NOT NULL", &[]).await.expect("to_regclass");
-        row.get(0)
+/// A fresh database when `RB_TEST_DATABASE_URL` is set, else `None` (use the fakes).
+#[cfg(feature = "postgres")]
+async fn test_database() -> Option<TestDb> {
+    let base = rb_db::testdb::url_from_env()?;
+    Some(TestDb::create(&base).await.expect("create test database"))
+}
+
+#[cfg(not(feature = "postgres"))]
+#[expect(clippy::unused_async, reason = "the same signature as the `postgres` build's, which awaits")]
+async fn test_database() -> Option<TestDb> {
+    if rb_db::testdb::url_from_env().is_some() {
+        eprintln!("{} is set but feature `postgres` is off: running on the fakes", rb_db::testdb::ENV);
+    }
+    None
+}
+
+fn test_migrator(db: Option<&TestDb>) -> Box<dyn rb_db::migrate::Migrator> {
+    match db {
+        None => Box::new(rb_db::migrate::FakeMigrator::new(rb_db::migrate::MIGRATIONS)),
+        #[cfg(feature = "postgres")]
+        Some(db) => Box::new(rb_db::pg::PgMigrator::new(rb_db::pg::pool(db.url(), 4).expect("pool"))),
+        #[cfg(not(feature = "postgres"))]
+        Some(never) => match *never {},
+    }
+}
+
+/// Migrations up → down → up, from an empty database.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn migrations_round_trip_on_test_backend() {
+    use rb_db::migrate::MIGRATIONS;
+
+    let db = test_database().await;
+    let m = test_migrator(db.as_ref());
+    // Only a real database has tables to look at; the fake tracks versions alone.
+    #[cfg(feature = "postgres")]
+    let pool = db.as_ref().map(|db| rb_db::pg::pool(db.url(), 1).expect("pool"));
+    let users_table = async |expected: bool| {
+        #[cfg(feature = "postgres")]
+        if let Some(pool) = &pool {
+            let c = pool.get().await.expect("conn");
+            let row = c.query_one("SELECT to_regclass('users') IS NOT NULL", &[]).await.expect("to_regclass");
+            assert_eq!(row.get::<_, bool>(0), expected, "users table exists");
+        }
+        let _ = expected;
     };
     let versions: Vec<i64> = MIGRATIONS.iter().map(|m| m.version).collect();
     let last = versions.last().copied();
 
-    // Start from an empty schema, whatever an earlier local run left behind.
-    while m.down_one().await.expect("reset").is_some() {}
-
+    assert_eq!(m.status().await.map(|s| (s.current, s.dirty)), Ok((None, false)), "starts empty");
     assert_eq!(m.up_all().await, Ok(versions.clone()));
     let st = m.status().await.expect("status");
     assert_eq!((st.current, st.dirty, st.pending()), (last, false, vec![]));
     assert_eq!(m.up_one().await, Ok(None), "nothing left to apply");
-    assert!(users_table().await);
+    users_table(true).await;
 
     let mut downs = Vec::new();
     while let Some(v) = m.down_one().await.expect("down") {
@@ -1047,13 +1081,31 @@ async fn postgres_migrations_round_trip_and_user_store() {
     let expected: Vec<i64> = versions.iter().rev().skip(1).copied().collect();
     assert_eq!(downs, expected, "each down reports the version that becomes current");
     assert_eq!(m.status().await.map(|s| (s.current, s.dirty)), Ok((None, false)));
-    assert!(!users_table().await, "down files drop what up files create");
+    users_table(false).await;
 
     assert_eq!(m.up_one().await, Ok(versions.first().copied()));
     assert_eq!(m.up_all().await, Ok(versions[1..].to_vec()));
+}
 
-    let store = PgUserStore(pool.clone());
+/// The `UserStore` contract: `MemoryStore` by default, `PgUserStore` on a migrated database.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn user_store_on_test_backend() {
+    use rb_server::{MemoryStore, NewUser, UserStore};
+
+    let db = test_database().await;
+    let store: Arc<dyn UserStore> = match &db {
+        None => Arc::new(MemoryStore::default()),
+        #[cfg(feature = "postgres")]
+        Some(db) => {
+            test_migrator(Some(db)).up_all().await.expect("migrate");
+            Arc::new(rb_server::PgUserStore(rb_db::pg::pool(db.url(), 4).expect("pool")))
+        }
+        #[cfg(not(feature = "postgres"))]
+        Some(never) => match *never {},
+    };
+
     store.ping().await.expect("ping");
+    assert_eq!(store.list(None, 10).await.expect("list empty"), vec![]);
     let ada = store.create(NewUser { name: "ada".into() }).await.expect("create");
     let grace = store.create(NewUser { name: "grace".into() }).await.expect("create");
     assert_eq!((ada.name.as_str(), grace.name.as_str()), ("ada", "grace"));
@@ -1087,7 +1139,7 @@ async fn postgres_over_tls_trusts_rb_pg_ca_only() {
 
 /// `PgStore` against the same `Store` contract suite `MemStore` runs in-module (claims under
 /// contention, uniqueness, retries, rescue, periodic exactly-once, clean, LISTEN wakeups), plus
-/// transactional enqueue. Runs in its own schema: the migrations test drops the public tables.
+/// transactional enqueue, on a database of its own.
 #[cfg(feature = "postgres")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn postgres_job_store_meets_the_store_contract() {
@@ -1133,12 +1185,11 @@ async fn postgres_job_store_meets_the_store_contract() {
         }
     }
 
-    let Some(url) = test_env("RB_TEST_DATABASE_URL") else { return };
-    let schema = format!("rb_jobs_e2e_{}", std::process::id());
-    let admin = rb_db::pg::pool(&url, 1).expect("pool");
-    admin.get().await.expect("conn").batch_execute(&format!("CREATE SCHEMA {schema}")).await.expect("create schema");
-    let sep = if url.contains('?') { '&' } else { '?' };
-    let url = format!("{url}{sep}options=-c%20search_path%3D{schema}");
+    let Some(db) = test_database().await else {
+        eprintln!("skipping: {} is not set (MemStore runs the same suite in rb-jobs)", rb_db::testdb::ENV);
+        return;
+    };
+    let url = db.url().to_string();
     let pool = rb_db::pg::pool(&url, 16).expect("pool");
     rb_db::pg::PgMigrator::new(pool.clone()).up_all().await.expect("migrate");
 
@@ -1160,8 +1211,6 @@ async fn postgres_job_store_meets_the_store_contract() {
     assert!(id.is_some());
     assert_eq!(store.counts().await.expect("counts").available, 1, "committed: one job");
     drop(c);
-
-    admin.get().await.expect("conn").batch_execute(&format!("DROP SCHEMA {schema} CASCADE")).await.expect("drop schema");
 }
 
 #[cfg(feature = "valkey")]
@@ -1224,6 +1273,23 @@ fn rust_sources(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
     }
 }
 
+/// MSRV policy (docs/development.md#msrv): `rust-version` is the pinned toolchain's minor version,
+/// and clippy's `msrv` says the same, so a toolchain bump moves all three together.
+#[test]
+fn msrv_matches_the_pinned_toolchain() {
+    fn quoted_value(file: &str, key: &str) -> String {
+        let text = repo_file(file);
+        let line = text.lines().find(|l| l.trim_start().starts_with(key)).unwrap_or_else(|| panic!("{file}: no {key}"));
+        line.split('"').nth(1).unwrap_or_else(|| panic!("{file}: {key} is not quoted")).to_string()
+    }
+    let channel = quoted_value("rust-toolchain.toml", "channel");
+    let minor: String = channel.split('.').take(2).collect::<Vec<_>>().join(".");
+    let rust_version = quoted_value("Cargo.toml", "rust-version");
+    let clippy_msrv = quoted_value("clippy.toml", "msrv");
+    assert_eq!(rust_version, minor, "Cargo.toml rust-version vs rust-toolchain.toml channel {channel}");
+    assert_eq!(clippy_msrv, rust_version, "clippy.toml msrv vs Cargo.toml rust-version");
+}
+
 #[test]
 fn no_compile_time_manifest_dir_outside_build_scripts() {
     let root = repo_root();
@@ -1246,7 +1312,7 @@ fn no_compile_time_manifest_dir_outside_build_scripts() {
 fn baked_manifest_dir_is_found() {
     let src = concat!("let a = 1;\nlet p = env!(", "\"CARGO_MANIFEST_DIR\");\n");
     assert_eq!(baked_manifest_dirs(src), vec![2]);
-    assert!(baked_manifest_dirs("std::env::var_os(\"CARGO_MANIFEST_DIR\")").is_empty());
+    assert_eq!(baked_manifest_dirs("std::env::var_os(\"CARGO_MANIFEST_DIR\")"), [] as [usize; 0]);
 }
 
 /// `rb devup` drives the repo's `docker-compose.yml`; `rb devup env` must point at what it
@@ -1317,7 +1383,7 @@ fn benchmark_rows(doc: &str) -> (Vec<String>, Vec<String>) {
             continue;
         };
         let Some(h) = &header else {
-            header = Some(row.iter().map(|s| s.to_string()).collect());
+            header = Some(row.iter().map(std::string::ToString::to_string).collect());
             continue;
         };
         if row.iter().all(|c| c.chars().all(|ch| ch == '-')) {
@@ -1366,7 +1432,7 @@ fn check_readme_links(readme: &str, ids: &[String], anchors: &[String]) -> usize
 #[test]
 fn benchmarks_doc_rows_are_complete_and_readme_quotes_only_its_rows() {
     let (ids, anchors) = benchmark_rows(&repo_file("docs/benchmarks.md"));
-    assert!(!ids.is_empty());
+    assert_ne!(ids, [] as [std::string::String; 0]);
     let readme = repo_file("README.md");
     assert!(check_readme_links(&readme, &ids, &anchors) > 0, "README links no benchmark row");
     // "~170 MB" is an estimate: published numbers are measured, and quoted from a row.
@@ -1430,8 +1496,7 @@ fn publish_sh(ws: &std::path::Path, index: &std::path::Path, cmd: &str) -> (bool
     let _ = std::fs::remove_file(&calls);
     let fake = ws.join("fake-cargo");
     write(&fake, &format!("#!/bin/sh\nif [ \"$1\" = metadata ]; then exec cargo \"$@\"; fi\necho \"$*\" >> '{}'\n", calls.display()));
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).expect("chmod fake cargo");
+    std::fs::set_permissions(&fake, std::os::unix::fs::PermissionsExt::from_mode(0o755)).expect("chmod fake cargo");
     let out = std::process::Command::new("bash")
         .arg(script("publish.sh"))
         .arg(cmd)
@@ -1591,7 +1656,7 @@ fn internal_dependencies_are_pinned_to_the_workspace_version() {
     let version =
         root.split("[workspace.package]\nversion = \"").nth(1).and_then(|r| r.split('"').next()).expect("workspace.package.version");
     let pins: Vec<&str> = root.lines().filter(|l| l.starts_with("rb-") && l.contains("path = ")).collect();
-    assert!(!pins.is_empty());
+    assert_ne!(pins, [] as [&str; 0]);
     for pin in pins {
         assert!(pin.contains(&format!("version = \"={version}\"")), "{pin}: pin it with version = \"={version}\"");
     }
@@ -1700,7 +1765,8 @@ fn binstall_metadata_names_the_packaged_archive() {
     let target = "x86_64-unknown-linux-gnu";
     write(&dir.join(format!("target/{target}/dist/rb")), "rb");
     write(&dir.join("README.md"), "readme");
-    write(&dir.join("LICENSE"), "license");
+    write(&dir.join("LICENSE-MIT"), "license");
+    write(&dir.join("LICENSE-APACHE"), "license");
     let (code, _, err) = release_script(&dir, "package-cli.sh", &["0.2.0", target], &[]);
     assert_eq!(code, Some(0), "{err}");
 
@@ -1767,7 +1833,7 @@ fn version_decides_release_skip_or_dry_run() {
     let (code, _, _) = version(&[("EVENT", "push"), ("REF_TYPE", "tag"), ("REF_NAME", "vnext")]);
     assert_eq!(code, Some(1));
 
-    // Dispatch is a dry run, labelled as a dev build.
+    // Dispatch is a dry run, labeled as a dev build.
     let (_, out, _) = version(&[("EVENT", "workflow_dispatch"), ("REF_TYPE", "branch"), ("REF_NAME", "x")]);
     assert_eq!(mode(&out), "dry-run");
     assert!(out.lines().any(|l| l.starts_with("label=0.9.0-dev.")), "{out}");

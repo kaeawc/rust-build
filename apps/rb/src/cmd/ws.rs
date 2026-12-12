@@ -2,7 +2,7 @@ use crate::tlsargs::ClientTls;
 use tokio::io::AsyncBufReadExt as _;
 
 #[derive(clap::Args)]
-pub struct Args {
+pub(crate) struct Args {
     /// `ws://` or `wss://` URL.
     url: String,
     /// Messages to send; with none, sends each line of stdin.
@@ -11,7 +11,7 @@ pub struct Args {
     tls: ClientTls,
 }
 
-pub async fn run(a: Args) -> anyhow::Result<()> {
+pub(crate) async fn run(a: Args) -> anyhow::Result<()> {
     let mut socket = rb_client::ws::connect(&a.url, a.tls.options()?).await?;
     if a.messages.is_empty() {
         let mut lines = tokio::io::BufReader::new(tokio::io::stdin()).lines();

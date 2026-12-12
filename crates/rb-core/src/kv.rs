@@ -28,6 +28,7 @@ impl<V: Clone> Memory<V> {
     fn shard(&self, key: &str) -> &Mutex<HashMap<String, Entry<V>>> {
         let mut h = DefaultHasher::new();
         key.hash(&mut h);
+        #[expect(clippy::cast_possible_truncation, reason = "any bits of the hash pick a shard")]
         &self.shards[h.finish() as usize % SHARDS]
     }
 
