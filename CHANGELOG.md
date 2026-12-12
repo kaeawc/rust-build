@@ -11,3 +11,6 @@ release's heading.
 - Releases go through a PR: `make release VERSION=X.Y.Z` opens it, and merging it builds,
   publishes and only then tags `vX.Y.Z`. A release that fails partway finishes with "Re-run failed
   jobs".
+- The release PR runs the whole release build as a dry run (every target built, packaged and
+  smoke-tested from its archive), so a broken target fails before the merge, not after the tag.
+  Other PRs that touch only `Cargo.toml` skip the release workflow in seconds.
