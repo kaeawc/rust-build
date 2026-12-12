@@ -1981,9 +1981,38 @@ fn agents_md_keeps_its_sections_and_size_budget() {
     );
     let map = agents.find("\n## Map\n").expect("a Map section");
     let (rules, map) = agents.split_at(map);
-    assert!(rules.len() <= 9_000, "AGENTS.md rules are {} bytes, over the 9,000 budget", rules.len());
-    assert!(map.len() <= 3_000, "AGENTS.md Map is {} bytes, over the 3,000 budget: one line per crate", map.len());
+    // Measured with the template's names: a renamed copy's longer prefix (rb_core -> acme_core) isn't
+    // growth, and the budget would otherwise depend on the name chosen in init.py.
+    let (rules_len, map_len) = (len_as_template(rules), len_as_template(map));
+    assert!(rules_len <= 9_000, "AGENTS.md rules are {rules_len} bytes (as the template), over the 9,000 budget");
+    assert!(map_len <= 3_000, "AGENTS.md Map is {map_len} bytes (as the template), over the 3,000 budget: one line per crate");
     assert!(!agents.contains("Push directly to `main`"), "branch and PR, never push to main");
+}
+
+/// `text`'s length in bytes with the names init.py gave this copy (`.template.toml`'s `name` and
+/// `bin`) counted as the template's `rb`; the plain length in the template itself.
+fn len_as_template(text: &str) -> usize {
+    let Ok(origin) = std::fs::read_to_string(repo_root().join(".template.toml")) else { return text.len() };
+    let field = |key: &str| {
+        origin.lines().find_map(|l| l.strip_prefix(&format!("{key} = \"")).and_then(|v| v.strip_suffix('"')).map(str::to_owned))
+    };
+    let (Some(name), Some(bin)) = (field("name"), field("bin")) else { return text.len() };
+    let upper = name.to_uppercase();
+    let prefixes = [format!("{name}-"), format!("{name}_"), format!("{upper}_")];
+    let extra = |word: &str| word.len().saturating_sub(2);
+    let growth: usize = text
+        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '-' || c == '_'))
+        .map(|token| {
+            if token == bin {
+                extra(&bin)
+            } else if prefixes.iter().any(|p| token.starts_with(p.as_str())) {
+                extra(&name)
+            } else {
+                0
+            }
+        })
+        .sum();
+    text.len().saturating_sub(growth)
 }
 
 /// The rows of the README table under `heading`: each row's first cell.
@@ -2392,10 +2421,16 @@ fn notes_cover_an_untagged_commit() {
 /// reach the real one and other tests' scratch dirs never count.
 #[cfg(target_os = "linux")]
 fn leak_check(tmp: &std::path::Path, script: &str) -> (Option<i32>, String) {
+    leak_check_in(tmp, tmp, script)
+}
+
+/// `leak_check` with `dirs` as the directory it searches and `tmp` as the command's `TMPDIR`.
+#[cfg(target_os = "linux")]
+fn leak_check_in(tmp: &std::path::Path, dirs: &std::path::Path, script: &str) -> (Option<i32>, String) {
     let out = std::process::Command::new(repo_root().join("scripts/leak-check.sh"))
         .args(["sh", "-c", script])
         .env("TMPDIR", tmp)
-        .env("LEAK_CHECK_DIRS", tmp)
+        .env("LEAK_CHECK_DIRS", dirs)
         .stdin(std::process::Stdio::null())
         .output()
         .expect("run leak-check.sh");
@@ -2415,6 +2450,15 @@ fn leak_check_fails_a_run_that_leaves_a_dir_or_a_process() {
     let (code, err) = leak_check(&tmp, "mkdir \"$TMPDIR/rb-test-left-behind\" \"$TMPDIR/other\"");
     assert_eq!(code, Some(3), "{err}");
     assert!(err.contains("rb-test-left-behind") && !err.contains("other"), "only `rb-test-` entries count: {err}");
+
+    // A directory given as a symlink is searched too: macOS's /tmp is one (-> private/tmp).
+    let real = tmp.join("real");
+    let link = tmp.join("link");
+    std::fs::create_dir(&real).expect("mkdir real");
+    std::os::unix::fs::symlink(&real, &link).expect("symlink");
+    let (code, err) = leak_check_in(&real, &link, "mkdir \"$TMPDIR/rb-test-behind-a-link\"");
+    assert_eq!(code, Some(3), "{err}");
+    assert!(err.contains("rb-test-behind-a-link"), "{err}");
 
     // The bug behind #69: a shell stopped by pid orphans its child, which let go of the output,
     // so nextest's leak-timeout can't see it. The sweep lists the `sleep` and kills it.

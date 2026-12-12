@@ -365,3 +365,39 @@ and the script exits 0 so that a setup hook still boots; `--strict` exits 1 inst
   `ci/tools.sha256`, for both x86_64 and aarch64. Bun's release publishes its sums in
   `SHASUMS256.txt`. The e2e test `tool_pins_agree_across_ci_and_the_setup_script` fails when a
   hash is missing, or when the workflows' `BUN_VERSION` differs from `ci/tools.txt`.
+
+## Small VMs: low-disk mode
+
+A small VM or cloud agent (4 vCPU, 4 GiB of RAM, 10 GB of disk) can run out of disk or memory
+under the default `dev` profile: incremental output is 470 MB of the 1.19 GB a test build leaves
+in `target/` ([S3](benchmarks.md#sizes)), and every parallel rustc or linker takes its own
+memory. Low-disk mode builds without incremental output or debuginfo, runs fewer jobs, and checks
+free disk before a build starts. After every gate, `target/` holds 629 MB in the mode
+([S6](benchmarks.md#sizes)).
+
+Switch it on with `RB_LOW_DISK=1`. Without the variable, `scripts/low-disk.sh` switches it on by
+itself when the disk holding `target/` has less than 20 GB free (`RB_LOW_DISK_FREE_GB`) or the
+host has less than 8 GB of RAM (`RB_LOW_DISK_RAM_GB`); `RB_LOW_DISK=0` keeps it off. In the mode:
+
+- `CARGO_INCREMENTAL=0` and `CARGO_PROFILE_DEV_DEBUG=0`: no `incremental/` and no debuginfo;
+- `CARGO_BUILD_JOBS`: one job per 1.5 GiB of RAM, at most the CPU count (2 on a 4 GiB VM); a
+  value you set wins;
+- before building, `target/*/incremental` and the output of other target triples (what
+  `scripts/cross-clippy.sh` leaves) are deleted;
+- a preflight fails with "N GB free, need M" before a build instead of an ENOSPC mid-link. It
+  needs 3 GB in the mode and 6 GB otherwise; set `RB_MIN_FREE_GB` to change that.
+
+```bash
+scripts/check.sh                       # fmt check, clippy, deny, tests, in the mode when it applies
+scripts/check.sh --no-test             # without the tests
+scripts/low-disk.sh status             # whether the mode is on, and why
+eval "$(scripts/low-disk.sh env)"      # the mode's variables in this shell, for plain cargo
+scripts/low-disk.sh preflight [GB]     # just the free-disk check
+scripts/low-disk.sh prune              # just the pruning
+```
+
+`scripts/cloud-env-setup.sh` switches the mode on for the VM it sets up when it applies: it
+exports `RB_LOW_DISK=1` from `~/.profile` and `~/.bashrc`, and writes the settings to
+`$CARGO_HOME/config.toml`, so a plain `cargo t` in a later session gets them too (it leaves a
+config file it didn't write alone and prints the lines to add). Incremental builds are what make
+an edit-rebuild loop fast, so on a machine with room, leave the mode off.

@@ -90,6 +90,26 @@ tool is skipped; CI passes `--require`. Not adopted: shfmt (a style-only rewrite
 and yamllint (actionlint already parses every workflow).
 
 
+## Self-hosted runners
+
+The Hosts workflow can run its macOS or Windows tests on the repository's own machines. Set the
+repository variable `MACOS_RUNNER_POOL` or `WINDOWS_RUNNER_POOL` to the pool's labels as a JSON
+array (`["self-hosted","macOS","ARM64"]`); unset, the job uses the hosted runner. The `route`
+job (`scripts/ci/runner.sh`, tested by `runner.test.sh`) picks the runner, and uses the pool only
+when all three hold:
+
+- the variable is set;
+- `github.repository` is the one in `.github/home-repository`. A fork or a transferred copy keeps
+  the workflow and can set the same variable, and its jobs would wait for runners it doesn't have;
+- the code is the repository's own: a pull request from a fork stays hosted, so outside code never
+  runs on the pool's machines.
+
+A repository variable alone isn't a guard, so the name check stays. When it fails, the run gets
+a warning naming the expected and the actual repository instead of quietly moving to hosted runners
+(found only on the bill). After a transfer or rename, update `.github/home-repository` with the
+rest of [the transfer checklist](template.md#transferring-the-repository). Each route decision
+is an annotation on the run: a notice when the pool is used or a fork PR is kept off it.
+
 ## Running the dependency tools locally
 
 - `cargo hack --no-dev-deps` rewrites every `Cargo.toml` while it runs and restores the copies it

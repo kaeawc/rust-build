@@ -36,6 +36,7 @@ echo "$again"
 grep -q '^init: 0 files edited, 0 paths moved$' <<<"$again" || { echo "check: a second init changed the tree" >&2; exit 1; }
 
 [[ -d apps/ac && -d crates/acme-core && ! -e apps/rb ]] || { echo "check: paths were not renamed" >&2; exit 1; }
+[[ "$(cat .github/home-repository)" == example/acme-tools ]] || { echo "check: .github/home-repository (the runner gate) was not renamed" >&2; exit 1; }
 [[ "$(bash scripts/release/license.sh)" == MIT && -f LICENSE-MIT && ! -e LICENSE-APACHE && ! -e crates/acme-core/LICENSE-APACHE ]] ||
   { echo "check: --license mit did not leave MIT alone" >&2; exit 1; }
 

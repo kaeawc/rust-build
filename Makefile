@@ -19,6 +19,10 @@ coverage:         ## line coverage under nextest; fails below COVERAGE_FLOOR, wr
 		--lcov --output-path lcov.info --fail-under-lines $(COVERAGE_FLOOR)
 	cargo llvm-cov report --profile ci --summary-only
 
+.PHONY: gates
+gates:            ## fmt check, clippy, deny, tests; low-disk mode on a small VM (scripts/check.sh)
+	scripts/check.sh
+
 lint:
 	cargo clippy --all-targets -- -D warnings
 
