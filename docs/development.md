@@ -365,7 +365,8 @@ A small VM or cloud agent (4 vCPU, 4 GiB of RAM, 10 GB of disk) can run out of d
 under the default `dev` profile: incremental output is 470 MB of the 1.19 GB a test build leaves
 in `target/` ([S3](benchmarks.md#sizes)), and every parallel rustc or linker takes its own
 memory. Low-disk mode builds without incremental output or debuginfo, runs fewer jobs, and checks
-free disk before a build starts.
+free disk before a build starts. After every gate, `target/` holds 629 MB in the mode
+([S6](benchmarks.md#sizes)).
 
 Switch it on with `RB_LOW_DISK=1`. Without the variable, `scripts/low-disk.sh` switches it on by
 itself when the disk holding `target/` has less than 20 GB free (`RB_LOW_DISK_FREE_GB`) or the
