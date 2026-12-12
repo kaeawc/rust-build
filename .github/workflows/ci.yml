@@ -38,6 +38,8 @@ jobs:
       - run: rustfmt --check --edition 2024 desktop/src/main.rs
       # `unsafe` only in the boundary crates AGENTS.md lists (docs/unsafe-boundaries.md).
       - run: scripts/check-unsafe.sh
+      # The pre-push gate's own tests (scripts/check.sh): bash only, no compile.
+      - run: bash scripts/check_test.sh
 
   # Clippy runs in check mode (metadata only, no codegen or linking) with its own cache.
   lint:

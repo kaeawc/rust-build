@@ -116,10 +116,21 @@ cargo c        # alias: check --all-targets — no codegen, no link
 cargo t        # alias: nextest run
 cargo lint     # alias: clippy --all-targets -D warnings
 bacon          # re-check on save (t: tests, c: clippy, d: desktop)
-make ci        # fmt + lint + test, like CI
+scripts/check.sh  # before pushing: CI's commands for what you changed, fastest first
+make hooks     # run scripts/check.sh as the pre-push hook (skip once: git push --no-verify)
+make ci        # scripts/check.sh --all: every CI command, whatever changed
 make tools     # cargo-binstall → nextest, bacon, sccache (prebuilt binaries)
 make worktree NAME=my-branch  # new worktree beside this checkout (docs/development.md)
 ```
+
+`scripts/check.sh` looks at what differs from `origin/main` (commits since the merge-base,
+uncommitted and untracked files) and runs only the CI commands that change can break: `cargo fmt
+--check` and the unsafe-boundary check, then clippy (default and `--all-features`), then tests,
+adding `cargo deny` when a manifest, `Cargo.lock` or `deny.toml` changed, the ts-rs drift check when a DTO crate changed, `make web-test`
+for `web/` and the desktop clippy and tests for `desktop/`. A docs-only change runs nothing. It
+prints a `start` line before each step and its wall time after, stops at the first failure with
+that step's output and a `rerun:` command, and ends with the slowest steps. `--quick` keeps fmt,
+clippy and tests; `--plan` lists the steps without running them.
 
 What makes it fast, and why:
 

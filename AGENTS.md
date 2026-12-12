@@ -63,7 +63,9 @@ make web-test                # web: lint, types, unit tests + coverage gate, kni
 make web-e2e                 # web: Playwright + axe against rb serve --features web
 ```
 
-After any change: `cargo c && cargo lint && cargo t`.
+After any change: `cargo c && cargo lint && cargo t`. Before pushing: `scripts/check.sh` (CI's
+commands, fastest first, only those your change affects; `--quick`, `--all`). `make hooks` installs
+it as the pre-push hook; `make ci` runs it with `--all`.
 
 ## Unsafe boundaries
 
@@ -86,4 +88,5 @@ safe crates.
 - `web/` — TypeScript SPA (bun 1.4.5): `src/routes/` (TanStack file routes), `src/api/` (client behind
   an `ApiClient` interface; `gen/` is ts-rs output, never hand-edited), `src/components/ui/` (vendored
   shadcn, `-b radix`), `test/` (bun:test + fakes), `e2e/` (Playwright + axe against `rb serve`).
+- `scripts/check.sh` — the pre-push gate (tests: `scripts/check_test.sh`); `.githooks/pre-push`, installed by `scripts/install-hooks.sh`.
 - `desktop/` — Rune app: `backend.rs` (network on a shared tokio runtime), `view.rs`, `main.rs` (state, actions, poll, tests).
