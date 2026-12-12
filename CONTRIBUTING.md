@@ -26,7 +26,8 @@ to do when main is red: [docs/ci.md](docs/ci.md).
 - No `unsafe` outside the boundary crates ([docs/unsafe-boundaries.md](docs/unsafe-boundaries.md)).
 - Line coverage only goes up (`COVERAGE_FLOOR` in the `Makefile`).
 - Numbers in docs come from a dated row in [docs/benchmarks.md](docs/benchmarks.md).
-- User-visible changes get a line under `## [Unreleased]` in [CHANGELOG.md](CHANGELOG.md).
+- User-visible changes add a fragment in [changelog.d/](changelog.d/README.md); never edit
+  CHANGELOG.md directly.
 
 ## Issues and pull requests
 
