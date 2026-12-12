@@ -49,12 +49,12 @@ new_tmp=$(LC_ALL=C comm -13 "$before" "$after")
 leak=0
 if [[ -n $new_tmp ]]; then
   echo "leak-check: left in $tmp:" >&2
-  sed 's/^/  /' <<<"$new_tmp" >&2
+  while IFS= read -r line; do echo "  $line" >&2; done <<<"$new_tmp"
   leak=1
 fi
 if [[ -n $leaked ]]; then
   echo "leak-check: still running in the command's session (now killed):" >&2
-  sed 's/^/ /' <<<"$leaked" >&2
+  while IFS= read -r line; do echo " $line" >&2; done <<<"$leaked"
   awk '{ print $1 }' <<<"$leaked" | xargs -r kill -KILL 2>/dev/null
   leak=1
 fi
