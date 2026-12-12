@@ -62,6 +62,19 @@ workflows; never PRs, dispatches or the merge queue) and never on failure (no
 later run restores. Each job has its own `shared-key`; matrix legs that share one (`integration`)
 build with the same `CARGO_*`/`RUST*` environment, so one entry serves them all.
 
+Two more entries follow the same rule, each restored with `actions/cache/restore` and saved by an
+explicit `actions/cache/save` that runs only on a main push:
+
+- **The pinned toolchain** (`.github/actions/toolchain`): the `rust-toolchain.toml` channel's
+  directory under `~/.rustup/toolchains`, keyed on that file. Every Linux workflow on the root
+  toolchain uses it; only `ci.yml`'s `fmt` job saves, so jobs don't race for one key. After the
+  restore, `rustup toolchain install` still runs: on a hit it only checks the pinned components.
+  `release.yml` installs with rustup and restores no cache, so a release never builds from a cache
+  entry, and `fuzz.yml` keeps its own nightly.
+- **The Playwright browser** (web `e2e`): `~/.cache/ms-playwright`, keyed on the installed
+  Playwright version. The browser's system libraries come from apt only when `ldd` finds one
+  missing, so an image without them still installs them rather than failing.
+
 Budget: 8 GB of GitHub's 10 GB per repository (past 10 GB it evicts the least recently used
 entries, CI's own included). The daily `Audit` workflow's `cache` job deletes superseded entries,
 older copies of a key whose lockfile hash moved on, then fails above the budget with a table of
