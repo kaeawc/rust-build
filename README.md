@@ -225,8 +225,7 @@ make worktree NAME=my-branch  # new worktree beside this checkout (docs/developm
 `scripts/check.sh` looks at what differs from `origin/main` (commits since the merge-base,
 uncommitted and untracked files) and runs only the CI commands that change can break: `cargo fmt
 --check` and the unsafe-boundary check, then clippy (default and `--all-features`), docs and tests,
-adding `cargo deny` and `cargo shear` when a manifest, `Cargo.lock` or `deny.toml` changed, the
-ts-rs drift check when a DTO crate changed, `make web-test` for `web/` and the desktop clippy and
+adding `cargo shear`, `cargo deny` when a manifest, `Cargo.lock` or `deny.toml` changed, the ts-rs drift check when a DTO crate changed, `make web-test` for `web/` and the desktop clippy and
 tests for `desktop/`. Tests also run for the files they read, such as this one. `scripts/lint.sh`
 (workflows, shell, spelling) runs only with `--all`; coverage, the Postgres/Valkey integration
 tests, per-feature builds, cross-target clippy and the semver check are left to CI. It prints a

@@ -37,11 +37,11 @@ expect_plan "test" normal .github/workflows/release.yml
 expect_plan "" normal .github/workflows/web.yml
 
 # A Rust change outside the DTO crates: fmt, both clippy passes, tests; no deny, types, web.
-expect_plan "fmt fmt-desktop unsafe clippy clippy-all-features doc test" normal crates/rb-tls/src/lib.rs
-expect_plan "fmt fmt-desktop unsafe clippy clippy-all-features doc test" normal apps/rb/src/cmd/serve.rs
+expect_plan "fmt fmt-desktop unsafe shear clippy clippy-all-features doc test" normal crates/rb-tls/src/lib.rs
+expect_plan "fmt fmt-desktop unsafe shear clippy clippy-all-features doc test" normal apps/rb/src/cmd/serve.rs
 
 # The ts-rs DTO crates also check web/src/api/gen for drift.
-expect_plan "fmt fmt-desktop unsafe clippy clippy-all-features doc types test" normal crates/rb-server/src/api.rs
+expect_plan "fmt fmt-desktop unsafe shear clippy clippy-all-features doc types test" normal crates/rb-server/src/api.rs
 
 # Dependency changes add the dependency policy.
 expect_plan "fmt fmt-desktop unsafe deny shear clippy clippy-all-features doc types test" normal Cargo.lock
@@ -125,6 +125,15 @@ out="$(CHECK_CHANGED=crates/rb-core/src/lib.rs bash "$here/check.sh" --quick --p
 rc=0
 bash "$here/check.sh" --quick --all >/dev/null 2>&1 || rc=$?
 [[ "$rc" == 2 ]] || fail "--quick --all: want exit 2, got $rc"
+
+# The steps never see the hook's GIT_DIR: their tests run git in scratch repositories.
+out="$(
+  run_plan() { echo "GIT_DIR=${GIT_DIR-unset}"; }
+  GIT_DIR="$(git rev-parse --absolute-git-dir)"
+  export GIT_DIR
+  main --quick
+)" || fail "main with GIT_DIR set failed"
+[[ "$out" == "GIT_DIR=unset" ]] || fail "the hook's git environment reached the steps: $out"
 
 if ((failures > 0)); then
   echo "check_test: $failures failure(s)" >&2

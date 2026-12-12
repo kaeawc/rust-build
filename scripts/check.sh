@@ -53,7 +53,9 @@ step_cmd() {
 step_missing() {
   case "$1" in
     deny) command -v cargo-deny >/dev/null 2>&1 || echo "cargo-deny not installed: make tools" ;;
-    shear) command -v cargo-shear >/dev/null 2>&1 || echo "cargo-shear not installed: make tools" ;;
+    unsafe)
+      bash -c '((BASH_VERSINFO[0] * 100 + BASH_VERSINFO[1] >= 404))' || echo "needs bash 4.4 or newer on PATH" ;;
+    shear) command -v cargo-shear >/dev/null 2>&1 || echo "cargo-shear not installed: cargo binstall cargo-shear" ;;
     web) command -v bun >/dev/null 2>&1 || echo "bun not installed" ;;
   esac
   return 0
@@ -118,7 +120,9 @@ plan_steps() {
       fmt-desktop) [[ "$rust" == 1 || "$desktop" == 1 ]] && echo "$step" ;;
       script-tests) [[ "$self" == 1 ]] && echo "$step" ;;
       unsafe) [[ "$rust" == 1 || "$desktop" == 1 || "$unsafe" == 1 ]] && echo "$step" ;;
-      deny | shear) [[ "$deny" == 1 ]] && echo "$step" ;;
+      deny) [[ "$deny" == 1 ]] && echo "$step" ;;
+      # A source edit can drop a dependency's last use.
+      shear) [[ "$rust" == 1 || "$deny" == 1 ]] && echo "$step" ;;
       types) [[ "$types" == 1 ]] && echo "$step" ;;
       web) [[ "$web" == 1 ]] && echo "$step" ;;
       desktop-clippy | desktop-test) [[ "$desktop" == 1 ]] && echo "$step" ;;
@@ -220,6 +224,10 @@ main() {
     esac
   done
   cd "$(git rev-parse --show-toplevel)"
+  # A push from a linked worktree runs this hook with GIT_DIR set. Left in place, the tests' `git
+  # init`, `commit` and `tag` in scratch directories would write to this repository instead.
+  # shellcheck disable=SC2046 # a list of variable names
+  unset $(git rev-parse --local-env-vars)
   plan="$(changed_files | plan_steps "$mode")"
   if [[ "$plan_only" == 1 ]]; then
     [[ -n "$plan" ]] && echo "$plan"
