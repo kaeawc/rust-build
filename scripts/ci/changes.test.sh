@@ -9,7 +9,7 @@ check() {
   local want=$1
   shift
   local got
-  got=$(printf '%s\n' "$@" | "$here/changes.sh" --stdin | grep "^${want%%=*}=")
+  got=$(printf '%s\n' "$@" | "$here/changes.sh" --stdin | grep "^${want%%=*}=" || true)
   if [[ "$got" != "$want" ]]; then
     echo "FAIL: $* -> $got, want $want" >&2
     fail=1
@@ -44,7 +44,11 @@ check loom=true crates/rb-core/src/quota.rs
 check loom=true Cargo.lock
 check loom=false crates/rb-core/src/retry.rs docs/verification/JobLease.tla
 check kani=rb-tunnel crates/rb-tunnel/src/target.rs crates/rb-tunnel/src/allow.rs crates/rb-core/src/quota.rs # strip:tunnel
-check kani= crates/rb-core/src/retry.rs crates/rb-tunnel/Cargo.toml scripts/verify.sh # strip:tunnel
+check kani= crates/rb-core/src/retry.rs crates/rb-tunnel/Cargo.toml docs/verification/JobLease.tla # strip:tunnel
+check kani=rb-tunnel ci/tools.txt # strip:tunnel
+check kani=rb-tunnel scripts/verify.sh # strip:tunnel
+check loom=false crates/rb-boundary-example/Cargo.toml
+check loom=true crates/rb-core/Cargo.toml
 check kani=
 [[ $fail == 0 ]] && echo "changes.sh: ok"
 exit $fail

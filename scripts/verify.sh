@@ -88,7 +88,8 @@ case "$cmd" in
     if [[ "$cmd" == tla-all ]]; then tla true; else tla false; fi
     ;;
   loom)
-    mapfile -t crates < <(crates_with 'cfg\(.*\bloom\b' Cargo.toml)
+    # The loom dev-dependency, not the workspace-wide `check-cfg` line every crate may repeat.
+    mapfile -t crates < <(crates_with "^\\[target\\.'cfg\\(loom\\)'\\.dev-dependencies\\]" Cargo.toml)
     for c in "${crates[@]}"; do
       echo "== loom $c"
       # Its own target dir: --cfg loom changes every unit's flags, so it would evict the main build.

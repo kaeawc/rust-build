@@ -44,13 +44,23 @@ not_rust() {
 # configs for TLC, a file with `cfg(loom)` tests (dependency-free by rule) for loom, any source of
 # a crate with `cfg(kani)` harnesses for that crate's Kani. Their runner and the CI wiring rerun
 # the cheap two; dependency bumps rerun loom.
+# Every crate with Kani harnesses: what a change to the tool or its runner must re-check.
+kani_crates() {
+  local dir
+  for dir in crates/*/src apps/*/src; do
+    if grep -rqsE 'cfg\(.*\bkani\b' "$dir"; then dir=${dir%/src}; echo "kani:${dir##*/}"; fi
+  done
+}
+
 formal() {
   case "$1" in
-    scripts/verify.sh | .github/workflows/ci.yml) echo tla loom ;;
-    docs/verification/* | ci/tools.txt | ci/tools.sha256) echo tla ;;
+    scripts/verify.sh | .github/workflows/ci.yml | ci/tools.txt) echo tla loom; kani_crates ;;
+    docs/verification/* | ci/tools.sha256) echo tla ;;
     Cargo.toml | Cargo.lock) echo loom ;;
   esac
-  if [[ "$1" == *.rs || "$1" == */Cargo.toml ]] && grep -qsE 'cfg\(.*\bloom\b' "$1"; then echo loom; fi
+  if [[ "$1" == *.rs ]] && grep -qsE 'cfg\(.*\bloom\b' "$1"; then echo loom; fi
+  # The loom dev-dependency, not the workspace-wide `check-cfg` line a crate may repeat.
+  if [[ "$1" == */Cargo.toml ]] && grep -qsE "^\[target\.'cfg\(loom\)'\.dev-dependencies\]" "$1"; then echo loom; fi
   if [[ "$1" =~ ^(crates|apps)/([^/]+)/src/ ]] && grep -rqsE 'cfg\(.*\bkani\b' "${1%%/src/*}/src"; then
     echo "kani:${BASH_REMATCH[2]}"
   fi

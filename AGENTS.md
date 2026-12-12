@@ -136,7 +136,7 @@ safe crates.
 
 ## Map
 
-- `crates/rb-core` — clock, idgen, random, retry, circuitbreaker, ratelimit, kv, eventbus, paginator, quota, stats, wait.
+- `crates/rb-core` — clock, idgen, random, retry, circuitbreaker, ratelimit, kv, eventbus, paginator, stats, wait.
 - `crates/rb-tokens` — HS256 tokens.
 - `crates/rb-testkit` — test support (dev-dependency only): `Scratch` directories removed on drop.
 - `crates/rb-tls` — rustls (ring) server/client configs, self-signed certs, key file permissions (`keyfile`: the `cfg`-gating example).

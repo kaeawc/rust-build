@@ -23,14 +23,14 @@ few bytes where a test samples some.
 
 The table that set this placement comes from a spike in another project, kaeawc/simee (#2792,
 #2793 and a comment on #2285), on 2026-12-08, on an Apple M3 Max. These are that project's
-numbers, not this repository's; read them as the shape of the costs:
+results, not this repository's (their timings are in those issues):
 
-| Tool | Target | Result | Time |
-| --- | --- | --- | --- |
-| TLA+ (TLC 1.8.0) | a lease/lock/release design, before its code existed | 2 design gaps found, 1 rule shown load-bearing | 3.5 s safety, 45 s liveness |
-| loom 0.7 | a shared-memory seqlock, its exact orderings | passes; both removed-fence regressions caught | 0.1 s bounded, 3.2 s exhaustive, 8.5 s cold build of a tiny crate |
-| Kani 0.68 | a targeted harness on a header decoder's arithmetic | a real u64 overflow found | 2.3 s verify, 19 s cold build |
-| Kani | a whole-decoder harness (32 symbolic bytes, `String` errors, `format!`) | did not finish | stopped after more than 4 min |
+| Tool | Target | Result |
+| --- | --- | --- |
+| TLA+ (TLC 1.8.0) | a lease/lock/release design, before its code existed | 2 design gaps found, 1 rule shown load-bearing |
+| loom 0.7 | a shared-memory seqlock, its exact orderings | passes; both removed-fence regressions caught |
+| Kani 0.68 | a targeted harness on a header decoder's arithmetic | a real u64 overflow found |
+| Kani | a whole-decoder harness (32 symbolic bytes, `String` errors, `format!`) | did not finish |
 
 This repository's own timings of the examples are rows V1–V4 in
 [benchmarks.md](benchmarks.md#formal-checks).
@@ -136,7 +136,7 @@ nor refuses valid input. The harness rule: build a valid input, or call the smal
 does the arithmetic, and make only the fields under test symbolic. Never push a whole symbolic
 buffer through a parser and its UTF-8 checks, allocations and `format!` paths: it does not finish.
 Here, a harness with just two symbolic bytes inside a four-byte host, run through
-`percent_decode`, ran out of memory on the `cloud-4` VM ([benchmarks.md](benchmarks.md#machines)).
+`percent_decode`, did not finish here: the solver ran out of memory.
 
 <!-- strip:tunnel begin -->
 `rb_tunnel::target::unhex` decodes a `%XY` escape's two hex digits with checked math. Its
