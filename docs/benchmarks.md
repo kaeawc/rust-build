@@ -47,6 +47,33 @@ host, `GET /healthz`, 32 workers, 10 s per run.
 | R2 | HTTP/2, plaintext (h2c) | 45,206 req/s, p99 1.58 ms | 3 (45,157–46,017 req/s; p99 1.54–1.63 ms) | 2026-12-10 | `cloud-4` | as R1, with `--h2c` instead of `--http1` |
 | R3 | HTTP/2 over TLS (ALPN, self-signed) | 43,541 req/s, p99 1.67 ms | 3 (43,277–44,583 req/s; p99 1.59–1.72 ms) | 2026-12-10 | `cloud-4` | `rb serve --addr 127.0.0.1:18443 --self-signed` and `rb loadgen -c 32 -d 10s --json -k https://127.0.0.1:18443/healthz` |
 
+## Where the time goes
+
+A wall time says an operation is slow, not why. `scripts/profile-op.sh <path>` runs one
+long-lived `rb serve` seeded with production-sized state (`--seed-users`, cache off so each call
+reaches the store) and one persistent HTTP/1.1 connection. It times 1 warm-up call and then 200
+calls, recording the host's load, and samples the server with `perf record` for 2 s while one
+client loops the operation. `rb profile split` then assigns each on-CPU sample the category of its
+nearest mapped frame ([`scripts/profile/categories.txt`](../scripts/profile/categories.txt)) and
+drops parked workers. Shares are of on-CPU samples. Time a thread spends asleep is off-CPU, so it
+shows only as the gap between the wall time and the CPU split. Each share below is the median
+of 3 runs, so a row's shares need not add up to 100%.
+
+Example: `GET /api/users` one page of 20 from the end of the list, with
+`cursor = {"v":1,"d":99980}` (P1, P2) or `{"v":1,"d":80}` (P3).
+
+| Row | Measure | Value | Runs (range) | Date | Machine | Command |
+| --- | --- | --- | --- | --- | --- | --- |
+| P1 | Last page of 100,000 users, before the fix | median 0.182 ms, p90 0.244 ms (N = 200, load 1.69–1.81); own code 60.3%, framework 19.5%, kernel 13.8%, allocator 4.7%, serialization 1.7%, encode 0.3% | 3 (median 0.179–0.236 ms; own code 59.6–61.0%) | 2026-12-12 | `cloud-4` | `scripts/profile-op.sh '/api/users?pageSize=20&cursor=eyJ2IjoxLCJkIjo5OTk4MH0'` at `4e07d98` |
+| P2 | As P1, after `MemoryStore::list` binary-searches the cursor | median 0.071 ms, p90 0.094 ms (N = 200, load 1.52–1.62); framework 40.0%, kernel 30.8%, allocator 13.9%, own code 8.6%, serialization 5.0%, encode 0.3% | 3 (median 0.067–0.076 ms; own code 8.5–10.1%) | 2026-12-12 | `cloud-4` | as P1, with the fix |
+| P3 | Last page of 100 users, before the fix: the developer-sized state | median 0.074 ms, p90 0.092 ms (N = 200, load 1.35–1.50); framework 39.8%, kernel 29.1%, allocator 14.2%, own code 9.8%, serialization 5.0%, encode 0.4% | 3 (median 0.058–0.077 ms; own code 9.7–10.0%) | 2026-12-12 | `cloud-4` | `USERS=100 scripts/profile-op.sh '/api/users?pageSize=20&cursor=eyJ2IjoxLCJkIjo4MH0'`, as P1 |
+
+What it showed: with 100 users (P3) the route's own code is 10% of CPU and nothing stands out.
+With 100,000 users (P1), 60% of the CPU is own code, and the stacks put it under
+`MemoryStore::list`, which scanned every user up to the cursor. That cost is invisible at a
+developer's inventory and dominant at a production one. A binary search on the ascending ids
+(P2) brings a deep page back to the small-store profile and cuts its median 2.6×.
+
 ## Not yet measured
 
 Claims here have no number until a row above backs them.
@@ -62,6 +89,8 @@ Claims here have no number until a row above backs them.
   `cloud-4` (no `libxkbcommon`), so `desktop/target/` after tests has no row beside S5.
 - **Against golang-build.** No row compares `rb loadgen` with golang-build's `cmd/loadgen` on the
   same host.
+- **macOS profiles.** `scripts/profile-op.sh` drives Linux `perf` only. `sample` support,
+  and P1–P3 on a quiet machine, are still to do.
 - **Library hot paths.** `rb-core`'s rate limiter, kv store, id generators and stats have no
   microbenchmarks.
 - **The tunnel.** No throughput or latency row for raw or multiplexed mode.

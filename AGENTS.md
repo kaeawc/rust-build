@@ -77,6 +77,9 @@ Rust port of golang-build: API server, CLI clients, TLS tunnel, and a Rune deskt
 - Never publish an estimate or a number from memory: an unmeasured claim goes under "Not yet
   measured" until it is.
 - Lead with what a user feels and link to the mechanism; state limits plainly.
+- Before optimizing an operation, measure where its time goes: `scripts/profile-op.sh <path>`
+  (Linux `perf`) against production-sized state (`rb serve --seed-users`), not a guess from a code
+  read. Its rows go under "Where the time goes" with median, p90, N, load and the category split.
 - `cargo t` checks that every measured row has a date, a machine and a command, and that the
   README's row links resolve.
 

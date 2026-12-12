@@ -59,7 +59,10 @@ impl MemoryStore {
 impl UserStore for MemoryStore {
     fn list(&self, after: Option<i64>, limit: usize) -> BoxFut<'_, Result<Vec<User>, StoreError>> {
         let users = lock(&self.users);
-        let out = users.iter().filter(|u| after.is_none_or(|a| u.id > a)).take(limit).cloned().collect();
+        // Ids ascend (`create` appends the next one), so the page starts at a binary search, not a
+        // scan: a deep page of 100k users was 60% of a call's CPU (docs/benchmarks.md, P1–P2).
+        let start = after.map_or(0, |a| users.partition_point(|u| u.id <= a));
+        let out = users.get(start..).unwrap_or_default().iter().take(limit).cloned().collect();
         Box::pin(std::future::ready(Ok(out)))
     }
 
