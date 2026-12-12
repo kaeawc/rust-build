@@ -91,7 +91,8 @@ the new one:
 - **Interaction limit** (collaborators only): `interaction-limits.yml` renews it monthly with an
   `INTERACTION_LIMITS_TOKEN` secret (a fine-grained token with Administration: write). Without the
   secret its scheduled run fails; delete the workflow if you don't want the limit.
-- **Labels** the workflows read: `no-changelog`, `breaking-change`.
+- **Labels:** `scripts/repo/labels.sh` creates the triage labels ([docs/triage.md](triage.md)) and
+  the two the workflows read, `no-changelog` and `breaking-change`.
 
 ## 6. Releases
 
