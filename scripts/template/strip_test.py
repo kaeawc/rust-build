@@ -149,10 +149,11 @@ class Repository(unittest.TestCase):
                 self.assertTrue(exists(e.path) or strip.under(e.path, gone), f"{name}: edit of {e.path}")
 
     def test_every_edit_matches_alone_or_after_the_components_it_names(self):
-        # An edit whose text was reworded would otherwise be skipped silently.
+        # An edit whose text was reworded would otherwise be skipped silently. Only on the whole
+        # template: once a component is gone, another's edit may have its alternative wording.
+        if any(not os.path.lexists(os.path.join(ROOT, c.paths[0])) for c in strip.COMPONENTS.values()):
+            self.skipTest("a component is already stripped")
         for name, comp in strip.COMPONENTS.items():
-            if not os.path.lexists(os.path.join(ROOT, comp.paths[0])):
-                continue
             missed = [e for c, e in strip.plan(ROOT, [name], strip.COMPONENTS).unmatched if not e.after]
             self.assertEqual(missed, [], name)
             for e in comp.edits:
