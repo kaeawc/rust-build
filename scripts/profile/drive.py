@@ -95,8 +95,10 @@ def loop(addr, op, users, secs):
     while time.monotonic() < end:
         conn.call(*request(op, users, i))
         i += 1
-        if wraps is not None and i % wraps == 0:
-            print(f"warning: users-deep reused its cursors after {i - start} calls ({wraps} distinct with "
+        # The next call repeats the cursor of the first: `wraps` calls after start, not at the next
+        # multiple of wraps (the two differ when start isn't one).
+        if wraps is not None and i - start == wraps:
+            print(f"warning: users-deep reuses its cursors after {wraps} calls ({wraps} distinct with "
                   f"{users} users): later samples include page-cache hits. Use a larger -u or a "
                   f"shorter -s.", file=sys.stderr)
             wraps = None
