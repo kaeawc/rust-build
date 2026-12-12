@@ -162,3 +162,162 @@ It keeps a fixed skeleton, in order: Working rules, Layout, Benchmarks and publi
 validate, Unsafe boundaries, Map. The e2e test `agents_md_keeps_its_sections_and_size_budget`
 holds the rules to 9,000 bytes and the Map to 3,000 (one line per crate). A rule that needs more
 than a few lines links to a doc here instead; the budget doesn't rise.
+
+## Where an operation's time goes
+
+A wall time says that an operation is slow, not why. Before optimizing one, split its time into
+categories against production-sized state. A lookup that is O(inventory) costs nothing on a
+developer machine with five users and dominates in production.
+
+```bash
+scripts/profile-op.sh -u 50000 healthz users-page users-deep users-create
+scripts/profile-op.sh -u 500000 -t 5 users-deep     # -t: the 5 frames behind each category
+```
+
+For each operation the script:
+
+1. Builds a release `rb` with line tables (in `target/profiling`, so your normal release build
+   isn't touched).
+2. Starts one `rb serve` and seeds it with `-u` users. This is the large-state fixture.
+3. Makes 1 warm-up call and `-n` timed calls (default 200) over one keep-alive connection from a
+   Python client, and prints the median, the p90 and the load average. The client's own time is in
+   these numbers, and the same for every operation. For the server alone, use `rb loadgen` (rows R1–R3).
+4. Runs the operation back to back while `perf record` samples the server for `-s` seconds
+   (default 2), with DWARF call stacks.
+5. Gives each sample the category of the nearest frame, from the leaf up, that has one.
+
+Operations live in `scripts/profile/drive.py`. Categories live in `scripts/profile/categories.tsv`,
+one regex on the frame's crate per line, first match wins; add a line when a new crate shows up as
+`other`. A frame with no category, such as `memcpy`, passes the sample to its caller, so a copy
+counts towards whoever asked for it.
+
+What it can't see:
+
+- perf samples on-CPU time only. Idle threads don't count, and neither do threads blocked on another
+  thread. Time spent asleep or waiting for a subprocess doesn't show either: if the median is far
+  above the CPU the samples account for, look for waits.
+- `users-page` is served from the users cache after its first call (30 s TTL). A tight loop of one
+  URL measures the cache. `users-deep` uses a different cursor on every call, so every call misses
+  and reaches the store.
+
+It needs Linux, `perf` and `perf_event_paranoid` ≤ 2. On Ubuntu, install `linux-tools-generic`.
+On a cloud VM, `/usr/bin/perf` refuses the kernel; the script then uses the versioned binary under
+`/usr/lib/linux-tools`. On macOS, `sample <pid> 2` gives the same stacks, but the categorizer reads
+`perf script` output only.
+
+### What it found
+
+At 50,000 users, the store's share of a deep page was 26%
+([O3](benchmarks.md#where-an-operations-time-goes)). At 500,000 it was 80%, and the page took
+0.92 ms ([O5](benchmarks.md#where-an-operations-time-goes)). `MemoryStore::list` scanned from the
+first user to the cursor. Ids only ascend, so it now binary-searches for the cursor:
+a deep page at 500,000 users now takes 0.127 ms, with the store at 3% of it
+([O6, O7](benchmarks.md#where-an-operations-time-goes)). Everywhere else, the kernel's network
+syscalls take the largest share, 55–63%, because one request per round trip is mostly I/O. The
+routing and middleware stack (axum, tower-http's trace, request-id, timeout and compression
+layers) comes next at 12–17%, ahead of hyper itself.
+
+## Which crate gates the build
+
+As a workspace grows, one shared crate tends to absorb everything. Its compile then sits on every
+build's critical path, and any edit to it rebuilds every dependent. Look before splitting
+anything: the crate that gates the build is often not the one you'd guess.
+
+### Measuring
+
+```bash
+cargo clean -p <each workspace crate> --profile ci   # what CI's cache restores: deps built, ours not
+cargo test --no-run --locked --profile ci --workspace --timings
+```
+
+Open `target/cargo-timings/cargo-timing.html`. In the unit graph, find units that **start late
+and end last**: everything after them waits. Also find units that **many others wait on**: in the
+table, a unit whose end time is the start time of several others. `UNIT_DATA` in the same file has
+each unit's start and duration if you'd rather script it.
+
+To compare a change, use the method from #31:
+
+- a fresh `CARGO_TARGET_DIR` per variant;
+- a warm-up run before timing incremental builds;
+- variants alternated, with medians of at least 3 runs;
+- the host's load recorded.
+
+Put the result in [benchmarks.md](benchmarks.md).
+
+### What it shows here
+
+- **Cold:** `rustls` (opt-level 2 in dev) and `ring`'s build script bound the build. No workspace
+  crate starts before 12 s ([L8](benchmarks.md#ci-work-locally)).
+- **Warm:** with dependencies cached, as in CI, the build closes with the `rb` app's three large
+  targets: the bin, its unit tests and `e2e`, about 4 s each, in parallel
+  ([L7](benchmarks.md#ci-work-locally)). `rb-core` takes under a second.
+
+So today the bottleneck is the app crate, not `rb-core`.
+
+### Keeping `rb-core` splittable
+
+`rb-core` stays cheap to split only while its top-level modules form a DAG. If `a` names
+`crate::b` and `b` names `crate::a`, neither can move to its own crate until the cycle is broken,
+and a cycle held together by a few shared types grows quickly. The unit test
+`module_graph::top_level_modules_have_no_cycles` in `crates/rb-core/src/lib.rs` fails when one
+forms. It reads any `crate::name` or `super::name` text (and each item of a `crate::{...}` group),
+comments included, so a stale path in a comment counts too. It misses a module used only through a
+re-export in `lib.rs`. To break a cycle, move the shared types it needs into a small leaf module
+(later a leaf crate), so both sides depend on that instead of on each other.
+
+To split a large crate:
+
+1. Find the cycles (strongly connected components) and break them.
+2. Move shared types to a leaf.
+3. Split the rest into crates that can build in parallel.
+
+## CLI cold start
+
+A CLI that an agent or script runs thousands of times pays process start-up on every call. Clap
+builds its whole command tree before any command runs, so with many subcommands that can be a large
+share of a short command. Measure before cutting it.
+
+### Measuring
+
+1. Compare `--version` against the process floor: `scripts/cli-start.sh` times `/bin/true`,
+   `rb --version`, a short command and `rb call` as fresh processes (hyperfine `-N`, so no shell
+   start-up is counted), and prints each median with its distance from the floor.
+2. Time clap on its own. Without `perf`, paste this at the top of `main` in `apps/rb/src/main.rs`
+   for one release build, and don't commit it:
+
+   ```rust
+   if let Ok(n) = std::env::var("RB_CLAP_BENCH") {
+       let n: u32 = n.parse()?;
+       let t = std::time::Instant::now();
+       for _ in 0..n {
+           std::hint::black_box(Cli::try_parse_from(["rb", "token", "issue", "--sub", "bench"]).ok());
+       }
+       println!("{:?}", t.elapsed() / n);
+       return Ok(());
+   }
+   ```
+
+   `RB_CLAP_BENCH=1` gives the first parse in a fresh process, which is what each call pays (page
+   faults included). A large `n` gives the steady-state cost, which is much lower and not what a
+   one-shot process sees.
+
+### Deciding
+
+If clap's first parse is more than about a fifth of a hot command, consider a hand-written fast
+path for that command. Otherwise don't.
+
+Today it isn't: clap's first parse is 0.25 ms of `rb token issue`'s 2.06 ms, about 12%
+([P4, P2](benchmarks.md#cli-start-up)). The process floor alone is 1.13 ms
+([P1](benchmarks.md#cli-start-up)). `rb`'s agent front, `rb mcp`, is one long-lived process, so it
+pays start-up once rather than per call.
+
+If a fast path is ever added, keep it from drifting from the clap definition:
+
+- It builds the same `Cli` struct. Anything it doesn't recognize (any flag, a wrong count, a parse
+  failure) returns `None` and falls back to `Cli::parse_from`, so help and errors stay clap's.
+- A test walks `Cli::command().get_arguments()` for each subcommand the fast path accepts. It
+  compares id, long and short names, aliases, `env`, defaults, `num_args`, action and position with
+  a table the fast path declares, so an `env =` or default added in clap fails the test rather than
+  being ignored.
+- A test parses each accepted form both ways and compares every field.
+- Add a before/after row from `scripts/cli-start.sh`.

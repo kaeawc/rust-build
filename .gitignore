@@ -10,3 +10,4 @@ lcov.info
 /dist/
 # tear-pbt saves local failures here and replays them first; a real bug becomes a named test.
 .tear-failures/
+__pycache__/

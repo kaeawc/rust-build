@@ -1,6 +1,6 @@
 //! Storage backends for rust-build, each behind an off-by-default feature.
 //!
-//! - [`migrate`]: the embedded `sql/migrations` list, the [`migrate::Migrator`] trait and
+//! - [`migrate`]: the embedded `migrations/` list, the [`migrate::Migrator`] trait and
 //!   [`migrate::FakeMigrator`] (always built); `PgMigrator` with `postgres`. The on-disk layout,
 //!   `schema_migrations` table and advisory lock match golang-migrate, so the Go and Rust tools
 //!   can share a database.
