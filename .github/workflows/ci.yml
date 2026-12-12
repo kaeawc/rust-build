@@ -103,11 +103,13 @@ jobs:
         with:
           shared-key: lint
           save-if: ${{ github.event_name == 'push' }}
+      # recover.sh: a broken-cache failure gets its narrow fix and one retry, not a cold rebuild
+      # (docs/ci.md, "A broken target dir"); any other failure fails as it is.
       - if: steps.changes.outputs.rust == 'true'
-        run: cargo clippy --locked --all-targets --profile ci -- -D warnings
+        run: scripts/ci/recover.sh cargo clippy --locked --all-targets --profile ci -- -D warnings
       # Optional features (OpenTelemetry, database backends) compile and lint too.
       - if: steps.changes.outputs.rust == 'true'
-        run: cargo clippy --locked --all-targets --all-features --profile ci -- -D warnings
+        run: scripts/ci/recover.sh cargo clippy --locked --all-targets --all-features --profile ci -- -D warnings
       # macOS- and Windows-only code (`cfg(unix)`/`cfg(not(unix))` arms, `target_os` gates) is
       # type-checked and linted here, on Linux: clippy stops before codegen, so no SDK or linker.
       - if: steps.changes.outputs.rust == 'true'
@@ -116,7 +118,7 @@ jobs:
         run: scripts/cross-clippy.sh x86_64-pc-windows-msvc --locked --all-features --profile ci
       # Doctests are off, so this is what compiles the docs: broken intra-doc links fail here.
       - if: steps.changes.outputs.rust == 'true'
-        run: cargo doc --locked --workspace --no-deps --all-features --profile ci
+        run: scripts/ci/recover.sh cargo doc --locked --workspace --no-deps --all-features --profile ci
         env:
           RUSTDOCFLAGS: -D warnings
 
@@ -264,7 +266,7 @@ jobs:
       # (rb_testkit::Scratch removes each on drop, panics included) or a process in its session
       # (one a test orphaned, which nextest's leak-timeout can't see once it lets go of the output).
       - if: steps.changes.outputs.rust == 'true'
-        run: scripts/leak-check.sh cargo nextest run --locked --cargo-profile ci --profile ci
+        run: scripts/leak-check.sh scripts/ci/recover.sh cargo nextest run --locked --cargo-profile ci --profile ci
         env:
           PBT_SEED: "20261212"
           PBT_FAILURE_DIR: none
