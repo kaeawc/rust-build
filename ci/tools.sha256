@@ -1,0 +1,8 @@
+228d7123924318c2c1d86dbdac773660d8234e2c3de72f3f364de470b1f79467  cargo-binstall-1.30.0-x86_64-unknown-linux-musl.tgz
+a6ecf6ba095275c13bf859566a541e820c699346250c57ea8d17b222050aaef7  cargo-binstall-1.30.0-aarch64-unknown-linux-musl.tgz
+8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198  shellcheck-v0.11.0.linux.x86_64.tar.xz
+12b331c1d2db6b9eb13cfca64306b1b157a86eb69db83023e261eaa7e7c14588  shellcheck-v0.11.0.linux.aarch64.tar.xz
+# strip:web begin
+94559b3b528995a49452f9f2404cec74f2efd7d06e0a000a8cd214b02c3666eb  bun-1.4.5-linux-x64.zip
+18656a3bf0ea5641f5796ae4213b75255579a70a0fded2f337933785568cdf84  bun-1.4.5-linux-aarch64.zip
+# strip:web end

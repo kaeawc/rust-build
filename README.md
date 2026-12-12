@@ -223,6 +223,7 @@ cargo lint     # alias: clippy --all-targets -D warnings
 bacon          # re-check on save (t: tests, c: clippy, d: desktop)
 make ci        # fmt + lint + test, like CI
 make tools     # cargo-binstall → nextest, bacon, sccache (prebuilt binaries)
+scripts/cloud-env-setup.sh    # fresh VM or agent: toolchain + CI's tools, warm caches
 make worktree NAME=my-branch  # new worktree beside this checkout (docs/development.md)
 ```
 

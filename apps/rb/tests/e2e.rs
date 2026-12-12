@@ -1275,6 +1275,47 @@ fn rust_sources(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
     }
 }
 
+/// One version per tool (ci/tools.txt): every tarball `scripts/cloud-env-setup.sh` downloads at
+/// the pinned version has a SHA-256 in ci/tools.sha256, so bumping a version without its hash fails
+/// here, not on someone's new VM.
+/// The web workflows' `BUN_VERSION` is the pinned bun too. strip:web
+#[test]
+fn tool_pins_agree_across_ci_and_the_setup_script() {
+    let tools = repo_file("ci/tools.txt");
+    let version = |tool: &str| {
+        tools
+            .lines()
+            .filter(|l| !l.starts_with('#'))
+            .find_map(|l| {
+                let mut f = l.split_whitespace();
+                (f.next() == Some(tool)).then(|| f.next().expect("a version").to_string())
+            })
+            .unwrap_or_else(|| panic!("ci/tools.txt: no {tool}"))
+    };
+    let sums = repo_file("ci/tools.sha256");
+    let names: Vec<&str> = sums.lines().filter_map(|l| l.split_whitespace().nth(1)).collect();
+    let (binstall, shellcheck) = (version("cargo-binstall"), version("shellcheck"));
+    let mut wants = Vec::new();
+    for arch in ["x86_64", "aarch64"] {
+        wants.push(format!("cargo-binstall-{binstall}-{arch}-unknown-linux-musl.tgz"));
+        wants.push(format!("shellcheck-v{shellcheck}.linux.{arch}.tar.xz"));
+    }
+    // strip:web begin
+    let bun = version("bun");
+    for wf in ["web.yml", "audit.yml", "release.yml"] {
+        let text = repo_file(&format!(".github/workflows/{wf}"));
+        let pinned: Vec<&str> = text.lines().filter_map(|l| l.trim().strip_prefix("BUN_VERSION:")).map(str::trim).collect();
+        assert_eq!(pinned, [bun.as_str()], "{wf}: BUN_VERSION vs ci/tools.txt");
+    }
+    for arch in ["x64", "aarch64"] {
+        wants.push(format!("bun-{bun}-linux-{arch}.zip"));
+    }
+    // strip:web end
+    for want in &wants {
+        assert!(names.contains(&want.as_str()), "ci/tools.sha256 has no {want}: add its SHA-256");
+    }
+}
+
 /// MSRV policy (docs/development.md#msrv): `rust-version` is the pinned toolchain's minor version,
 /// and clippy's `msrv` says the same, so a toolchain bump moves all three together.
 #[test]

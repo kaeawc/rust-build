@@ -27,6 +27,8 @@ What you wait for between saving a file and seeing the result.
 | B3 | `cargo t` (every test, nextest) after a one-line edit in `rb-core` | 2.73 s | 5 (2.45–2.83 s) | 2026-12-10 | `cloud-4` | as B2, timing `'cargo t --no-fail-fast'` |
 | B4 | CI wall time, push to `main` (jobs run in parallel) | 52 s | 3 (44–99 s) | 2026-12-10 | `gha` | `gh api "repos/kaeawc/rust-build/actions/runs/<id>"`: `updated_at − run_started_at` for the last 3 green `main` runs of `ci.yml` |
 | B5 | CI job times: `fmt` · `deny` · `lint` · `test` · `build` | 14 · 15 · 22 · 32 · 47 s | 3 (fmt 13–16, deny 14–16, lint 20–31, test 24–94, build 42–52 s) | 2026-12-10 | `gha` | `gh api "repos/kaeawc/rust-build/actions/runs/<id>/jobs"`: `completed_at − started_at` per job, same 3 runs as B4 |
+| B6 | Desktop: clean `cargo test --no-run` (dependencies already downloaded), before → after `[profile.test.package."*"] opt-level = 0` | 264.2 s → 75.4 s wall; 966 → 245 CPU-s (user + sys) | 3 each, interleaved (before 260.2–265.6 s, 961–975 CPU-s; after 74.8–78.3 s, 230–245 CPU-s) | 2026-12-12 | `cloud-4` | in `desktop/`, with `libxkbcommon-dev libwayland-dev` installed and `CARGO_INCREMENTAL=0`, per manifest: `cargo clean -q && time cargo test --no-run -q` (bash `time`: real, user + sys) |
+| B7 | Desktop: `cargo test` after B6's build (5 headless view and backend tests), before → after | 0.27 s → 0.43 s | 3 each (before 0.26–0.28 s; after 0.42–0.45 s) | 2026-12-12 | `cloud-4` | as B6, then `time cargo test -q` |
 | B8 | `cargo test --workspace --no-run` after a one-line edit in `rb-core`: dev `codegen-units = 16` (now the default) against cargo's default (256 units for our incremental crates, 16 for dependencies) | 1.81 s (cargo's default: 4.04 s) | 15 each, 5 rounds alternated (16: 1.03–4.10 s; default: 1.99–8.78 s); 16 units had the lower median in every round; load 57–66 on 16 CPUs | 2026-12-12 | `m3max-busy` | on `2588060` (before the change): `CARGO_BUILD_JOBS=16 scripts/bench-variants.sh -r 5 -n 3 -p 'echo "// b $RANDOM" >> crates/rb-core/src/lib.rs' -c 'git checkout -q -- crates/rb-core/src/lib.rs' -- 'cargo test --workspace --no-run -q' -- RB_DEFAULT=1 CARGO_PROFILE_DEV_CODEGEN_UNITS=16` (`RB_DEFAULT=1` sets nothing) |
 | B9 | Every test binary rebuilt after touching `rb-core` (all features), by linker: rust-lld (the x86_64 Linux default) · mold 2.30 | 3.26 · 3.48 s | 5 each, interleaved (3.07–3.43 · 3.24–4.53 s) | 2026-12-12 | `cloud-4` | `touch crates/rb-core/src/lib.rs && cargo test --workspace --all-features --no-run -q`, mold with `RUSTFLAGS='-C link-arg=-fuse-ld=mold'`, each in its own warm target dir |
 
@@ -130,6 +132,19 @@ medians'.
 | O5 | As O3, 500,000 users, before the store change | median 0.922 ms, p90 1.077 ms; store 80% · kernel 9% · routing and middleware 4% · async runtime 3% | 3 × 200 calls (0.709–0.951 ms); load 1.6–2.4 | 2026-12-12 | `cloud-4b` | `scripts/profile-op.sh -u 500000 users-deep`, 3 times, with `store.rs` as in O3 |
 | O6 | As O5, after: `MemoryStore::list` binary-searches for the cursor | median 0.127 ms, p90 0.156 ms; kernel 46% · routing and middleware 16% · hyper 13% · async runtime 6%; store 3% | 3 × 200 calls (0.103–0.128 ms); load 1.4–1.6 | 2026-12-12 | `cloud-4b` | `scripts/profile-op.sh -u 500000 users-deep`, 3 times |
 | O7 | As O3, after the store change | median 0.112 ms, p90 0.143 ms; kernel 50% · routing and middleware 15% · hyper 12% · async runtime 8%; store 2% | 3 × 200 calls (0.097–0.124 ms); load 1.3–1.6 | 2026-12-12 | `cloud-4b` | `scripts/profile-op.sh -u 50000 users-deep`, 3 times |
+
+## CLI start-up
+
+One release `rb` (`cargo build --release -p rb`), each command run as a fresh process with no shell
+(hyperfine `-N`), 3 rounds of 200 runs after 20 warm-up runs. `/bin/true` is the process floor on
+the same host. Load average was 1.1–1.7. See [CLI cold start](development.md#cli-cold-start).
+
+| Row | Measure | Value | Runs (range) | Date | Machine | Command |
+| --- | --- | --- | --- | --- | --- | --- |
+| P1 | `rb --version`, against `/bin/true` | 1.97 ms (`/bin/true` 1.13 ms) | 600 (1.63–4.76 ms; `/bin/true` 0.88–7.51 ms) | 2026-12-12 | `cloud-4b` | `scripts/cli-start.sh` |
+| P2 | `rb token issue --sub bench` (a short synchronous command) | 2.06 ms | 600 (1.64–4.82 ms) | 2026-12-12 | `cloud-4b` | `scripts/cli-start.sh` |
+| P3 | `rb call` with no method (builds the capability table, lists it) | 2.71 ms | 600 (2.09–7.55 ms) | 2026-12-12 | `cloud-4b` | `scripts/cli-start.sh` |
+| P4 | clap's share of P2: the first `Cli::try_parse_from` in a fresh process | 0.25 ms (repeated in one process: 80 µs, 5 runs of 2,000, 78–102 µs) | 200 (0.21–0.82 ms) | 2026-12-12 | `cloud-4b` | the `RB_CLAP_BENCH` snippet in [development.md](development.md#cli-cold-start), release build, then `for i in $(seq 200); do RB_CLAP_BENCH=1 target/release/rb; done` |
 
 ## Not yet measured
 
