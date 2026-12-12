@@ -56,13 +56,23 @@ impl TrafficRow {
     }
 }
 
+/// The capability-table method behind the traffic panel (`rb_server::methods`).
+pub const TRAFFIC: &str = "admin.traffic";
+
+/// Where a table method is called: the same `/api/call/{name}` that `rb call --url` and the MCP
+/// front use, so the desktop needs no route of its own per operation.
+fn call_url(base: &str, method: &str) -> String {
+    format!("{base}/api/call/{method}")
+}
+
 #[derive(Clone, Debug)]
 pub struct Fetched {
     pub health: Health,
     pub traffic: Option<Vec<TrafficRow>>,
 }
 
-/// One refresh: health (with protocol) and the traffic table. Blocking; call from a worker.
+/// One refresh: health (with protocol, from `/api/info`, which describes the connection and so
+/// isn't a table method) and the traffic table. Blocking; call from a worker.
 pub fn fetch(base: &str) -> Fetched {
     let base = base.trim_end_matches('/').to_string();
     rt().block_on(async move {
@@ -81,7 +91,7 @@ pub fn fetch(base: &str) -> Fetched {
             Err(e) => Health::Down(e.to_string()),
         };
         let traffic = match health {
-            Health::Up { .. } => client.get_json::<Vec<TrafficRow>>(&format!("{base}/api/admin/traffic")).await.ok(),
+            Health::Up { .. } => client.post_json::<_, Vec<TrafficRow>>(&call_url(&base, TRAFFIC), &serde_json::json!({})).await.ok(),
             _ => None,
         };
         Fetched { health, traffic }
@@ -134,4 +144,25 @@ pub fn start_embedded() -> Result<Embedded, String> {
         let _ = rx.await;
     }));
     Ok(Embedded { url: format!("http://{addr}"), stop: Some(stop) })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_desktop_calls_read_only_table_methods() {
+        let m = rb_server::methods::find(TRAFFIC).expect("admin.traffic is in the table");
+        assert_eq!(m.safety, rb_server::methods::Safety::ReadOnly);
+        assert_eq!(call_url("http://h:1", TRAFFIC), "http://h:1/api/call/admin.traffic");
+    }
+
+    #[test]
+    fn refresh_reads_traffic_through_the_table() {
+        let server = start_embedded().expect("embedded server");
+        let fetched = fetch(&server.url);
+        assert!(matches!(fetched.health, Health::Up { .. }), "{:?}", fetched.health);
+        let rows = fetched.traffic.expect("traffic from /api/call/admin.traffic");
+        assert!(rows.iter().any(|r| r.path == "/api/info"), "{rows:?}");
+    }
 }
