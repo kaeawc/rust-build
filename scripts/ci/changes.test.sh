@@ -20,6 +20,7 @@ check rust=false .github/ISSUE_TEMPLATE/bug.yml .github/pull_request_template.md
 check rust=false fuzz/fuzz_targets/tunnel_path.rs fuzz/Cargo.toml .github/workflows/fuzz.yml .github/workflows/hosts.yml changelog.d/x.fixed.md
 check rust=false _typos.toml .shellcheckrc
 check rust=false scripts/template/init.py scripts/template/check.sh .github/workflows/template.yml
+check rust=false scripts/repo/labels.sh .github/labels.tsv
 check rust=true ci/tools.txt
 check rust=true docs/benchmarks.md
 check rust=true README.md

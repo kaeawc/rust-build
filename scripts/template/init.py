@@ -3,6 +3,7 @@
 
     scripts/template/init.py --name acme [--bin acme] --repo you/acme-tools [--dry-run] [--strict]
         [--no-cargo]
+    scripts/template/init.py --filter --name acme [--bin acme] --repo you/acme-tools < in > out
 
 --name is the crate prefix (rb-core -> acme-core, rb_core:: -> acme_core::, RB_* -> ACME_*).
 --bin is the CLI binary and its package (rb -> acme; default: --name). --repo is owner/name on
@@ -12,7 +13,9 @@ Rewrites every tracked text file and renames tracked paths (crates/rb-core -> cr
 apps/rb -> apps/acme), then lists anything that still names the template. Refuses a dirty tree, so
 `git diff` shows exactly what it did; --dry-run only reports; --strict fails (exit 1) if anything
 still names the template or a re-lock fails; --no-cargo skips the re-lock and rustfmt (no toolchain
-or network: a rename check only). Running it again is a no-op. Then follow docs/template.md.
+or network: a rename check only). Running it again is a no-op. It writes .template.toml (the
+template, the names, the tree it copied) for update.sh; --filter only renames stdin to stdout,
+which is how update.sh --patch maps a template diff onto the project. Then follow docs/template.md.
 """
 import argparse
 import os
@@ -24,8 +27,9 @@ import sys
 OLD_OWNER, OLD_REPO, OLD_PREFIX, OLD_BIN = "kaeawc", "rust-build", "rb", "rb"
 # Lockfiles get the crate-prefix rule only: hashes in them can hold a bare "rb".
 LOCKFILES = ("Cargo.lock", "bun.lock")
-# The template machinery itself (it names the template on purpose; delete it after init).
-OWN = ("scripts/template/", "docs/template.md", ".github/workflows/template.yml")
+# The template machinery itself: it names the template on purpose and is never rewritten.
+TEMPLATE_FILE = ".template.toml"
+OWN = ("scripts/template/", "docs/template.md", ".github/workflows/template.yml", TEMPLATE_FILE)
 # Text that names the template's owner on purpose and stays: links to outside evidence and the
 # waaagh App broker action (docs/template.md says when to delete its workflow).
 KEEP = re.compile(r"kaeawc/(golang-build|simee|auto-mobile|waaagh)\b|~/kaeawc/")
@@ -71,6 +75,18 @@ def rewrite(text, path, table, bin_):
     return text
 
 
+def filter_diff(text, table, bin_):
+    """Rename a template diff for this project, file by file: a file of the template machinery
+    (OWN) keeps the template's names, as init.py left it."""
+    out, own = [], False
+    for line in text.splitlines(keepends=True):
+        m = re.match(r"diff --git a/(\S+) b/", line)
+        if m:
+            own = m.group(1).startswith(OWN)
+        out.append(line if own else rewrite(line, "", table, bin_))
+    return "".join(out)
+
+
 def new_path(path, name, bin_, repo):
     parts = []
     for p in path.split("/"):
@@ -91,6 +107,7 @@ def main():
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--strict", action="store_true", help="exit 1 if anything still names the template")
     ap.add_argument("--no-cargo", action="store_true", help="skip the Cargo.lock re-lock and rustfmt")
+    ap.add_argument("--filter", action="store_true", help="rename stdin to stdout (update.sh --patch) and exit")
     a = ap.parse_args()
     bin_ = a.bin or a.name
     ident = re.compile(r"[a-z][a-z0-9]*")
@@ -100,11 +117,16 @@ def main():
     if not re.fullmatch(r"[A-Za-z0-9-]+/[A-Za-z0-9._-]+", a.repo):
         sys.exit(f"init: --repo {a.repo!r}: want owner/name")
     owner, repo = a.repo.split("/")
+    table = rules(a.name, bin_, owner, repo)
+    if a.filter:
+        sys.stdout.write(filter_diff(sys.stdin.read(), table, bin_))
+        return
     os.chdir(git("rev-parse", "--show-toplevel").strip())
     if not a.dry_run and git("status", "--porcelain").strip():
         sys.exit("init: the working tree has changes; commit or stash them first")
 
-    table = rules(a.name, bin_, owner, repo)
+    # The template's tree as it was copied: update.sh finds the template commit with this tree.
+    tree = git("rev-parse", "HEAD^{tree}").strip()
     changed = 0
     files = [
         f
@@ -147,6 +169,18 @@ def main():
                 os.rmdir(d)
                 d = os.path.dirname(d)
 
+    if not a.dry_run and changed and not os.path.exists(TEMPLATE_FILE):
+        with open(TEMPLATE_FILE, "w", encoding="utf-8") as fh:
+            fh.write(
+                "# Where this project came from, for scripts/template/update.sh (docs/template.md,\n"
+                '# "Updating from the template"). update.sh turns `tree` into the template commit it\n'
+                "# matches; `update.sh --mark` moves `commit` forward as you take the template's changes.\n"
+                f'template = "{OLD_OWNER}/{OLD_REPO}"\n'
+                f'name = "{a.name}"\n'
+                f'bin = "{bin_}"\n'
+                f'repo = "{owner}/{repo}"\n'
+                f'tree = "{tree}"\n'
+            )
     failed = False
     if not a.dry_run and changed and not a.no_cargo and shutil.which("cargo"):
         # Renamed packages move in Cargo.lock's order, and the binary's package keeps its old name

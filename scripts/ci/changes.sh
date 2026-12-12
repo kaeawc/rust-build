@@ -22,6 +22,8 @@ not_rust() {
     .github/workflows/interaction-limits.yml | .github/dependabot.yml | .github/CODEOWNERS) return 0 ;;
     .github/workflows/changelog.yml | .github/workflows/hosts.yml | .github/workflows/fuzz.yml) return 0 ;;
     fuzz/* | scripts/template/* | .github/workflows/template.yml) return 0 ;;
+    scripts/repo/*) return 0 ;;
+    .github/labels.tsv) return 0 ;;
     _typos.toml | .shellcheckrc | .editorconfig) return 0 ;;
     .github/*.md | LICENSE* | *.md) [[ "$1" != */* || "$1" == .github/* ]] ;;
     *) return 1 ;;

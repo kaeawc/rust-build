@@ -88,7 +88,7 @@ jobs:
         with:
           workspaces: desktop
           shared-key: desktop-${{ matrix.name }}
-          cache-on-failure: true
+          save-if: ${{ github.event_name == 'schedule' }}
       # No --locked: root dependency bumps (Dependabot) change what the shared path crates need,
       # and desktop/Cargo.lock can't be updated by those PRs. Rune itself stays pinned by rev.
       - run: cargo clippy --all-targets --profile ci -- -D warnings
