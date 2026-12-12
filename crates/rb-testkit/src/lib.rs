@@ -124,13 +124,17 @@ mod sys {
     use std::os::unix::process::CommandExt as _;
     use std::process::{Command, Stdio};
 
-    pub fn new_group(cmd: &mut Command) {
+    pub(crate) fn new_group(cmd: &mut Command) {
         cmd.process_group(0);
     }
 
     /// `kill -KILL -- -<pgid>`: std has no safe killpg, and the workspace forbids `unsafe`.
     /// An empty group (everything already exited) is not an error.
-    pub fn kill_group(pgid: u32) {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "std has no safe killpg and the workspace forbids `unsafe`; test-only, once per stopped group"
+    )]
+    pub(crate) fn kill_group(pgid: u32) {
         let _ = Command::new("kill")
             .args(["-KILL", "--", &format!("-{pgid}")])
             .stdin(Stdio::null())
@@ -144,12 +148,13 @@ mod sys {
 mod sys {
     use std::process::Command;
 
-    pub fn new_group(_: &mut Command) {}
+    pub(crate) fn new_group(_: &mut Command) {}
 
-    pub fn kill_group(_: u32) {}
+    pub(crate) fn kill_group(_: u32) {}
 }
 
 #[cfg(test)]
+#[expect(clippy::disallowed_methods, reason = "the group tests spawn a shell that starts a grandchild")]
 mod tests {
     use super::*;
 
