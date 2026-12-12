@@ -8,6 +8,9 @@ release's heading.
 
 ### Added
 
+- `docker-compose.yml` for `rb devup`: Postgres 17, Valkey 8, an OpenTelemetry collector and the
+  API image, on the ports and credentials `rb devup env` prints. The README lists every `rb`
+  command.
 - `rb mcp`: an MCP server over stdio with one tool per capability-table method. Tool annotations
   come from each method's safety class, and results carry the full JSON as text (plus
   `structuredContent` on protocol revision 2025-06-18).

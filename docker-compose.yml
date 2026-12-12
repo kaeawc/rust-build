@@ -1,0 +1,69 @@
+# Local stack for `rb devup`: Postgres, Valkey, an OpenTelemetry collector and the API.
+# Host ports and credentials match `rb devup env`, so `eval "$(rb devup env)"` points a local
+# `rb serve` (or `rb migrate`, `rb jobs`) at the same databases.
+
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: appuser
+      POSTGRES_PASSWORD: apppass
+      POSTGRES_DB: appdb
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "appuser", "-d", "appdb"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+  valkey:
+    image: valkey/valkey:8
+    ports:
+      - "127.0.0.1:6379:6379"
+    healthcheck:
+      test: ["CMD", "valkey-cli", "ping"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.120.0
+    command: ["--config=/etc/otelcol/config.yaml"]
+    volumes:
+      - ./ci/otel-collector.yaml:/etc/otelcol/config.yaml:ro
+    ports:
+      - "127.0.0.1:4318:4318"
+
+  # The release image (ci/Dockerfile, `--features full`), migrating on boot.
+  api:
+    build:
+      context: .
+      dockerfile: ci/Dockerfile
+    environment:
+      RB_ADDR: 0.0.0.0:8080
+      DATABASE_URL: postgres://appuser:apppass@postgres:5432/appdb?sslmode=disable
+      VALKEY_URL: redis://valkey:6379
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+      RB_MIGRATE_ON_BOOT: "true"
+      RB_JOBS: "true"
+    ports:
+      - "127.0.0.1:8080:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      valkey:
+        condition: service_healthy
+      otel-collector:
+        condition: service_started
+    healthcheck:
+      # The image is distroless (no shell, no curl): `rb get` exits non-zero on a non-2xx.
+      test: ["CMD", "/rb", "get", "http://127.0.0.1:8080/readyz"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+volumes:
+  pgdata:

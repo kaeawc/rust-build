@@ -56,6 +56,28 @@ cd desktop && cargo run                                   # desktop app (starts 
 cd desktop && cargo run -- --snap panel.png --scene demo  # render it headless
 ```
 
+### Commands
+
+`rb --help` lists them; `rb <command> --help` gives the flags.
+
+| Command | |
+| --- | --- |
+| `rb serve` | API + WebSocket server; `--database-url`, `--valkey-url`, `--migrate`, `--jobs` |
+| `rb get`, `rb ws`, `rb loadgen` | HTTP request, WebSocket client, load generator |
+| `rb tunnel server\|client` | TLS tunnel (raw or HTTP/2-multiplexed) |
+| `rb cert`, `rb token issue\|verify`, `rb env --preset` | dev certificate, HS256 tokens, `.env` from a preset |
+| `rb migrate status\|up\|up-one\|down\|force\|list` | schema migrations; `--fake` needs no database |
+| `rb jobs ping\|counts\|work` | enqueue, count by state, run workers (`--heartbeat`) |
+| `rb admin users\|health\|traffic\|status` | inspect a running server over its API (`--url`, `--json`) |
+| `rb call [method]`, `rb mcp` | the capability table from the shell, or as an MCP server over stdio |
+| `rb devup up\|down\|ps\|logs\|restart\|env` | the local stack in `docker-compose.yml` (Postgres 17, Valkey 8, OTel collector, the API) |
+| `rb scaffold crate\|command\|handler <name>` | generate code (`--dry-run`; never overwrites) |
+| `rb inspect --scenario steady\|bursty\|noisy` | event-bus demo with a live counter report |
+
+`rb devup up` builds the API image from `ci/Dockerfile` and waits for every health check;
+`eval "$(rb devup env)"` points a local `rb serve`, `rb migrate` or `rb jobs` at the same
+Postgres and Valkey.
+
 ### Tunnel
 
 Each client connection is one TLS connection (raw mode) unless the client names a `--target`.
@@ -244,7 +266,7 @@ time and per-job times: [B4, B5](docs/benchmarks.md#build-loop).
 | `internal/healthcheck` | `rb_server::Probe`, parallel with per-probe timeout |
 | `cmd/loadgen` | `rb loadgen` / `rb_client::loadgen`, and the desktop app's load card |
 | `cmd/onboard --preset --yes` | `rb env --preset` |
-| `cmd/admin` TUI | desktop app (traffic, health, embedded server) |
+| `cmd/admin` TUI | `rb admin`, and the desktop app (traffic, health, embedded server) |
 | `internal/clock`, `idgen`, `random`, `retry`, `circuitbreaker`, `ratelimit`, `kv`, `eventbus`, `paginator`, `tokens` | `rb-core` modules, `rb-tokens` |
 | River jobs | `rb-jobs`, `rb jobs`, `rb serve --jobs` |
 | — | `rb-tls`, `rb-tunnel`, HTTP/2, `wss://`, mTLS |

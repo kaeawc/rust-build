@@ -657,6 +657,105 @@ async fn loadgen_against_a_live_server() {
     srv.shutdown().await;
 }
 
+/// Runs the `rb` binary off the runtime's workers, with the stack env vars cleared.
+async fn rb(args: &[&str]) -> std::process::Output {
+    let args: Vec<String> = args.iter().map(|a| (*a).to_owned()).collect();
+    tokio::task::spawn_blocking(move || {
+        std::process::Command::new(env!("CARGO_BIN_EXE_rb"))
+            .args(&args)
+            .env_remove("DATABASE_URL")
+            .env_remove("VALKEY_URL")
+            .env_remove("RB_URL")
+            .env_remove("OTEL_EXPORTER_OTLP_ENDPOINT")
+            .output()
+            .expect("run rb")
+    })
+    .await
+    .expect("join")
+}
+
+fn stdout_ok(out: &std::process::Output) -> String {
+    assert!(out.status.success(), "rb failed: {}", String::from_utf8_lossy(&out.stderr));
+    String::from_utf8(out.stdout.clone()).expect("utf-8")
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn admin_reads_users_health_traffic_and_status_from_a_live_server() {
+    let srv = Server::start(None).await;
+    let url = srv.url("http", "");
+    let h1 = client(ClientOptions::default());
+    // 5 seeded + 100 created: more than one 100-row page, so `users` must follow the cursor.
+    for i in 0..100 {
+        let _: User = h1.post_json(&srv.url("http", "/api/users"), &serde_json::json!({"name": format!("user{i}")})).await.expect("create");
+    }
+
+    let users = stdout_ok(&rb(&["admin", "--url", &url, "users"]).await);
+    assert!(users.starts_with("      ID  NAME\n"), "{users}");
+    assert!(users.contains("user99\n"), "{users}");
+    assert!(users.ends_with("105 users\n"), "{users}");
+    let listed: Vec<Value> = serde_json::from_slice(&rb(&["admin", "--url", &url, "--json", "users"]).await.stdout).expect("json users");
+    let ids: Vec<i64> = listed.iter().map(|u| u["id"].as_i64().expect("id")).collect();
+    assert_eq!(ids, (1..=105).collect::<Vec<_>>(), "every page once, in order");
+
+    let health = stdout_ok(&rb(&["admin", "--url", &url, "health"]).await);
+    assert!(!health.is_empty() && health.lines().all(|l| l.starts_with("ok  ")), "{health}");
+    let probes: Vec<Value> = serde_json::from_slice(&rb(&["admin", "--url", &url, "--json", "health"]).await.stdout).expect("json health");
+    assert!(!probes.is_empty() && probes.iter().all(|p| p["healthy"] == true), "{probes:?}");
+
+    let traffic = stdout_ok(&rb(&["admin", "--url", &url, "traffic"]).await);
+    let post = traffic.lines().find(|l| l.starts_with("POST") && l.contains("/api/users")).unwrap_or_else(|| panic!("{traffic}"));
+    assert_eq!(post.split_whitespace().nth(2), Some("100"), "{post}");
+    let rows: Vec<Value> = serde_json::from_slice(&rb(&["admin", "--url", &url, "--json", "traffic"]).await.stdout).expect("json traffic");
+    assert!(rows.iter().any(|r| r["method"] == "GET" && r["path"] == "/api/users" && r["count"] == 4), "two pages, twice: {rows:?}");
+
+    let status = stdout_ok(&rb(&["admin", "--url", &url, "status"]).await);
+    for want in ["liveness   200", "readiness  200", "protocol   HTTP/1.1", "version    "] {
+        assert!(status.contains(want), "{want:?} in {status}");
+    }
+
+    srv.shutdown().await;
+    let down = rb(&["admin", "--url", &url, "status"]).await;
+    assert!(!down.status.success(), "a stopped server is an error");
+}
+
+#[tokio::test]
+async fn migrate_fake_applies_every_embedded_migration() {
+    let list = stdout_ok(&rb(&["migrate", "--fake", "list"]).await);
+    let total = list.lines().count();
+    assert!(total > 0, "{list}");
+    let up = stdout_ok(&rb(&["migrate", "--fake", "up"]).await);
+    assert!(up.contains("dirty: false  pending: 0"), "{up}");
+    assert_eq!(up.matches(" applied\n").count(), total, "{up}");
+    let status = stdout_ok(&rb(&["migrate", "--fake", "status"]).await);
+    assert!(status.starts_with("version: none  dirty: false  pending: "), "a fresh fake starts empty: {status}");
+}
+
+/// `rb devup env` and docker-compose.yml describe the same stack: every URL it prints is a port
+/// the compose file publishes, with the credentials Postgres is created with.
+#[tokio::test]
+async fn devup_env_points_at_the_compose_stack() {
+    let compose = repo_file("docker-compose.yml");
+    for service in ["postgres:", "valkey:", "otel-collector:", "api:"] {
+        assert!(compose.contains(&format!("\n  {service}\n")), "service {service} in docker-compose.yml");
+    }
+    let env = stdout_ok(&rb(&["devup", "env"]).await);
+    let urls: Vec<&str> = env.lines().filter_map(|l| l.split_once('=').map(|(_, v)| v)).collect();
+    assert_eq!(urls.len(), 3, "{env}");
+    for url in urls {
+        let rest = url.split_once("://").expect("scheme").1;
+        let authority = rest.split(['/', '?']).next().expect("authority");
+        let (auth, hostport) = authority.rsplit_once('@').unwrap_or(("", authority));
+        let port = hostport.rsplit_once(':').expect("port").1;
+        assert!(compose.contains(&format!("\"127.0.0.1:{port}:{port}\"")), "{url}: port {port} published");
+        if let Some((user, pass)) = auth.split_once(':') {
+            let db = rest.split('/').nth(1).and_then(|p| p.split('?').next()).expect("db");
+            for want in [format!("POSTGRES_USER: {user}"), format!("POSTGRES_PASSWORD: {pass}"), format!("POSTGRES_DB: {db}")] {
+                assert!(compose.contains(&want), "{want} in docker-compose.yml");
+            }
+        }
+    }
+}
+
 /// A tunnel end running on an ephemeral port until `stop`.
 struct Running {
     addr: SocketAddr,
