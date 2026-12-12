@@ -28,13 +28,15 @@ echo "load before: $(cut -d' ' -f1-3 /proc/loadavg 2>/dev/null || uptime)"
 i=0
 for v in "$@"; do
   # Built once untimed, so round 1 doesn't pay for the dependencies.
-  env $v CARGO_TARGET_DIR="$(dir_of $i)" bash -c "$cmd" >/dev/null 2>&1 || true
+  read -ra vars <<<"$v"
+  env "${vars[@]}" CARGO_TARGET_DIR="$(dir_of $i)" bash -c "$cmd" >/dev/null 2>&1 || true
   i=$((i + 1))
 done
 for r in $(seq "$rounds"); do
   i=0
   for v in "$@"; do
-    env $v CARGO_TARGET_DIR="$(dir_of $i)" hyperfine --runs "$runs" --warmup 1 --style none \
+    read -ra vars <<<"$v"
+    env "${vars[@]}" CARGO_TARGET_DIR="$(dir_of $i)" hyperfine --runs "$runs" --warmup 1 --style none \
       --prepare "$prepare" --conclude "$conclude" --export-json "$out/v$i-r$r.json" "$cmd" >/dev/null
     i=$((i + 1))
   done
