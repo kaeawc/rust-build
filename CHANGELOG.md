@@ -8,6 +8,9 @@ release's heading.
 
 ### Added
 
+- Data-layer tests run on the in-memory fakes by default and, with `RB_TEST_DATABASE_URL` set,
+  on a throwaway database each (`rb_db::testdb`). CI's `integration` job runs them on every
+  supported Postgres major (15, 16, 17, 18).
 - `docker-compose.yml` at the repository root (Postgres 17, Valkey 8, an OpenTelemetry collector
   and the API), the stack `rb devup` drives; `rb devup env` matches its ports and credentials.
   The README lists every `rb` command.

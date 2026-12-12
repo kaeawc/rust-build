@@ -24,6 +24,11 @@ Rust port of golang-build: API server, CLI clients, TLS tunnel, and a Rune deskt
   entry through every front. An entry with required params adds an exceptions-only row to
   `apps/rb/tests/table-walk/fixtures.json`; a known failure goes in `baseline.json` with a reason.
 - Keep integration tests in `apps/rb/tests/e2e.rs` (one binary). Prefer unit tests in-module.
+- Data-layer behaviour is checked against the real server, not only the fake: write the test once
+  as `*_on_test_backend`, opening its store through `test_database()` (the fake by default, a
+  throwaway database per test from `rb_db::testdb` when `RB_TEST_DATABASE_URL` is set). CI's
+  `integration` matrix runs it on every supported Postgres major. Passing on the fake but failing
+  on Postgres is a bug; a check skipped for a gap in the fake cites the issue filed for it.
 - Doctests are disabled; don't rely on them for coverage.
 - Platform code: gate the glue, never the logic. Logic lives in code that builds on every host
   so its tests run in Linux CI; only thin FFI/OS glue sits behind `cfg`, with a stub on other
@@ -80,9 +85,10 @@ scripts/check-unsafe.sh      # unsafe only in listed boundary crates, with SAFET
 cd desktop && cargo test     # Rune headless view tests
 make web-test                # web: lint, types, unit tests + coverage gate, knip, build (bun)
 make web-e2e                 # web: Playwright + axe against rb serve --features web
-# Postgres/Valkey integration (skips unless RB_TEST_DATABASE_URL, RB_TEST_DATABASE_TLS_URL + RB_PG_CA,
-# RB_TEST_VALKEY_URL are set; CI's `integration` job sets them):
-cargo nextest run -p rb --features postgres,valkey --test e2e -E 'test(/postgres|valkey/)'
+# Postgres/Valkey integration (`*_on_test_backend` use the fakes and the rest skip unless
+# RB_TEST_DATABASE_URL, RB_TEST_DATABASE_TLS_URL + RB_PG_CA, RB_TEST_VALKEY_URL are set; CI's
+# `integration` matrix sets them, once per supported Postgres major):
+cargo nextest run -p rb --features postgres,valkey --test e2e -E 'test(/postgres|valkey|on_test_backend/)'
 ```
 
 After any change: `cargo c && cargo lint && cargo t`.

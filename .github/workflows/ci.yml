@@ -140,14 +140,22 @@ jobs:
           path: target/nextest/ci/junit.xml
           if-no-files-found: ignore
 
-  # The Postgres and Valkey backends against real servers: migrations up/down/up, PgUserStore,
-  # TLS to Postgres (self-signed cert from `rb cert`, trusted through RB_PG_CA) and ValkeyCache.
+  # The Postgres and Valkey backends against real servers, on every Postgres major still in
+  # community support: the `*_on_test_backend` tests (which `test` runs on the fakes) on a
+  # throwaway database each, PgStore's contract suite, TLS to Postgres (self-signed cert from
+  # `rb cert`, trusted through RB_PG_CA) and ValkeyCache. Add a major when it ships, drop one at
+  # its end of life.
   integration:
+    name: integration (postgres ${{ matrix.postgres }})
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        postgres: ["15", "16", "17", "18"]
     services:
       postgres:
-        image: postgres:17
+        image: postgres:${{ matrix.postgres }}
         env:
           POSTGRES_USER: rb
           POSTGRES_PASSWORD: rb
@@ -197,7 +205,7 @@ jobs:
             sleep 0.5
           done
           echo "Postgres did not turn ssl on" >&2; docker logs "$PG" | tail -20; exit 1
-      - run: cargo nextest run --locked --cargo-profile ci --profile ci -p rb --features postgres,valkey --test e2e -E 'test(/postgres|valkey/)'
+      - run: cargo nextest run --locked --cargo-profile ci --profile ci -p rb --features postgres,valkey --test e2e -E 'test(/postgres|valkey|on_test_backend/)'
 
   # Line coverage under nextest. llvm-cov instruments every crate, so it can't share `test`'s
   # build: its own cache key. Fails below COVERAGE_FLOOR (Makefile), a floor that only rises.
