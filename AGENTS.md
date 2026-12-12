@@ -91,6 +91,7 @@ safe crates.
 - `crates/rb-tls` — rustls (ring) server/client configs, self-signed certs.
 - `crates/rb-server` — axum router (`api.rs`), capability table (`methods.rs`) and its MCP front (`mcp.rs`), serve loop (`serve.rs`), state/probes, traffic recorder, `UserStore`.
 - `crates/rb-db` — Postgres pool + TLS (`pg.rs`, feature `postgres`), golang-migrate-compatible migrations (`migrate.rs`, files in `sql/migrations`), `ValkeyCache` (`valkey.rs`, feature `valkey`). Features on `apps/rb`: `postgres`, `valkey`, `full`.
+- `crates/rb-jobs` — background jobs: `Store` trait with `MemStore` (`mem.rs`) and `PgStore` (`pg.rs`, feature `postgres`), `Runner` (`runner.rs`), `/metrics` families (`metrics.rs`), the `Store` contract suite (`conformance.rs`, feature `conformance`; e2e runs it against Postgres).
 - `crates/rb-client` — `HttpClient` (custom TCP+TLS connector, ALPN h2), `ws`, `loadgen`.
 - `crates/rb-tunnel` — TLS tunnel server/client: raw 1:1 and HTTP/2-multiplexed modes (`server.rs`, `client.rs`), target allowlist (`allow.rs`), stream path codec (`target.rs`), relay + idle timeout (`io.rs`).
 - `apps/rb` — CLI; one module per subcommand under `src/cmd/`.
