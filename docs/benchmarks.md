@@ -47,6 +47,19 @@ host, `GET /healthz`, 32 workers, 10 s per run.
 | R2 | HTTP/2, plaintext (h2c) | 45,206 req/s, p99 1.58 ms | 3 (45,157–46,017 req/s; p99 1.54–1.63 ms) | 2026-12-10 | `cloud-4` | as R1, with `--h2c` instead of `--http1` |
 | R3 | HTTP/2 over TLS (ALPN, self-signed) | 43,541 req/s, p99 1.67 ms | 3 (43,277–44,583 req/s; p99 1.59–1.72 ms) | 2026-12-10 | `cloud-4` | `rb serve --addr 127.0.0.1:18443 --self-signed` and `rb loadgen -c 32 -d 10s --json -k https://127.0.0.1:18443/healthz` |
 
+## CLI start-up
+
+One release `rb` (`cargo build --release -p rb`), each command run as a fresh process with no shell
+(hyperfine `-N`), 3 rounds of 200 runs after 20 warm-up runs. `/bin/true` is the process floor on
+the same host. Load average was 1.1–1.7. See [CLI cold start](development.md#cli-cold-start).
+
+| Row | Measure | Value | Runs (range) | Date | Machine | Command |
+| --- | --- | --- | --- | --- | --- | --- |
+| P1 | `rb --version`, against `/bin/true` | 1.97 ms (`/bin/true` 1.13 ms) | 600 (1.63–4.76 ms; `/bin/true` 0.88–7.51 ms) | 2026-12-12 | `cloud-4b` | `scripts/cli-start.sh` |
+| P2 | `rb token issue --sub bench` (a short synchronous command) | 2.06 ms | 600 (1.64–4.82 ms) | 2026-12-12 | `cloud-4b` | `scripts/cli-start.sh` |
+| P3 | `rb call` with no method (builds the capability table, lists it) | 2.71 ms | 600 (2.09–7.55 ms) | 2026-12-12 | `cloud-4b` | `scripts/cli-start.sh` |
+| P4 | clap's share of P2: the first `Cli::try_parse_from` in a fresh process | 0.25 ms (repeated in one process: 80 µs, 5 runs of 2,000, 78–102 µs) | 200 (0.21–0.82 ms) | 2026-12-12 | `cloud-4b` | the `RB_CLAP_BENCH` snippet in [development.md](development.md#cli-cold-start), release build, then `for i in $(seq 200); do RB_CLAP_BENCH=1 target/release/rb; done` |
+
 ## Not yet measured
 
 Claims here have no number until a row above backs them.
