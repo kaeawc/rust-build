@@ -152,7 +152,7 @@ mod module_graph {
 
     #[test]
     fn finds_cycles_and_ignores_dags() {
-        assert!(cycles(&graph(&[("a", &["b"]), ("b", &["c"]), ("c", &[])])).is_empty());
+        assert_eq!(cycles(&graph(&[("a", &["b"]), ("b", &["c"]), ("c", &[])])), Vec::<Vec<String>>::new());
         assert_eq!(cycles(&graph(&[("a", &["b"]), ("b", &["c"]), ("c", &["a"]), ("d", &["a"])])), vec![vec!["a", "b", "c"]]);
         assert_eq!(cycles(&graph(&[("a", &["b"]), ("b", &["a"]), ("c", &["d"]), ("d", &["c"])])).len(), 2);
         assert_eq!(
