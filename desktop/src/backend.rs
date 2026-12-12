@@ -63,6 +63,10 @@ pub struct Fetched {
 }
 
 /// One refresh: health (with protocol) and the traffic table. Blocking; call from a worker.
+///
+/// Traffic comes from the capability table (`POST /api/call/admin.traffic`), like every other
+/// front. Health stays on `GET /api/info`: it reports the protocol this connection negotiated,
+/// which is a property of the request, not an operation.
 pub fn fetch(base: &str) -> Fetched {
     let base = base.trim_end_matches('/').to_string();
     rt().block_on(async move {
@@ -81,7 +85,9 @@ pub fn fetch(base: &str) -> Fetched {
             Err(e) => Health::Down(e.to_string()),
         };
         let traffic = match health {
-            Health::Up { .. } => client.get_json::<Vec<TrafficRow>>(&format!("{base}/api/admin/traffic")).await.ok(),
+            Health::Up { .. } => {
+                client.post_json::<_, Vec<TrafficRow>>(&format!("{base}/api/call/admin.traffic"), &serde_json::json!({})).await.ok()
+            }
             _ => None,
         };
         Fetched { health, traffic }

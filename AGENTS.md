@@ -20,6 +20,9 @@ Rust port of golang-build: API server, CLI clients, TLS tunnel, and a Rune deskt
 - A new operation is a `METHODS` entry in `rb-server/src/methods.rs` first (name, help, `Safety`,
   params, handler); `/api/methods`, `/api/call/{name}`, `rb call` and
   `rb mcp` pick it up with no front code.
+- The table walk (e2e `table_walk_calls_every_method_through_every_front`) calls every `METHODS`
+  entry through every front. An entry with required params adds an exceptions-only row to
+  `apps/rb/tests/table-walk/fixtures.json`; a known failure goes in `baseline.json` with a reason.
 - Keep integration tests in `apps/rb/tests/e2e.rs` (one binary). Prefer unit tests in-module.
 - Doctests are disabled; don't rely on them for coverage.
 - Platform code: gate the glue, never the logic. Logic lives in code that builds on every host
