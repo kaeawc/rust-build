@@ -20,6 +20,13 @@ pub(crate) struct Args {
     /// Run background job workers in this process (Postgres-backed with --database-url).
     #[arg(long, env = "RB_JOBS")]
     jobs: bool,
+    /// Start the in-memory user store with this many generated users (`user-1` …), for
+    /// benchmarks and profiles against production-sized state. Not with --database-url.
+    #[arg(long, value_name = "N", conflicts_with = "database_url")]
+    seed_users: Option<usize>,
+    /// How long `/api/users` pages stay cached; `0s` turns that cache off.
+    #[arg(long, value_parser = super::duration, default_value = "30s")]
+    users_cache_ttl: Duration,
     #[command(flatten)]
     db: DbArgs,
     #[command(flatten)]
@@ -44,7 +51,11 @@ pub(crate) async fn run(a: Args) -> anyhow::Result<()> {
 
     let state = rb_server::AppState::new(rb_server::Config {
         token_secret: a.token_secret.into_bytes(),
-        store: crate::backend::user_store(&a.db)?,
+        store: match a.seed_users {
+            Some(n) => Arc::new(rb_server::MemoryStore::generated(n)),
+            None => crate::backend::user_store(&a.db)?,
+        },
+        users_cache_ttl: a.users_cache_ttl,
         cache,
         clock: clock.clone(),
         jobs,

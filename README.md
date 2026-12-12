@@ -65,6 +65,7 @@ cd desktop && cargo run -- --snap panel.png --scene demo  # render it headless
 | `rb serve` | the API server (`--database-url`, `--valkey-url`, `--migrate`, `--jobs`) |
 | `rb get`, `rb ws`, `rb loadgen` | HTTP/1.1 + HTTP/2 client, WebSocket client, load generator |
 | `rb call`, `rb mcp` | the capability table from the command line, or as an MCP server over stdio |
+| `rb profile call\|categorize` | time one capability-table method (median, p90) and split its sampled stacks into categories ([docs/profiling.md](docs/profiling.md)) |
 | `rb token`, `rb cert`, `rb env` | HS256 tokens, self-signed certificates, `.env` presets |
 | `rb tunnel server\|client` | the TLS tunnel |
 | `rb migrate status\|up\|up-one\|down\|force\|list` | schema migrations (`--fake` needs no database) |

@@ -77,6 +77,8 @@ Rust port of golang-build: API server, CLI clients, TLS tunnel, and a Rune deskt
 - Never publish an estimate or a number from memory: an unmeasured claim goes under "Not yet
   measured" until it is.
 - Lead with what a user feels and link to the mechanism; state limits plainly.
+- Before optimizing an operation, profile it (`scripts/profile-op.sh <method>`, docs/profiling.md)
+  against production-sized state; its row carries median, p90, N, load and the category split.
 - `cargo t` checks that every measured row has a date, a machine and a command, and that the
   README's row links resolve.
 
@@ -93,6 +95,7 @@ cargo c                      # check --all-targets
 cargo t                      # nextest run (or: cargo test)
 make coverage                # line coverage; fails below the floor
 make stress                  # tests under a CPU/fork burner, oversubscribed (ARGS="-p crate")
+scripts/profile-op.sh users.list   # one operation: median, p90, time split by category (perf/sample)
 cargo lint                   # clippy --all-targets -D warnings
 cargo fmt --all
 cargo deny check             # dependency policy (cargo binstall cargo-deny)

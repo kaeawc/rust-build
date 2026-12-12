@@ -71,7 +71,7 @@ pub(crate) async fn local_state(db: &DbArgs, secret: String) -> anyhow::Result<r
 
 /// Builds the params object from `--json` and `key=value` pairs. Values of parameters the local
 /// table knows are typed by it; others are read as JSON when they parse, else as strings.
-fn parse_params(method: &str, json: Option<&str>, pairs: &[String]) -> anyhow::Result<Value> {
+pub(crate) fn parse_params(method: &str, json: Option<&str>, pairs: &[String]) -> anyhow::Result<Value> {
     let mut out = match json {
         Some(j) => match serde_json::from_str(j).context("--json")? {
             Value::Object(m) => m,

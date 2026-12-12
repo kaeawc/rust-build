@@ -46,12 +46,22 @@ impl MemoryStore {
         let users = names.iter().zip(1..).map(|(n, id)| User { id, name: (*n).to_string() }).collect();
         MemoryStore { users: Mutex::new(users) }
     }
+
+    /// `n` users named `user-1` … `user-n` (ids 1..=n): production-sized state for benchmarks
+    /// and profiles (`rb serve --seed-users`), where a lookup that scans every user shows up.
+    pub fn generated(n: usize) -> Self {
+        let users = (1..).take(n).map(|id: i64| User { id, name: format!("user-{id}") }).collect();
+        MemoryStore { users: Mutex::new(users) }
+    }
 }
 
 impl UserStore for MemoryStore {
     fn list(&self, after: Option<i64>, limit: usize) -> BoxFut<'_, Result<Vec<User>, StoreError>> {
         let users = lock(&self.users);
-        let out = users.iter().filter(|u| after.is_none_or(|a| u.id > a)).take(limit).cloned().collect();
+        // Ids ascend (seeded in order, `create` appends the next one), so the page starts at a
+        // binary search, not a scan of every user before it.
+        let start = after.map_or(0, |a| users.partition_point(|u| u.id <= a));
+        let out = users.iter().skip(start).take(limit).cloned().collect();
         Box::pin(std::future::ready(Ok(out)))
     }
 
@@ -107,5 +117,29 @@ impl UserStore for PgUserStore {
 
     fn ping(&self) -> BoxFut<'_, Result<(), StoreError>> {
         Box::pin(async move { rb_db::pg::ping(&self.0).await.map_err(|e| StoreError(e.to_string())) })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn generated_store_has_n_users_in_id_order() {
+        let s = MemoryStore::generated(1000);
+        let tail = s.list(Some(997), 10).await.expect("list");
+        assert_eq!(
+            tail,
+            vec![
+                User { id: 998, name: "user-998".into() },
+                User { id: 999, name: "user-999".into() },
+                User { id: 1000, name: "user-1000".into() }
+            ]
+        );
+        assert_eq!(s.create(NewUser { name: "next".into() }).await.expect("create").id, 1001);
+        assert_eq!(s.list(Some(1001), 10).await.expect("past the end"), Vec::<User>::new());
+        assert_eq!(s.list(Some(-5), 2).await.expect("before the start").first().map(|u| u.id), Some(1));
+        assert_eq!(s.list(None, 1).await.expect("first").first().map(|u| u.id), Some(1));
+        assert_eq!(MemoryStore::generated(0).list(None, 10).await.expect("list"), Vec::<User>::new());
     }
 }

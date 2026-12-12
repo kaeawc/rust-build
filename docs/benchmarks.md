@@ -11,7 +11,7 @@ CI machine says so in its machine column.
 
 | Id | Machine |
 | --- | --- |
-| `cloud-4` | Claude Code cloud VM: 4 vCPU Intel Xeon @ 2.10 GHz, 15 GiB RAM, Linux 6.18, rustc 1.99.1. A shared host, not a quiet one: load average was 1.7–4.9 during these runs, and server and load generator share its 4 cores. |
+| `cloud-4` | Claude Code cloud VM: 4 vCPU Intel Xeon @ 2.10 GHz, 15 GiB RAM, Linux 6.18, rustc 1.99.1. A shared host, not a quiet one: load average was 1.7–4.9 during the B and R runs (P rows give their own), and server and load generator share its 4 cores. |
 | `gha` | GitHub-hosted `ubuntu-latest` runners, as `.github/workflows/ci.yml` uses them: warm `rust-cache`, `ci` profile. |
 
 ## Build loop
@@ -47,6 +47,35 @@ host, `GET /healthz`, 32 workers, 10 s per run.
 | R2 | HTTP/2, plaintext (h2c) | 45,206 req/s, p99 1.58 ms | 3 (45,157–46,017 req/s; p99 1.54–1.63 ms) | 2026-12-10 | `cloud-4` | as R1, with `--h2c` instead of `--http1` |
 | R3 | HTTP/2 over TLS (ALPN, self-signed) | 43,541 req/s, p99 1.67 ms | 3 (43,277–44,583 req/s; p99 1.59–1.72 ms) | 2026-12-10 | `cloud-4` | `rb serve --addr 127.0.0.1:18443 --self-signed` and `rb loadgen -c 32 -d 10s --json -k https://127.0.0.1:18443/healthz` |
 
+## Per-operation profiles
+
+Where one operation's time goes, by category, so the first optimization goes where the time is
+([docs/profiling.md](profiling.md)). `scripts/profile-op.sh` runs one `rb serve` from the
+`profiling` build with 100,000 generated users and the users cache off (`--seed-users 100000
+--users-cache-ttl 0s`). One persistent HTTP/1.1 connection over loopback makes 1 warm-up call,
+then 200 timed calls per run. Then `perf record` samples the server for 2 s (999 Hz, DWARF call
+graphs) during a tight loop of the same call. Value is the median of the 3 runs' medians and
+p90s. The split is each category's median share of the server's on-CPU samples, idle workers
+dropped. Shares under 0.2% are left out.
+
+What the bench fakes: the user store is the in-memory one, not Postgres. Client and server share
+the host's 4 cores.
+
+| Row | Measure | Value (median · p90) | Runs (range) | Load (1 min) | Category split | Date | Machine | Command |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| P1 | `users.list`, last page (20 users after id 99,980), `MemoryStore::list` scanning from the first user (before #30) | 0.548 · 0.804 ms | 3 × 200 calls (median 0.356–0.549, p90 0.494–0.994 ms) | 0.97–0.99 | own code 47.8% · kernel 17.6% · http framework 16.5% · serialization 6.8% · async runtime 6.7% · allocator 5.2% · tracing 0.4% · encode 0.2% | 2026-12-12 | `cloud-4` | `scripts/profile-op.sh users.list pageSize=20 cursor=eyJ2IjoxLCJkIjo5OTk4MH0` |
+| P2 | `users.list`, first page, same store as P1 | 0.164 · 0.456 ms | 3 × 200 calls (median 0.127–0.183, p90 0.290–0.578 ms) | 1.12–1.13 | kernel 29.2% · http framework 27.9% · serialization 14.6% · async runtime 11.6% · allocator 11.6% · own code 4.8% · tracing 0.5% · encode 0.4% | 2026-12-12 | `cloud-4` | `scripts/profile-op.sh users.list pageSize=20` |
+| P3 | As P1, with `MemoryStore::list` finding the page start by binary search (#30) | 0.188 · 0.338 ms | 3 × 200 calls (median 0.130–0.193, p90 0.237–0.420 ms) | 1.40–1.97 | kernel 30.9% · http framework 27.0% · serialization 12.6% · allocator 11.8% · async runtime 10.6% · own code 4.8% · tracing 0.5% · encode 0.2% | 2026-12-12 | `cloud-4` | as P1 |
+| P4 | As P2, with the binary search | 0.133 · 0.200 ms | 3 × 200 calls (median 0.119–0.143, p90 0.188–0.253 ms) | 1.13–1.22 | kernel 31.1% · http framework 27.1% · serialization 13.5% · allocator 11.0% · async runtime 10.5% · own code 5.8% · tracing 0.7% · encode 0.2% | 2026-12-12 | `cloud-4` | as P2 |
+
+P1 against P2 is the profile that found the cost. With 5 users, the default seed, the last page
+and the first page look the same. With 100,000 users, own code was 47.8% of the last page and
+4.8% of the first: the store walked every user before the cursor. After the fix (P3), own code is
+4.8% of the last page too, and the median went from 0.548 to 0.188 ms. P3's runs had a higher
+load average than P4's (1.40–1.97 against 1.13–1.22), so P3 against P4 is not a clean comparison.
+What is left is the HTTP stack and the kernel's loopback path, which no change to the store
+moves.
+
 ## Not yet measured
 
 Claims here have no number until a row above backs them.
@@ -65,3 +94,6 @@ Claims here have no number until a row above backs them.
 - **Library hot paths.** `rb-core`'s rate limiter, kv store, id generators and stats have no
   microbenchmarks.
 - **The tunnel.** No throughput or latency row for raw or multiplexed mode.
+- **Profiles against Postgres and on macOS.** P1–P4 use the in-memory store and Linux `perf`. The
+  same operation against `PgUserStore`, and the script's macOS path (`sample` and
+  `inferno-collapse-sample`), have no row yet.

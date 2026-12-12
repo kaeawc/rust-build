@@ -52,6 +52,9 @@ enum Command {
     Admin(cmd::admin::Args),
     /// Call an operation from the capability table (no method: list them).
     Call(cmd::call::Args),
+    /// Profile one operation: time it (median, p90) and split sampled stacks into categories.
+    #[command(subcommand)]
+    Profile(cmd::profile::Command),
     /// Serve the capability table as an MCP server over stdio (one tool per method).
     Mcp(cmd::mcp::Args),
     /// Local stack via docker compose: up, down, ps, logs, env.
@@ -98,6 +101,7 @@ fn main() -> anyhow::Result<()> {
             Command::Jobs(c) => cmd::jobs::run(c).await,
             Command::Admin(a) => cmd::admin::run(a).await,
             Command::Call(a) => cmd::call::run(a).await,
+            Command::Profile(c) => cmd::profile::run(c).await,
             Command::Mcp(a) => cmd::mcp::run(a).await,
             Command::Inspect(a) => cmd::inspect::run(a).await,
             Command::Cert(_) | Command::Token(_) | Command::Env(_) | Command::Devup(_) | Command::Scaffold(_) => {

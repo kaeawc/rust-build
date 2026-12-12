@@ -187,6 +187,46 @@ async fn capability_table_is_listed_and_callable_over_http() {
     srv.shutdown().await;
 }
 
+/// `rb profile call` times a method against a real server; `rb profile categorize` splits stacks
+/// read from stdin (docs/profiling.md).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn profile_times_a_method_and_categorizes_stacks() {
+    use std::io::Write as _;
+    let srv = Server::start(None).await;
+    let url = srv.url("http", "");
+    let out = tokio::task::spawn_blocking(move || {
+        std::process::Command::new(env!("CARGO_BIN_EXE_rb"))
+            .args(["profile", "call", "--url", &url, "users.list", "pageSize=2", "-n", "3", "--json"])
+            .output()
+            .expect("rb profile call")
+    })
+    .await
+    .expect("join");
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let v: Value = serde_json::from_slice(&out.stdout).expect("json");
+    assert_eq!((v["method"].as_str(), v["calls"].as_u64(), v["warmup"].as_u64()), (Some("users.list"), Some(3), Some(1)));
+    let (median, p90, max) = (v["medianMs"].as_f64(), v["p90Ms"].as_f64(), v["maxMs"].as_f64());
+    assert!(median.zip(p90).zip(max).is_some_and(|((m, p), x)| m > 0.0 && m <= p && p <= x), "{v}");
+    let traffic: Value = client(ClientOptions::default()).get_json(&srv.url("http", "/api/admin/traffic")).await.expect("traffic");
+    assert!(traffic.to_string().contains("/api/call/{name}"), "the calls went through the server: {traffic}");
+    srv.shutdown().await;
+
+    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_rb"))
+        .args(["profile", "categorize", "--json"])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("spawn rb profile categorize");
+    let stacks = "main;rb_server::methods::list_users;memcpy 3\nmain;serde_json::to_string 1\nmain;tokio::runtime::park::Inner::park 4\n";
+    child.stdin.take().expect("stdin").write_all(stacks.as_bytes()).expect("write");
+    let out = child.wait_with_output().expect("rb profile categorize");
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let v: Value = serde_json::from_slice(&out.stdout).expect("json");
+    assert_eq!((v["samples"].as_u64(), v["idle"].as_u64()), (Some(4), Some(4)));
+    assert_eq!(v["categories"][0], serde_json::json!({"category": "own code", "samples": 3, "share": 75.0}));
+}
+
 /// `rb mcp` over real stdio: every table entry is a tool, a call goes through the table, and
 /// every stdout line is a JSON-RPC message (logs, even at `debug`, stay on stderr).
 #[test]

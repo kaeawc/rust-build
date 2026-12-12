@@ -1,0 +1,113 @@
+# Crate-to-category map for `rb profile categorize` (docs/profiling.md).
+# One `pattern<TAB>category` per line. A pattern is a symbol prefix (impl blocks match by their
+# type: `<serde_json::Value as Clone>::clone` matches `serde_json::`) or `dso:` plus part of a
+# binary's path. A sample takes the category of the frame nearest its leaf that matches; the
+# longest pattern wins on one frame. A sample with any frame in `idle` is dropped: a parked worker
+# or a thread waiting on another thread, whose time the other thread already accounts for.
+# Frames in no crate here (core::, alloc:: generics, memcpy) take their caller's category.
+
+# Our code.
+rb_server::	own code
+rb_core::	own code
+rb_tokens::	own code
+rb_db::	own code
+rb_jobs::	own code
+rb_client::	own code
+rb_telemetry::	own code
+rb::	own code
+
+# HTTP framework: routing, middleware, HTTP/1.1 and HTTP/2 codecs.
+axum::	http framework
+axum_core::	http framework
+hyper::	http framework
+hyper_util::	http framework
+h2::	http framework
+http::	http framework
+http_body::	http framework
+http_body_util::	http framework
+httparse::	http framework
+matchit::	http framework
+tower::	http framework
+tower_http::	http framework
+tower_layer::	http framework
+tower_service::	http framework
+
+# Async runtime: task scheduling, timers, I/O readiness.
+tokio::	async runtime
+futures_util::	async runtime
+futures_core::	async runtime
+mio::	async runtime
+
+# Serialization: JSON and the number formatters it uses.
+serde::	serialization
+serde_json::	serialization
+ryu::	serialization
+itoa::	serialization
+
+# Encoding: base64 cursors, compression.
+base64::	encode
+flate2::	encode
+miniz_oxide::	encode
+async_compression::	encode
+
+# TLS and crypto.
+rustls::	tls/crypto
+tokio_rustls::	tls/crypto
+ring::	tls/crypto
+
+# Tracing and metrics.
+tracing::	tracing
+tracing_core::	tracing
+tracing_subscriber::	tracing
+prometheus_client::	tracing
+
+# Allocator: glibc malloc, macOS libmalloc, Rust's alloc shims.
+malloc	allocator
+free	allocator
+realloc	allocator
+calloc	allocator
+cfree	allocator
+_int_malloc	allocator
+_int_free	allocator
+_int_realloc	allocator
+__libc_malloc	allocator
+__libc_free	allocator
+__libc_realloc	allocator
+__rust_alloc	allocator
+__rust_dealloc	allocator
+__rust_realloc	allocator
+__rdl_alloc	allocator
+__rdl_dealloc	allocator
+alloc::alloc::	allocator
+alloc::raw_vec::	allocator
+dso:libsystem_malloc	allocator
+_nanov2_free	allocator
+_malloc_zone_malloc	allocator
+
+# Intentional sleep: the request path waits on purpose.
+std::thread::sleep	sleep
+
+# Waiting on a subprocess.
+std::process::Child::wait	subprocess
+std::process::Command::output	subprocess
+
+# The kernel: syscalls, the network stack, scheduling of this thread.
+dso:[kernel.kallsyms]	kernel
+dso:[kernel]	kernel
+
+# Idle: dropped from the total.
+tokio::runtime::scheduler::multi_thread::park::	idle
+tokio::runtime::scheduler::multi_thread::worker::Context::park	idle
+tokio::runtime::park::	idle
+tokio::runtime::blocking::pool::Inner::run	idle
+std::thread::park	idle
+std::sys::sync::mutex::futex::Mutex::lock_contended	idle
+std::sys::sync::condvar::	idle
+parking_lot_core::	idle
+mio::poll::Poll::poll	idle
+epoll_wait	idle
+__psynch_cvwait	idle
+__psynch_mutexwait	idle
+__workq_kernreturn	idle
+kevent	idle
+mach_msg2_trap	idle

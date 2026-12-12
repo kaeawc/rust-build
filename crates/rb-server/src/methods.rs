@@ -260,19 +260,29 @@ pub(crate) async fn list_users(s: &AppState, page_size: Option<&str>, cursor: Op
         Some(c) => Some(paginator::decode::<i64>(c).map_err(|e| ApiError::bad_request(e.to_string()))?),
         None => None,
     };
+    // A zero TTL turns the cache off for this route (profiles of the store path use it).
+    let ttl = s.0.cfg.users_cache_ttl;
+    if ttl.is_zero() {
+        return Ok((users_page(s, size, after).await?, false));
+    }
     // Generation-keyed: a write bumps `users:gen`, so older pages are simply never read again.
     let generation = s.0.cache.get(USERS_GEN).await.ok().flatten().unwrap_or_default();
     let key = format!("users:{generation}:{size}:{after:?}");
     if let Ok(Some(body)) = s.0.cache.get(&key).await {
         return Ok((body, true));
     }
-    let rows = s.0.store.list(after, size + 1).await.map_err(|e| ApiError::internal(e.0))?;
-    let page = Page::from_fetch(rows, size, |u: &User| paginator::encode(&u.id));
-    let body = serde_json::to_string(&page).map_err(|e| ApiError::internal(e.to_string()))?;
-    if let Err(e) = s.0.cache.set(&key, body.clone(), Some(s.0.cfg.users_cache_ttl)).await {
+    let body = users_page(s, size, after).await?;
+    if let Err(e) = s.0.cache.set(&key, body.clone(), Some(ttl)).await {
         tracing::warn!(error = %e, "cache write failed");
     }
     Ok((body, false))
+}
+
+/// One page of users from the store, as JSON.
+async fn users_page(s: &AppState, size: usize, after: Option<i64>) -> Result<String, ApiError> {
+    let rows = s.0.store.list(after, size + 1).await.map_err(|e| ApiError::internal(e.0))?;
+    let page = Page::from_fetch(rows, size, |u: &User| paginator::encode(&u.id));
+    serde_json::to_string(&page).map_err(|e| ApiError::internal(e.to_string()))
 }
 
 pub(crate) async fn create_user(s: &AppState, name: &str) -> Result<User, ApiError> {
@@ -364,6 +374,20 @@ mod tests {
                 assert!(e.message.contains(name), "{} without {name}: {}", m.name, e.message);
             }
         }
+    }
+
+    /// `users_cache_ttl` zero: every page comes from the store, and the cache is never written.
+    #[tokio::test]
+    async fn zero_users_cache_ttl_reads_the_store_every_time() {
+        let s = AppState::new(Config { users_cache_ttl: std::time::Duration::ZERO, ..Config::default() });
+        let first = list_users(&s, Some("2"), None).await.expect("first");
+        assert!(!first.1, "first page is a miss");
+        let again = list_users(&s, Some("2"), None).await.expect("again");
+        assert_eq!(again, first, "same page, still a miss");
+        assert_eq!(s.0.cache.get(USERS_GEN).await.expect("cache"), None, "nothing cached");
+        let cached = state();
+        assert!(!list_users(&cached, Some("2"), None).await.expect("miss").1);
+        assert!(list_users(&cached, Some("2"), None).await.expect("hit").1, "the default TTL caches");
     }
 
     #[tokio::test]

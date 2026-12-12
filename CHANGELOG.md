@@ -8,6 +8,13 @@ release's heading.
 
 ### Added
 
+- Per-operation profiling (docs/profiling.md): `scripts/profile-op.sh <method>` times one
+  capability-table method over one persistent connection (median, p90, load average). It then
+  samples the server with `perf` (Linux) or `sample` (macOS) and splits the time into categories
+  (own code, HTTP framework, serialization, allocator, kernel…) from a crate-to-category map.
+  New pieces: `rb profile call|categorize`, `rb serve --seed-users N` (production-sized state) and
+  `--users-cache-ttl` (`0s` turns the users cache off), and a `profiling` cargo profile.
+  benchmarks.md rows P1–P4 carry the category split.
 - Property and model tests with tear (`tear-pbt`): tunnel path codec, pagination cursors and page
   walks, allowlist rules against a reference, retry delays, token tampering, and models of the
   circuit breaker and rate limiter under a fake clock. PR CI runs them at a fixed seed; a nightly
@@ -91,6 +98,9 @@ release's heading.
 
 ### Fixed
 
+- The in-memory user store found a page's start by scanning every user before the cursor. It
+  now uses a binary search: the last page of 100,000 users went from 0.548 to 0.188 ms median
+  (benchmarks.md P1, P3).
 - Circuit breaker: a half-open probe whose call was cancelled (a timeout, a dropped request) kept
   the probe slot forever, so the breaker rejected every later call.
 - Rate limiter: a negative rate drained the bucket below zero; it now never refills.
