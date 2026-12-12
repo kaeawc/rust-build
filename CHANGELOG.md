@@ -6,6 +6,11 @@ release's heading.
 
 ## [Unreleased]
 
+### Added
+
+- CI `semver` job: once a crate is on crates.io, a PR that breaks its public API fails
+  (`cargo semver-checks`). Label the PR `breaking-change` for an intended break.
+
 ### Changed
 
 - Releases go through a PR: `make release VERSION=X.Y.Z` opens it, and merging it builds,

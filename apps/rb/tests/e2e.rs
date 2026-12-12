@@ -842,12 +842,34 @@ fn publish_skips_crates_on_the_index_and_a_rerun_publishes_nothing() {
 
 #[test]
 #[cfg(unix)]
+fn publish_api_checks_released_crates_as_a_minor_release_until_bumped() {
+    let ws = publish_workspace("publish-api");
+    let index = ws.join("index");
+    // `ab` is at its published version (a PR between releases), `abc` is bumped past its release
+    // (a release PR), `beta` has never been published: no baseline.
+    write(&index.join("2/ab"), &index_line("ab", "0.2.0"));
+    write(&index.join("3/a/abc"), &index_line("abc", "0.1.0"));
+
+    let (ok, out, calls) = publish_sh(&ws, &index, "released");
+    assert!(ok && calls.is_empty());
+    assert_eq!(out, "ab 0.2.0\nabc 0.2.0\n", "beta has no release");
+    let (ok, _, calls) = publish_sh(&ws, &index, "api");
+    assert!(ok);
+    assert_eq!(
+        calls, "semver-checks check-release -p ab --release-type minor\nsemver-checks check-release -p abc\n",
+        "an unbumped crate is checked as a minor release, a bumped one as its bump"
+    );
+    let _ = std::fs::remove_dir_all(&ws);
+}
+
+#[test]
+#[cfg(unix)]
 fn publish_is_a_no_op_when_no_crate_opts_in() {
     let ws = scratch("publish-none");
     write(&ws.join("Cargo.toml"), "[package]\nname = \"solo\"\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n");
     write(&ws.join("src/lib.rs"), "");
     let index = ws.join("index");
-    for cmd in ["list", "pending", "package", "semver", "publish"] {
+    for cmd in ["list", "pending", "package", "semver", "released", "api", "publish"] {
         let (ok, _, calls) = publish_sh(&ws, &index, cmd);
         assert!(ok, "{cmd} failed with nothing publishable");
         assert!(calls.is_empty(), "{cmd} ran cargo with nothing publishable: {calls}");
@@ -862,7 +884,7 @@ fn publish_stops_when_the_index_cannot_be_read() {
     // A port nothing listens on: the lookup fails, which must never read as "not published".
     let port = std::net::TcpListener::bind("127.0.0.1:0").expect("bind").local_addr().expect("addr").port();
     let index = std::path::PathBuf::from(format!("http://127.0.0.1:{port}"));
-    for cmd in ["pending", "semver", "publish"] {
+    for cmd in ["pending", "semver", "released", "api", "publish"] {
         let (ok, _, calls) = publish_sh(&ws, &index, cmd);
         assert!(!ok, "{cmd} succeeded without the index");
         assert!(calls.is_empty(), "{cmd} ran cargo without the index: {calls}");

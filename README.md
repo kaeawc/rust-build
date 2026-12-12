@@ -259,6 +259,10 @@ deleting its `publish.workspace = true` line. From then on each release run:
 - **Checks semver** with `cargo semver-checks` against each crate's last published version, so a
   breaking change in a minor or patch bump fails before anything is published. A crate's first
   release has no baseline and skips it.
+- **Checks every PR** the same way (CI `semver` job, `publish.sh api`) once a crate has a release:
+  while its version is still the published one, the PR is checked as a minor release, so any
+  breaking change to its public API fails. For an intended break, label the PR `breaking-change`
+  and re-run the job.
 
 Internal dependencies are pinned exactly in root `[workspace.dependencies]`
 (`rb-core = { path = "crates/rb-core", version = "=0.1.0" }`); `make release` rewrites the pins
