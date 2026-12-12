@@ -11,11 +11,17 @@ release's heading.
 - `rb mcp`: an MCP server over stdio with one tool per capability-table method. Tool annotations
   come from each method's safety class, and results carry the full JSON as text (plus
   `structuredContent` on protocol revision 2025-06-18).
+- Table walk (e2e test): every capability-table method is called through HTTP `/api/call`,
+  `rb mcp` and `rb call`, and judged against `apps/rb/tests/table-walk/baseline.json`. A new
+  method that needs parameters and has no entry in `fixtures.json` fails it as a gap. Each run
+  writes `report.json` and `report.md` to `target/tmp/table-walk/<commit>/`.
 - CI `semver` job: once a crate is on crates.io, a PR that breaks its public API fails
   (`cargo semver-checks`). Label the PR `breaking-change` for an intended break.
 
 ### Changed
 
+- The desktop app reads the traffic table through the capability table
+  (`POST /api/call/admin.traffic`) instead of its own REST route.
 - Releases go through a PR: `make release VERSION=X.Y.Z` opens it, and merging it builds,
   publishes and only then tags `vX.Y.Z`. A release that fails partway finishes with "Re-run failed
   jobs".

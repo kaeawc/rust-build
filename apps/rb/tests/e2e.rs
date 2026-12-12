@@ -228,6 +228,319 @@ fn mcp_serves_the_capability_table_over_stdio() {
     assert!(listed.contains("\"Hedy\""), "the create and the list share the session's state: {listed}");
 }
 
+// The table walk: every method `GET /api/methods` lists is called once through each front (HTTP
+// `/api/call`, `rb mcp`, in-process `rb call`) and judged against a committed baseline, so a new
+// method with no way to call it shows up as a gap instead of going untested. Arguments come from
+// `tests/table-walk/fixtures.json`, which lists exceptions only; known failures and skips live in
+// `tests/table-walk/baseline.json`. Each run writes report.json and report.md under
+// `target/tmp/table-walk/<commit>/`.
+
+const FRONTS: [&str; 3] = ["http", "mcp", "cli"];
+
+#[derive(Clone, Debug, PartialEq)]
+enum Outcome {
+    Pass,
+    Fail(String),
+    Skip(String),
+}
+
+impl Outcome {
+    fn label(&self) -> (&'static str, &str) {
+        match self {
+            Outcome::Pass => ("pass", ""),
+            Outcome::Fail(d) => ("fail", d),
+            Outcome::Skip(d) => ("skip", d),
+        }
+    }
+}
+
+/// How to call one method: its params and, when it should fail, the error code it must return.
+#[derive(Clone, Debug, PartialEq)]
+struct Call {
+    params: Value,
+    expect: Option<String>,
+}
+
+/// The call for each listed method: its fixture, `{}` when it has no required params, or a
+/// "no fixture" gap naming what it requires.
+fn walk_plan(listed: &[Value], fixtures: &Value) -> Vec<(String, Result<Call, String>)> {
+    listed
+        .iter()
+        .filter_map(|m| m["name"].as_str().map(|name| (name, m)))
+        .map(|(name, m)| {
+            let plan = match fixtures["methods"].get(name) {
+                Some(f) => Ok(Call {
+                    params: f.get("params").cloned().unwrap_or_else(|| serde_json::json!({})),
+                    expect: f["expect"].as_str().map(str::to_owned),
+                }),
+                None => {
+                    let required: Vec<&str> =
+                        m["inputSchema"]["required"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+                    if required.is_empty() {
+                        Ok(Call { params: serde_json::json!({}), expect: None })
+                    } else {
+                        Err(format!("no fixture; requires {}", required.join(", ")))
+                    }
+                }
+            };
+            (name.to_owned(), plan)
+        })
+        .collect()
+}
+
+/// A front's answer (the result, or an error code and message) judged against the call.
+fn judge(answer: Result<Value, (String, String)>, expect: Option<&str>) -> Outcome {
+    match (answer, expect) {
+        (Ok(_), None) => Outcome::Pass,
+        (Ok(_), Some(code)) => Outcome::Fail(format!("expected error `{code}`, got a result")),
+        (Err((code, _)), Some(want)) if code == want => Outcome::Pass,
+        (Err((code, message)), _) => Outcome::Fail(format!("{code}: {message}")),
+    }
+}
+
+/// Outcomes that aren't passes and aren't in the baseline, then baseline keys that now pass or
+/// were never walked.
+fn against_baseline(outcomes: &[(String, Outcome)], known: &serde_json::Map<String, Value>) -> (Vec<String>, Vec<String>) {
+    let regressions = outcomes
+        .iter()
+        .filter(|(key, o)| *o != Outcome::Pass && !known.contains_key(key))
+        .map(|(key, o)| format!("{key}: {} {}", o.label().0, o.label().1))
+        .collect();
+    let mut stale: Vec<String> =
+        known.keys().filter(|k| outcomes.iter().find(|(key, _)| key == *k).is_none_or(|(_, o)| *o == Outcome::Pass)).cloned().collect();
+    stale.sort();
+    (regressions, stale)
+}
+
+fn walk_key(method: &str, front: &str) -> String {
+    format!("{method} via {front}")
+}
+
+/// An `ApiError` envelope's code and message.
+fn envelope(body: &str) -> (String, String) {
+    let v: Value = serde_json::from_str(body).unwrap_or_default();
+    match v["error"]["code"].as_str() {
+        Some(code) => (code.to_owned(), v["error"]["message"].as_str().unwrap_or_default().to_owned()),
+        None => ("unparsed".to_owned(), body.to_owned()),
+    }
+}
+
+/// "code: message", as the MCP and CLI fronts print an `ApiError`.
+fn code_message(text: &str) -> (String, String) {
+    match text.split_once(": ") {
+        Some((code, message)) => (code.to_owned(), message.to_owned()),
+        None => ("unparsed".to_owned(), text.to_owned()),
+    }
+}
+
+async fn walk_http(srv: &Server, calls: &[(String, Call)]) -> Vec<Result<Value, (String, String)>> {
+    let h1 = client(ClientOptions::default());
+    let mut out = Vec::new();
+    for (name, call) in calls {
+        out.push(match h1.post_json::<_, Value>(&srv.url("http", &format!("/api/call/{name}")), &call.params).await {
+            Ok(v) => Ok(v),
+            Err(rb_client::Error::Status { body, .. }) => Err(envelope(&body)),
+            Err(e) => Err(("transport".to_owned(), e.to_string())),
+        });
+    }
+    out
+}
+
+/// One `rb mcp` session: `tools/list` must match `listed`, then one `tools/call` per call.
+fn walk_mcp(listed: &[&str], calls: &[(String, Call)]) -> Vec<Result<Value, (String, String)>> {
+    use std::io::Write as _;
+    let mut lines = vec![
+        serde_json::json!({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "table-walk", "version": "0"}}}),
+        serde_json::json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}),
+    ];
+    for (i, (name, call)) in calls.iter().enumerate() {
+        lines.push(
+            serde_json::json!({"jsonrpc": "2.0", "id": i + 2, "method": "tools/call", "params": {"name": name, "arguments": call.params}}),
+        );
+    }
+    let input: String = lines.iter().map(|l| format!("{l}\n")).collect();
+    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_rb"))
+        .arg("mcp")
+        .env_remove("DATABASE_URL")
+        .env_remove("VALKEY_URL")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("spawn rb mcp");
+    child.stdin.take().expect("stdin").write_all(input.as_bytes()).expect("write");
+    let out = child.wait_with_output().expect("rb mcp exits at EOF");
+    assert!(out.status.success(), "rb mcp: {}", String::from_utf8_lossy(&out.stderr));
+    let replies: Vec<Value> = String::from_utf8_lossy(&out.stdout).lines().filter_map(|l| serde_json::from_str(l).ok()).collect();
+    let reply = |id: usize| replies.iter().find(|r| r["id"] == id);
+    let tools: Vec<&str> =
+        reply(1).and_then(|r| r["result"]["tools"].as_array()).into_iter().flatten().filter_map(|t| t["name"].as_str()).collect();
+    assert_eq!(tools, listed, "rb mcp's tools/list is the table /api/methods lists");
+    (0..calls.len())
+        .map(|i| match reply(i + 2) {
+            None => Err(("no_reply".to_owned(), "rb mcp sent no reply".to_owned())),
+            Some(r) if r.get("error").is_some() => Err(("rpc".to_owned(), r["error"]["message"].to_string())),
+            Some(r) => {
+                let text = r["result"]["content"][0]["text"].as_str().unwrap_or_default();
+                if r["result"]["isError"] == true {
+                    Err(code_message(text))
+                } else {
+                    serde_json::from_str(text).map_err(|e| ("unparsed".to_owned(), e.to_string()))
+                }
+            }
+        })
+        .collect()
+}
+
+/// In-process `rb call <name> --json <params>`, one process per call.
+fn walk_cli(calls: &[(String, Call)]) -> Vec<Result<Value, (String, String)>> {
+    calls
+        .iter()
+        .map(|(name, call)| {
+            let out = std::process::Command::new(env!("CARGO_BIN_EXE_rb"))
+                .args(["call", name, "--json", &call.params.to_string()])
+                .env_remove("DATABASE_URL")
+                .env_remove("VALKEY_URL")
+                .env_remove("RB_URL")
+                .output()
+                .expect("run rb call");
+            if out.status.success() {
+                serde_json::from_slice(&out.stdout).map_err(|e| ("unparsed".to_owned(), e.to_string()))
+            } else {
+                let stderr = String::from_utf8_lossy(&out.stderr);
+                let line = stderr.lines().find_map(|l| l.strip_prefix("Error: ")).unwrap_or(stderr.trim());
+                Err(code_message(line))
+            }
+        })
+        .collect()
+}
+
+fn write_walk_report(outcomes: &[(String, Outcome)], regressions: &[String], stale: &[String]) -> std::path::PathBuf {
+    let rev = std::process::Command::new("git")
+        .args(["rev-parse", "--short", "HEAD"])
+        .current_dir(repo_root())
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map_or_else(|| "unknown".to_owned(), |o| String::from_utf8_lossy(&o.stdout).trim().to_owned());
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("table-walk").join(rev);
+    std::fs::create_dir_all(&dir).expect("report dir");
+    let rows: Vec<Value> =
+        outcomes.iter().map(|(key, o)| serde_json::json!({"call": key, "outcome": o.label().0, "detail": o.label().1})).collect();
+    let json = serde_json::json!({"outcomes": rows, "regressions": regressions, "staleBaseline": stale});
+    std::fs::write(dir.join("report.json"), serde_json::to_string_pretty(&json).expect("json")).expect("report.json");
+    let count = |l: &str| outcomes.iter().filter(|(_, o)| o.label().0 == l).count();
+    let mut md = format!(
+        "# Table walk\n\n{} pass, {} fail, {} skip; {} regressions, {} stale baseline entries.\n\n| Call | Outcome | Detail |\n|---|---|---|\n",
+        count("pass"),
+        count("fail"),
+        count("skip"),
+        regressions.len(),
+        stale.len()
+    );
+    for (key, o) in outcomes {
+        md.push_str(&format!("| {key} | {} | {} |\n", o.label().0, o.label().1.replace('|', "\\|")));
+    }
+    std::fs::write(dir.join("report.md"), md).expect("report.md");
+    dir
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn table_walk_calls_every_method_through_every_front() {
+    let fixtures: Value = serde_json::from_str(&repo_file("apps/rb/tests/table-walk/fixtures.json")).expect("fixtures.json");
+    let baseline: Value = serde_json::from_str(&repo_file("apps/rb/tests/table-walk/baseline.json")).expect("baseline.json");
+    let known = baseline["known"].as_object().cloned().unwrap_or_default();
+
+    let srv = Server::start(None).await;
+    let listed: Vec<Value> = client(ClientOptions::default()).get_json(&srv.url("http", "/api/methods")).await.expect("methods");
+    let names: Vec<&str> = listed.iter().filter_map(|m| m["name"].as_str()).collect();
+    if let Some(methods) = fixtures["methods"].as_object() {
+        let unknown: Vec<&String> = methods.keys().filter(|k| !names.contains(&k.as_str())).collect();
+        assert!(unknown.is_empty(), "fixtures for methods the table doesn't list: {unknown:?}");
+    }
+
+    let plan = walk_plan(&listed, &fixtures);
+    let calls: Vec<(String, Call)> = plan.iter().filter_map(|(n, p)| p.clone().ok().map(|c| (n.clone(), c))).collect();
+    let http = walk_http(&srv, &calls).await;
+    srv.shutdown().await;
+    let mcp = tokio::task::spawn_blocking({
+        let names: Vec<String> = names.iter().map(|n| (*n).to_owned()).collect();
+        let calls = calls.clone();
+        move || walk_mcp(&names.iter().map(String::as_str).collect::<Vec<_>>(), &calls)
+    })
+    .await
+    .expect("mcp walk");
+    let cli = tokio::task::spawn_blocking({
+        let calls = calls.clone();
+        move || walk_cli(&calls)
+    })
+    .await
+    .expect("cli walk");
+
+    let mut answers = [http, mcp, cli].map(Vec::into_iter);
+    let mut outcomes = Vec::new();
+    for (name, p) in &plan {
+        for (front, answers) in FRONTS.iter().zip(answers.iter_mut()) {
+            let outcome = match p {
+                Ok(call) => judge(answers.next().expect("one answer per call"), call.expect.as_deref()),
+                Err(gap) => Outcome::Skip(gap.clone()),
+            };
+            outcomes.push((walk_key(name, front), outcome));
+        }
+    }
+    let (regressions, stale) = against_baseline(&outcomes, &known);
+    let dir = write_walk_report(&outcomes, &regressions, &stale);
+    assert_eq!(outcomes.len(), names.len() * FRONTS.len());
+    assert!(
+        regressions.is_empty(),
+        "table walk regressions (add a fixture, fix the method, or baseline it with a reason; report in {}):\n{}",
+        dir.display(),
+        regressions.join("\n")
+    );
+    assert!(stale.is_empty(), "baseline entries that pass or no longer exist; remove them: {stale:?}");
+}
+
+/// The walk's own logic, without a server: a new method needing params with no fixture is a gap
+/// and so a regression, an expected error is a pass, a baselined failure isn't a regression, and
+/// a baseline entry that passes is stale.
+#[test]
+fn table_walk_reports_gaps_expected_errors_and_stale_baseline_entries() {
+    let listed = vec![
+        serde_json::json!({"name": "a.list", "inputSchema": {"required": []}}),
+        serde_json::json!({"name": "a.new", "inputSchema": {"required": ["id", "kind"]}}),
+        serde_json::json!({"name": "a.verify", "inputSchema": {"required": ["token"]}}),
+    ];
+    let fixtures = serde_json::json!({"methods": {"a.verify": {"params": {"token": "t"}, "expect": "unauthorized"}}});
+    let plan = walk_plan(&listed, &fixtures);
+    assert_eq!(plan[0], ("a.list".into(), Ok(Call { params: serde_json::json!({}), expect: None })));
+    assert_eq!(plan[1], ("a.new".into(), Err("no fixture; requires id, kind".into())));
+    assert_eq!(plan[2].1.as_ref().map(|c| c.expect.as_deref()), Ok(Some("unauthorized")));
+
+    let err = |c: &str| Err((c.to_owned(), "m".to_owned()));
+    assert_eq!(judge(Ok(Value::Null), None), Outcome::Pass);
+    assert_eq!(judge(err("unauthorized"), Some("unauthorized")), Outcome::Pass);
+    assert_eq!(judge(Ok(Value::Null), Some("unauthorized")), Outcome::Fail("expected error `unauthorized`, got a result".into()));
+    assert_eq!(judge(err("internal"), None), Outcome::Fail("internal: m".into()));
+
+    let outcomes = vec![
+        (walk_key("a.list", "http"), Outcome::Pass),
+        (walk_key("a.list", "cli"), Outcome::Fail("internal: m".into())),
+        (walk_key("a.new", "http"), Outcome::Skip("no fixture; requires id, kind".into())),
+        (walk_key("a.verify", "mcp"), Outcome::Pass),
+    ];
+    let known: serde_json::Map<String, Value> = serde_json::from_value(serde_json::json!({
+        "a.list via cli": "known: no store in-process",
+        "a.verify via mcp": "fixed since",
+        "a.gone via http": "method removed",
+    }))
+    .expect("known");
+    let (regressions, stale) = against_baseline(&outcomes, &known);
+    assert_eq!(regressions, ["a.new via http: skip no fixture; requires id, kind"]);
+    assert_eq!(stale, ["a.gone via http", "a.verify via mcp"]);
+    assert_eq!(envelope(r#"{"error":{"code":"bad_request","message":"x"}}"#), ("bad_request".into(), "x".into()));
+    assert_eq!(code_message("missing_param: missing parameter `name`").0, "missing_param");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn tls_negotiates_h2_by_alpn_and_falls_back_to_h1() {
     let (server_tls, client_tls) = tls_pair();
