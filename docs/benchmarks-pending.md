@@ -21,3 +21,11 @@ a row, delete its bullet.
 - **Library hot paths.** `rb-core`'s rate limiter, kv store, id generators and stats have no
   microbenchmarks.
 - **The tunnel.** No throughput or latency row for raw or multiplexed mode.
+- **The one-second path end to end.** Webhook delivery from a push to a receiver, and the time to
+  post a check run, have no row: K4 only reads. Until they do, the research doc gives no
+  push-to-green number for the webhook option.
+- **The cranelift backend** for test builds: needs a nightly toolchain; not tried.
+- **The wild linker**, **sccache across CI runners**, **an `ssh-keygen -Y verify` attestation**
+  (not installed on `cloud-4b`), **nextest archives sharded across runners**, and **a split
+  `rb` app crate**: no row yet.
+- **The local CI rows on a quiet machine**: L1–L13 come from a shared VM.
