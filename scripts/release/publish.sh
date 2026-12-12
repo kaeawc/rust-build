@@ -8,6 +8,10 @@
 #   pending   the ones whose version is not on the index yet
 #   package   cargo package --locked for every publishable crate (each built from its .crate)
 #   semver    cargo semver-checks for pending crates that already have a release (the baseline)
+#   released  "name version" of every publishable crate with at least one release on the index
+#   api       cargo semver-checks for every released crate, run on PRs: while the version is still
+#             the published one, as a minor release (any breaking change fails); once bumped, as the
+#             bump says
 #   publish   one cargo publish --locked -p a -p b ... for the pending crates
 #
 # `publish` is resumable: crates already on the index are skipped, so rerunning a release after a
@@ -22,7 +26,7 @@ set -euo pipefail
 # Errors inside $(...) must stop the run too (an index error must never read as "unpublished").
 shopt -s inherit_errexit
 
-cmd="${1:?usage: publish.sh list|pending|package|semver|publish}"
+cmd="${1:?usage: publish.sh list|pending|package|semver|released|api|publish}"
 index="${CRATES_INDEX:-https://index.crates.io}"
 cargo="${CARGO:-cargo}"
 
@@ -96,6 +100,23 @@ pending() {
   done <<<"$crates"
 }
 
+# name<TAB>version<TAB>current-version-published (yes/no) for each publishable crate with at least
+# one release on the index.
+released() {
+  local crates name version versions
+  crates=$(list)
+  [[ -n "$crates" ]] || return 0
+  while IFS=$'\t' read -r name version; do
+    versions=$(published_versions "$name")
+    [[ -n "$versions" ]] || continue
+    if grep -qxF -- "$version" <<<"$versions"; then
+      echo "$name"$'\t'"$version"$'\t'yes
+    else
+      echo "$name"$'\t'"$version"$'\t'no
+    fi
+  done <<<"$crates"
+}
+
 # -p a -p b ... from the first column of $1 (tab-separated lines). Capture the list in a variable
 # first: a failure inside <(...) would be ignored, and an index error must stop the run.
 pkg_args() {
@@ -128,6 +149,24 @@ case "$cmd" in
       "$cargo" semver-checks check-release -p "${args[i]}"
     done
     ;;
+  released)
+    done_=$(released)
+    [[ -z "$done_" ]] || cut -f1,2 <<<"$done_" | tr '\t' ' '
+    ;;
+  api)
+    # Between releases the version still equals the published one, so cargo can't tell what the
+    # next release is: check it as a minor release, where any breaking change fails. A crate whose
+    # version is already bumped (a release PR) is checked as that bump.
+    done_=$(released)
+    if [[ -z "$done_" ]]; then echo "no publishable crate has a release; nothing to check"; exit 0; fi
+    while IFS=$'\t' read -r name _ unbumped; do
+      if [[ "$unbumped" == yes ]]; then
+        "$cargo" semver-checks check-release -p "$name" --release-type minor </dev/null
+      else
+        "$cargo" semver-checks check-release -p "$name" </dev/null
+      fi
+    done <<<"$done_"
+    ;;
   publish)
     todo=$(pending)
     mapfile -t args < <(pkg_args "$todo")
@@ -135,7 +174,7 @@ case "$cmd" in
     "$cargo" publish --locked "${args[@]}"
     ;;
   *)
-    echo "unknown command: $cmd (list|pending|package|semver|publish)" >&2
+    echo "unknown command: $cmd (list|pending|package|semver|released|api|publish)" >&2
     exit 2
     ;;
 esac

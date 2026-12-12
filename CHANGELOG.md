@@ -11,6 +11,8 @@ release's heading.
 - `rb mcp`: an MCP server over stdio with one tool per capability-table method. Tool annotations
   come from each method's safety class, and results carry the full JSON as text (plus
   `structuredContent` on protocol revision 2025-06-18).
+- CI `semver` job: once a crate is on crates.io, a PR that breaks its public API fails
+  (`cargo semver-checks`). Label the PR `breaking-change` for an intended break.
 
 ### Changed
 
