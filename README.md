@@ -12,16 +12,34 @@ from a dated row in [docs/benchmarks.md](docs/benchmarks.md).
 
 | Path | What |
 | --- | --- |
-| `crates/rb-core` | Dependency-light building blocks: `Clock` (+ `Fake`), id generators, PCG random, retry with backoff + jitter, circuit breaker, token-bucket rate limiter, sharded TTL kv store, sync/async event bus, cursor pagination, latency stats. |
+| `crates/rb-core` | Dependency-light building blocks: `Clock` (+ `Fake`), id generators, PCG random, retry with backoff + jitter, circuit breaker, token-bucket rate limiter, sharded TTL kv store, sync/async event bus, cursor pagination, latency stats, waits with a clock deadline. |
 | `crates/rb-tokens` | HS256 JWT-compatible tokens on `ring` (alg pinned, exp/nbf with leeway, clock-injected). |
 | `crates/rb-tls` | rustls configs on the `ring` provider: server (optional mTLS), client (webpki roots / custom CA / insecure), self-signed dev certs. |
 | `crates/rb-server` | axum app + hyper-util serve loop: HTTP/1.1 and HTTP/2 (ALPN under TLS, h2c in plaintext), WebSockets (incl. RFC 8441 over h2), request ids, traffic stats, health/readiness probes, graceful drain. |
+| `crates/rb-db` | Storage backends behind features: Postgres (`postgres`: tokio-postgres + deadpool, TLS through rustls/ring) with golang-migrate-compatible migrations from `sql/migrations`, and a Valkey cache (`valkey`). |
+| `crates/rb-jobs` | Background jobs (River's shape): retries with backoff, scheduling, priority, uniqueness, periodic jobs, rescue, graceful drain. Postgres (`FOR UPDATE SKIP LOCKED` claims, `LISTEN/NOTIFY` wakeups, transactional enqueue) or in-memory. |
 | `crates/rb-client` | Pooled HTTP/1.1 + HTTP/2 client whose connector does TCP + rustls itself, WebSocket client (`ws://`/`wss://`), load-generation engine with live snapshots. |
 | `crates/rb-tunnel` | stunnel-style TLS tunnel: server terminates TLS → TCP upstream; client accepts TCP → TLS to the server. HTTP/2 multiplexing (one TLS connection, an extended-CONNECT stream per TCP connection) with fallback to 1:1, per-stream targets checked against an allowlist, SNI routing, idle timeouts/keepalives, mTLS in every mode, `rb_tunnel_*` metrics. |
 | `crates/rb-web` | Serves the web UI from inside the binary (feature `web`): precompressed `.br`/`.gz`, SHA-256 ETags, immutable hashed assets, SPA fallback, CSP. |
 | `web/` | The web UI: TypeScript SPA (bun, Vite 8, React 19, TanStack Router + Query, Tailwind 4, shadcn/ui on Radix). Types come from the Rust DTOs via ts-rs. |
 | `apps/rb` | The `rb` CLI: `serve`, `get`, `ws`, `loadgen`, `tunnel server|client`, `cert`, `token issue|verify`, `env`. |
 | `desktop/` | Rune desktop control panel (its own workspace): health + HTTP version, per-route traffic, 5 s load test, WebSocket ping, embedded server. |
+
+## Install
+
+Each release attaches a prebuilt `rb` for Linux (glibc and static musl, x86_64 and aarch64), macOS
+(Apple silicon and Intel) and Windows (x86_64). [cargo-binstall](https://github.com/cargo-bins/cargo-binstall)
+downloads the one for your machine instead of compiling:
+
+```bash
+cargo binstall --git https://github.com/kaeawc/rust-build rb   # reads the metadata from this repo
+cargo binstall rb                                               # once `rb` is on crates.io
+```
+
+The `[package.metadata.binstall]` block in `apps/rb/Cargo.toml` points at the release archives,
+and every release run checks it against them (`scripts/release/check-binstall.sh`). No release has
+been published yet, so these commands work from the first release on. Until then, build from
+source with `cargo install --path apps/rb`.
 
 ## Quick start
 
@@ -37,6 +55,33 @@ cargo run -p rb -- tunnel client --listen 127.0.0.1:9000 --remote 127.0.0.1:9443
 cd desktop && cargo run                                   # desktop app (starts an embedded server)
 cd desktop && cargo run -- --snap panel.png --scene demo  # render it headless
 ```
+
+### Commands
+
+`rb --help` lists them; `rb <command> --help` gives the flags.
+
+| Command | |
+| --- | --- |
+| `rb serve` | the API server (`--database-url`, `--valkey-url`, `--migrate`, `--jobs`) |
+| `rb get`, `rb ws`, `rb loadgen` | HTTP/1.1 + HTTP/2 client, WebSocket client, load generator |
+| `rb call`, `rb mcp` | the capability table from the command line, or as an MCP server over stdio |
+| `rb token`, `rb cert`, `rb env` | HS256 tokens, self-signed certificates, `.env` presets |
+| `rb tunnel server\|client` | the TLS tunnel |
+| `rb migrate status\|up\|up-one\|down\|force\|list` | schema migrations (`--fake` needs no database) |
+| `rb jobs ping\|counts\|work` | enqueue, count and run background jobs |
+| `rb admin users\|health\|traffic\|status` | inspect a running server over its API (`--url`, `--json`) |
+| `rb devup up\|down\|ps\|logs\|restart\|env` | the local stack in [docker-compose.yml](docker-compose.yml): Postgres 17, Valkey 8, an OTel collector and the API |
+| `rb scaffold crate\|command\|handler <name>` | generate a new crate, subcommand or handler (`--dry-run`; never overwrites) |
+| `rb inspect --scenario steady\|bursty\|noisy` | the event bus under load, as a streaming report |
+
+```bash
+cargo run -p rb -- devup up postgres valkey && eval "$(cargo run -q -p rb -- devup env)"
+cargo run -p rb --features full -- serve --migrate --jobs
+cargo run -p rb -- admin status                           # liveness, readiness, protocol, uptime
+```
+
+The [devup workflow](.github/workflows/devup.yml) starts the whole stack on a CI runner whenever
+it changes, then checks the API with `rb admin status|health|users|traffic`.
 
 ### Tunnel
 
@@ -91,6 +136,56 @@ make types        # regenerate web/src/api/gen from the Rust DTOs (CI fails on d
   Makefile targets and `rb-web` in the root `Cargo.toml`. The `ts` features and
   `cfg_attr(feature = "ts", …)` lines are inert; `rg 'feature = "ts"'` finds them.
 
+### Postgres and Valkey
+
+Off by default. Build with `--features postgres`, `valkey`, or `full` (everything: `otel`,
+`postgres`, `valkey`, `web`; what releases and the Docker image ship).
+
+```bash
+export DATABASE_URL='postgres://user:pass@localhost:5432/app?sslmode=disable'
+export VALKEY_URL='redis://localhost:6379'
+cargo run -p rb --features postgres -- migrate status   # also: up, up-one, down, force <v|none>
+cargo run -p rb --features full -- serve --migrate      # apply pending migrations, then serve
+```
+
+- `DATABASE_URL` (`--database-url`) moves users and jobs into Postgres; `sslmode` is `disable`,
+  `prefer` (default) or `require`, verified against webpki roots plus the PEM file in `RB_PG_CA`.
+- `VALKEY_URL` (`--valkey-url`) moves the response cache into Valkey (`rediss://` for TLS).
+- `--migrate` (`RB_MIGRATE_ON_BOOT`) applies pending migrations at boot. Migrations share
+  golang-migrate's `schema_migrations` table and advisory lock, so the Go and Rust tools can
+  migrate the same database.
+- Data-layer tests (`*_on_test_backend`) run on the in-memory fakes by default; with
+  `RB_TEST_DATABASE_URL` set each gets a throwaway database (`rb_test_<pid>_<n>`, dropped
+  `WITH (FORCE)` when it ends; the role needs `CREATEDB`). The other integration tests run when
+  `RB_TEST_DATABASE_URL`, `RB_TEST_DATABASE_TLS_URL` (+ `RB_PG_CA`) and `RB_TEST_VALKEY_URL` are
+  set, and skip otherwise:
+  `cargo nextest run -p rb --features postgres,valkey --test e2e -E 'test(/postgres|valkey|on_test_backend/)'`.
+
+### Background jobs
+
+`rb serve --jobs` (`RB_JOBS`) runs job workers in the server process; `rb jobs work` runs them on
+their own. With `--database-url` jobs live in Postgres (table `rb_job`, from the migrations) and
+any number of processes share the queue; without it they live in memory and die with the process.
+
+```bash
+cargo run -p rb --features postgres -- jobs ping hello      # enqueue (deduped per message per minute)
+cargo run -p rb --features postgres -- jobs counts          # jobs by state
+cargo run -p rb --features postgres -- jobs work --heartbeat 1m
+```
+
+- Delivery is at-least-once: a worker can run a job twice (after a crash or a rescue), so workers
+  must be idempotent.
+- A failed attempt retries with exponential backoff (1 s, growing ×4 to an hour, 25 attempts),
+  then the job is discarded. A job that runs longer than an hour is assumed dead and rescued.
+- On shutdown, running jobs get 30 s to finish. Jobs still running after that are cancelled and
+  put back as available with that attempt refunded, so the next worker starts them at once.
+- With `--jobs`, `/metrics` adds `rb_jobs_enqueued_total`, `rb_jobs_completed_total`,
+  `rb_jobs_failed_total` (every failed attempt) and `rb_jobs_discarded_total` by `kind`,
+  `rb_jobs_run_duration_seconds` by `kind`, and `rb_jobs_depth` by `state` (refreshed every
+  second; `available` includes scheduled and retrying jobs).
+- `MemStore` and `PgStore` pass the same contract suite (`rb_jobs::conformance`); the integration
+  job runs it against Postgres. Design notes: [docs/research/job-queue.md](docs/research/job-queue.md).
+
 ### API
 
 | Route | |
@@ -106,6 +201,7 @@ make types        # regenerate web/src/api/gen from the Rust DTOs (CI fails on d
 | `GET /api/methods` | the capability table: each method's name, safety class and params |
 | `POST /api/call/{name}` | call a table method with a JSON params object (`Content-Type: application/json`) |
 | `/ws` | WebSocket echo (HTTP/1.1 upgrade or HTTP/2 extended CONNECT) |
+| `GET /metrics` | Prometheus text: request counts and latency per route (and job counters with `--jobs`) |
 
 Errors use one envelope: `{"error": {"code": "...", "message": "..."}}`.
 
@@ -118,19 +214,22 @@ cargo lint     # alias: clippy --all-targets -D warnings
 bacon          # re-check on save (t: tests, c: clippy, d: desktop)
 scripts/check.sh  # before pushing: CI's commands for what you changed, fastest first
 make hooks     # run scripts/check.sh as the pre-push hook (skip once: git push --no-verify)
-make ci        # scripts/check.sh --all: every CI command, whatever changed
+make ci        # scripts/check.sh --all: every step, whatever changed
 make tools     # cargo-binstall → nextest, bacon, sccache (prebuilt binaries)
 make worktree NAME=my-branch  # new worktree beside this checkout (docs/development.md)
 ```
 
 `scripts/check.sh` looks at what differs from `origin/main` (commits since the merge-base,
 uncommitted and untracked files) and runs only the CI commands that change can break: `cargo fmt
---check` and the unsafe-boundary check, then clippy (default and `--all-features`), then tests,
-adding `cargo deny` when a manifest, `Cargo.lock` or `deny.toml` changed, the ts-rs drift check when a DTO crate changed, `make web-test`
-for `web/` and the desktop clippy and tests for `desktop/`. A docs-only change runs nothing. It
-prints a `start` line before each step and its wall time after, stops at the first failure with
-that step's output and a `rerun:` command, and ends with the slowest steps. `--quick` keeps fmt,
-clippy and tests; `--plan` lists the steps without running them.
+--check` and the unsafe-boundary check, then clippy (default and `--all-features`), docs and tests,
+adding `cargo deny` and `cargo shear` when a manifest, `Cargo.lock` or `deny.toml` changed, the
+ts-rs drift check when a DTO crate changed, `make web-test` for `web/` and the desktop clippy and
+tests for `desktop/`. Tests also run for the files they read, such as this one. `scripts/lint.sh`
+(workflows, shell, spelling) runs only with `--all`; coverage, the Postgres/Valkey integration
+tests, per-feature builds, cross-target clippy and the semver check are left to CI. It prints a
+`start` line before each step and its wall time after, stops at the first failure with that step's
+output and a `rerun:` command, and ends with the slowest steps. `--quick` keeps fmt, clippy and
+tests; `--plan` lists the steps without running them.
 
 What makes it fast, and why:
 
@@ -168,11 +267,17 @@ What makes it fast, and why:
   ([S3](docs/benchmarks.md#sizes)). `make worktree NAME=<branch>` and the recommended setup for
   running several on one machine are in [docs/development.md](docs/development.md#working-in-several-worktrees).
 
-CI (`.github/workflows/ci.yml`): `fmt` (no compile, no cache) · `lint` (clippy, check-mode cache)
-· `test` (nextest, JUnit) · `build` (release `rb` artifact), each with its own
+CI (`.github/workflows/ci.yml`): `fmt` (no compile, no cache) · `lint` (clippy, check-mode cache,
+plus macOS and Windows targets from Linux via `scripts/cross-clippy.sh`)
+· `test` (nextest, JUnit) · `coverage` (`cargo llvm-cov nextest`, fails below the line-coverage
+floor `COVERAGE_FLOOR` in the `Makefile`, which only ever rises; `lcov.info` artifact) ·
+`integration` (matrix over Postgres 15–18, each with Valkey 8, TLS to Postgres) · `build` (release `rb` artifact),
+each with its own
 [rust-cache](https://github.com/Swatinem/rust-cache) key saved only from `main`, `--locked`,
-`CARGO_INCREMENTAL=0`, debuginfo-free `ci` profile, prebuilt tools via `taiki-e/install-action`,
-and superseded runs cancelled. The desktop workflow builds nightly on macOS, Linux and Windows, and only
+`CARGO_INCREMENTAL=0`, debuginfo-free `ci` profile, prebuilt tools via `taiki-e/install-action`.
+A PR's superseded runs are cancelled and docs- or web-only PRs skip the Rust steps; main's runs are
+coalesced (never cancelled; one run covers every merge since the last), and any job can be re-run
+alone at any commit to bisect a red main ([docs/ci.md](docs/ci.md)). The desktop workflow builds nightly on macOS, Linux and Windows, and only
 when something it depends on changed since the last successful nightly (or on demand). CI wall
 time and per-job times: [B4, B5](docs/benchmarks.md#build-loop).
 
@@ -186,26 +291,27 @@ time and per-job times: [B4, B5](docs/benchmarks.md#build-loop).
 | `internal/healthcheck` | `rb_server::Probe`, parallel with per-probe timeout |
 | `cmd/loadgen` | `rb loadgen` / `rb_client::loadgen`, and the desktop app's load card |
 | `cmd/onboard --preset --yes` | `rb env --preset` |
-| `cmd/admin` TUI | desktop app (traffic, health, embedded server) |
+| `cmd/admin` TUI | `rb admin`, and the desktop app (traffic, health, embedded server) |
 | `internal/clock`, `idgen`, `random`, `retry`, `circuitbreaker`, `ratelimit`, `kv`, `eventbus`, `paginator`, `tokens` | `rb-core` modules, `rb-tokens` |
+| River jobs | `rb-jobs`, `rb jobs`, `rb serve --jobs` |
 | — | `rb-tls`, `rb-tunnel`, HTTP/2, `wss://`, mTLS |
 
-Not ported (yet): Postgres/Valkey backends, migrations, River jobs, the web SPA. The server's
-`UserStore` trait is the seam for a real database.
+Not ported (yet): the web SPA.
 
 ## Releases
 
-A release is a reviewed PR. User-visible changes go under `## [Unreleased]` in
-[CHANGELOG.md](CHANGELOG.md) as they land; then:
+A release is a reviewed PR. Each user-visible change lands with its own fragment in
+[`changelog.d/`](changelog.d/README.md) (the `Changelog` check asks for one); then:
 
 ```bash
 make release VERSION=0.2.0        # scripts/release/release.sh: opens the "Release v0.2.0" PR
 ```
 
-`release.sh` refuses a dirty tree, an existing tag or an empty `[Unreleased]`. It branches
+`release.sh` refuses a dirty tree, an existing tag or nothing to release. It branches
 `release/v0.2.0` from `origin/main`, sets both versions and the internal pins, refreshes the
-lockfiles without upgrading anything, moves the `[Unreleased]` entries under `## [0.2.0] - date`,
-and opens the PR with that section as its body. Merging it runs `.github/workflows/release.yml`.
+lockfiles without upgrading anything, folds the fragments and any `[Unreleased]` entries into
+`## [0.2.0] - date` of [CHANGELOG.md](CHANGELOG.md) (deleting the fragments), and opens the PR with
+that section as its body. Merging it runs `.github/workflows/release.yml`.
 The design is in `docs/research/release-pipeline.md`.
 
 - **What runs:** the `verify` job (`scripts/release/version.sh`) picks a mode. A push to `main`
@@ -279,7 +385,7 @@ deleting its `publish.workspace = true` line. From then on each release run:
 
 Internal dependencies are pinned exactly in root `[workspace.dependencies]`
 (`rb-core = { path = "crates/rb-core", version = "=0.1.0" }`); `make release` rewrites the pins
-with the version. Every crate already has a `README.md`, a `LICENSE` link and docs.rs settings.
+with the version. Every crate already has a `README.md`, `LICENSE-MIT` and `LICENSE-APACHE` links and docs.rs settings.
 What a crate needs before it can opt in:
 
 - Every internal crate it depends on is publishable too (crates.io needs them all).
@@ -309,3 +415,10 @@ What a crate needs before it can opt in:
   checkout doesn't persist credentials; outside contributors' workflow runs need approval.
 - Secret scanning with push protection, Dependabot alerts and security updates, private
   vulnerability reporting ([SECURITY.md](SECURITY.md)).
+
+## License
+
+Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or [MIT license](LICENSE-MIT)
+at your option, the Rust ecosystem's usual dual license. Unless you explicitly state otherwise, any
+contribution intentionally submitted for inclusion in this project by you, as defined in the
+Apache-2.0 license, shall be dual licensed as above, without any additional terms or conditions.

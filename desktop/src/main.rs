@@ -135,6 +135,7 @@ fn demo(s: &mut State) {
     });
 }
 
+#[expect(clippy::disallowed_methods, reason = "the refresh tick is a fixed-period timer thread; nothing to wait on instead")]
 fn setup(s: &mut State, waker: Waker) {
     s.fetch.set_waker(waker.clone());
     s.ping.set_waker(waker.clone());
@@ -301,7 +302,9 @@ mod tests {
         let fetched = backend::fetch(&server.url);
         assert!(matches!(&fetched.health, Health::Up { http_version, .. } if http_version == "HTTP/1.1"), "{:?}", fetched.health);
         let fetched = backend::fetch(&server.url);
-        assert!(fetched.traffic.is_some_and(|t| t.iter().any(|r| r.path == "/api/info" && r.count >= 1)));
+        let traffic = fetched.traffic.expect("traffic through the table");
+        assert!(traffic.iter().any(|r| r.path == "/api/info" && r.count >= 1), "{traffic:?}");
+        assert!(traffic.iter().any(|r| r.method == "POST" && r.path == "/api/call/{name}"), "traffic comes from the table: {traffic:?}");
         assert!(backend::ws_ping(&server.url).is_ok());
         let run = backend::start_load(&server.url).expect("load");
         run.stop();

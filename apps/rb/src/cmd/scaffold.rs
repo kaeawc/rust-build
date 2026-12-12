@@ -4,7 +4,7 @@ use anyhow::{Context as _, bail};
 use std::path::{Path, PathBuf};
 
 #[derive(clap::Args)]
-pub struct Args {
+pub(crate) struct Args {
     #[command(subcommand)]
     kind: Kind,
     /// Repository root.
@@ -90,7 +90,7 @@ fn plan(kind: &Kind) -> anyhow::Result<(Vec<(PathBuf, String)>, String)> {
     })
 }
 
-pub fn run(a: Args) -> anyhow::Result<()> {
+pub(crate) fn run(a: Args) -> anyhow::Result<()> {
     let (files, next) = plan(&a.kind)?;
     for (rel, _) in &files {
         let path = a.root.join(rel);
@@ -134,12 +134,10 @@ mod tests {
 
     #[test]
     fn writes_into_root_and_refuses_overwrites() {
-        let root = std::env::temp_dir().join(format!("rb-scaffold-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
-        let args = || Args { kind: Kind::Crate { name: "demo".into() }, root: root.clone(), dry_run: false };
+        let root = rb_testkit::Scratch::new("scaffold");
+        let args = || Args { kind: Kind::Crate { name: "demo".into() }, root: root.to_path_buf(), dry_run: false };
         run(args()).expect("first write");
         assert!(root.join("crates/demo/src/lib.rs").exists());
         assert!(run(args()).is_err(), "second write refuses");
-        let _ = std::fs::remove_dir_all(&root);
     }
 }

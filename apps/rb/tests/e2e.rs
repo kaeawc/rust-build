@@ -1,5 +1,6 @@
 //! End-to-end: real server on an ephemeral port, real client, real TLS. One test binary for the
 //! whole suite (each `tests/*.rs` file links its own binary, so they're kept together).
+#![expect(clippy::disallowed_methods, reason = "end-to-end tests drive the built binary and the scripts as child processes")]
 
 use rb_client::{ClientOptions, HttpClient};
 use rb_core::paginator::Page;
@@ -63,9 +64,9 @@ async fn plaintext_api_h1_and_h2c() {
 
     let health = h1.get(&srv.url("http", "/healthz")).await.expect("healthz");
     assert_eq!(health.status, 200);
-    assert_eq!(health.headers.get("cache-control").map(|v| v.as_bytes()), Some(&b"no-store"[..]));
+    assert_eq!(health.headers.get("cache-control").map(http::HeaderValue::as_bytes), Some(&b"no-store"[..]));
     assert!(health.headers.contains_key("x-request-id"));
-    assert_eq!(health.headers.get("x-content-type-options").map(|v| v.as_bytes()), Some(&b"nosniff"[..]));
+    assert_eq!(health.headers.get("x-content-type-options").map(http::HeaderValue::as_bytes), Some(&b"nosniff"[..]));
 
     let info: Value = h1.get_json(&srv.url("http", "/api/info")).await.expect("info");
     assert_eq!(info["httpVersion"], "HTTP/1.1");
@@ -77,12 +78,12 @@ async fn plaintext_api_h1_and_h2c() {
 
     // Pagination + caching + invalidation.
     let first = h1.get(&srv.url("http", "/api/users?pageSize=2")).await.expect("users");
-    assert_eq!(first.headers.get("x-cache").map(|v| v.as_bytes()), Some(&b"miss"[..]));
+    assert_eq!(first.headers.get("x-cache").map(http::HeaderValue::as_bytes), Some(&b"miss"[..]));
     let page: Page<User> = first.json().expect("page");
     assert_eq!(page.items.iter().map(|u| u.id).collect::<Vec<_>>(), vec![1, 2]);
     assert!(page.has_more);
     let again = h1.get(&srv.url("http", "/api/users?pageSize=2")).await.expect("users");
-    assert_eq!(again.headers.get("x-cache").map(|v| v.as_bytes()), Some(&b"hit"[..]));
+    assert_eq!(again.headers.get("x-cache").map(http::HeaderValue::as_bytes), Some(&b"hit"[..]));
     let cursor = page.next_cursor.expect("cursor");
     let next: Page<User> = h1.get_json(&srv.url("http", &format!("/api/users?pageSize=10&cursor={cursor}"))).await.expect("next");
     assert_eq!(next.items.first().map(|u| u.id), Some(3));
@@ -91,7 +92,7 @@ async fn plaintext_api_h1_and_h2c() {
     let created: User = h1.post_json(&srv.url("http", "/api/users"), &serde_json::json!({"name": "Margaret"})).await.expect("create");
     assert_eq!(created.id, 6);
     let after = h1.get(&srv.url("http", "/api/users?pageSize=2")).await.expect("users");
-    assert_eq!(after.headers.get("x-cache").map(|v| v.as_bytes()), Some(&b"miss"[..]), "create invalidated the cache");
+    assert_eq!(after.headers.get("x-cache").map(http::HeaderValue::as_bytes), Some(&b"miss"[..]), "create invalidated the cache");
 
     let bad = h1.post_json::<_, Value>(&srv.url("http", "/api/users"), &serde_json::json!({"name": " "})).await;
     assert!(matches!(bad, Err(rb_client::Error::Status { status: 400, .. })));
@@ -228,6 +229,317 @@ fn mcp_serves_the_capability_table_over_stdio() {
     assert!(listed.contains("\"Hedy\""), "the create and the list share the session's state: {listed}");
 }
 
+// The table walk: every method `GET /api/methods` lists is called once through each front (HTTP
+// `/api/call`, `rb mcp`, in-process `rb call`) and judged against a committed baseline, so a new
+// method with no way to call it shows up as a gap instead of going untested. Arguments come from
+// `tests/table-walk/fixtures.json`, which lists exceptions only; known failures and skips live in
+// `tests/table-walk/baseline.json`. Each run writes report.json and report.md under
+// `target/tmp/table-walk/<commit>/`.
+
+const FRONTS: [&str; 3] = ["http", "mcp", "cli"];
+
+#[derive(Clone, Debug, PartialEq)]
+enum Outcome {
+    Pass,
+    Fail(String),
+    Skip(String),
+}
+
+impl Outcome {
+    fn label(&self) -> (&'static str, &str) {
+        match self {
+            Outcome::Pass => ("pass", ""),
+            Outcome::Fail(d) => ("fail", d),
+            Outcome::Skip(d) => ("skip", d),
+        }
+    }
+}
+
+/// How to call one method: its params and, when it should fail, the error code it must return.
+#[derive(Clone, Debug, PartialEq)]
+struct Call {
+    params: Value,
+    expect: Option<String>,
+}
+
+/// The call for each listed method: its fixture, `{}` when it has no required params, or a
+/// "no fixture" gap naming what it requires.
+fn walk_plan(listed: &[Value], fixtures: &Value) -> Vec<(String, Result<Call, String>)> {
+    listed
+        .iter()
+        .filter_map(|m| m["name"].as_str().map(|name| (name, m)))
+        .map(|(name, m)| {
+            let plan = if let Some(f) = fixtures["methods"].get(name) {
+                Ok(Call {
+                    params: f.get("params").cloned().unwrap_or_else(|| serde_json::json!({})),
+                    expect: f["expect"].as_str().map(str::to_owned),
+                })
+            } else {
+                let required: Vec<&str> = m["inputSchema"]["required"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+                if required.is_empty() {
+                    Ok(Call { params: serde_json::json!({}), expect: None })
+                } else {
+                    Err(format!("no fixture; requires {}", required.join(", ")))
+                }
+            };
+            (name.to_owned(), plan)
+        })
+        .collect()
+}
+
+/// A front's answer (the result, or an error code and message) judged against the call.
+fn judge(answer: Result<Value, (String, String)>, expect: Option<&str>) -> Outcome {
+    match (answer, expect) {
+        (Ok(_), None) => Outcome::Pass,
+        (Ok(_), Some(code)) => Outcome::Fail(format!("expected error `{code}`, got a result")),
+        (Err((code, _)), Some(want)) if code == want => Outcome::Pass,
+        (Err((code, message)), _) => Outcome::Fail(format!("{code}: {message}")),
+    }
+}
+
+/// Outcomes that aren't passes and aren't in the baseline, then baseline keys that now pass or
+/// were never walked.
+fn against_baseline(outcomes: &[(String, Outcome)], known: &serde_json::Map<String, Value>) -> (Vec<String>, Vec<String>) {
+    let regressions = outcomes
+        .iter()
+        .filter(|(key, o)| *o != Outcome::Pass && !known.contains_key(key))
+        .map(|(key, o)| format!("{key}: {} {}", o.label().0, o.label().1))
+        .collect();
+    let mut stale: Vec<String> =
+        known.keys().filter(|k| outcomes.iter().find(|(key, _)| key == *k).is_none_or(|(_, o)| *o == Outcome::Pass)).cloned().collect();
+    stale.sort();
+    (regressions, stale)
+}
+
+fn walk_key(method: &str, front: &str) -> String {
+    format!("{method} via {front}")
+}
+
+/// An `ApiError` envelope's code and message.
+fn envelope(body: &str) -> (String, String) {
+    let v: Value = serde_json::from_str(body).unwrap_or_default();
+    match v["error"]["code"].as_str() {
+        Some(code) => (code.to_owned(), v["error"]["message"].as_str().unwrap_or_default().to_owned()),
+        None => ("unparsed".to_owned(), body.to_owned()),
+    }
+}
+
+/// "code: message", as the MCP and CLI fronts print an `ApiError`.
+fn code_message(text: &str) -> (String, String) {
+    match text.split_once(": ") {
+        Some((code, message)) => (code.to_owned(), message.to_owned()),
+        None => ("unparsed".to_owned(), text.to_owned()),
+    }
+}
+
+async fn walk_http(srv: &Server, calls: &[(String, Call)]) -> Vec<Result<Value, (String, String)>> {
+    let h1 = client(ClientOptions::default());
+    let mut out = Vec::new();
+    for (name, call) in calls {
+        out.push(match h1.post_json::<_, Value>(&srv.url("http", &format!("/api/call/{name}")), &call.params).await {
+            Ok(v) => Ok(v),
+            Err(rb_client::Error::Status { body, .. }) => Err(envelope(&body)),
+            Err(e) => Err(("transport".to_owned(), e.to_string())),
+        });
+    }
+    out
+}
+
+/// One `rb mcp` session: `tools/list` must match `listed`, then one `tools/call` per call.
+fn walk_mcp(listed: &[&str], calls: &[(String, Call)]) -> Vec<Result<Value, (String, String)>> {
+    use std::io::Write as _;
+    let mut lines = vec![
+        serde_json::json!({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "table-walk", "version": "0"}}}),
+        serde_json::json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}),
+    ];
+    for (i, (name, call)) in calls.iter().enumerate() {
+        lines.push(
+            serde_json::json!({"jsonrpc": "2.0", "id": i + 2, "method": "tools/call", "params": {"name": name, "arguments": call.params}}),
+        );
+    }
+    let input: String = lines.iter().map(|l| format!("{l}\n")).collect();
+    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_rb"))
+        .arg("mcp")
+        .env_remove("DATABASE_URL")
+        .env_remove("VALKEY_URL")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("spawn rb mcp");
+    child.stdin.take().expect("stdin").write_all(input.as_bytes()).expect("write");
+    let out = child.wait_with_output().expect("rb mcp exits at EOF");
+    assert!(out.status.success(), "rb mcp: {}", String::from_utf8_lossy(&out.stderr));
+    let replies: Vec<Value> = String::from_utf8_lossy(&out.stdout).lines().filter_map(|l| serde_json::from_str(l).ok()).collect();
+    let reply = |id: usize| replies.iter().find(|r| r["id"] == id);
+    let tools: Vec<&str> =
+        reply(1).and_then(|r| r["result"]["tools"].as_array()).into_iter().flatten().filter_map(|t| t["name"].as_str()).collect();
+    assert_eq!(tools, listed, "rb mcp's tools/list is the table /api/methods lists");
+    (0..calls.len())
+        .map(|i| match reply(i + 2) {
+            None => Err(("no_reply".to_owned(), "rb mcp sent no reply".to_owned())),
+            Some(r) if r.get("error").is_some() => Err(("rpc".to_owned(), r["error"]["message"].to_string())),
+            Some(r) => {
+                let text = r["result"]["content"][0]["text"].as_str().unwrap_or_default();
+                if r["result"]["isError"] == true {
+                    Err(code_message(text))
+                } else {
+                    serde_json::from_str(text).map_err(|e| ("unparsed".to_owned(), e.to_string()))
+                }
+            }
+        })
+        .collect()
+}
+
+/// In-process `rb call <name> --json <params>`, one process per call.
+fn walk_cli(calls: &[(String, Call)]) -> Vec<Result<Value, (String, String)>> {
+    calls
+        .iter()
+        .map(|(name, call)| {
+            let out = std::process::Command::new(env!("CARGO_BIN_EXE_rb"))
+                .args(["call", name, "--json", &call.params.to_string()])
+                .env_remove("DATABASE_URL")
+                .env_remove("VALKEY_URL")
+                .env_remove("RB_URL")
+                .output()
+                .expect("run rb call");
+            if out.status.success() {
+                serde_json::from_slice(&out.stdout).map_err(|e| ("unparsed".to_owned(), e.to_string()))
+            } else {
+                let stderr = String::from_utf8_lossy(&out.stderr);
+                let line = stderr.lines().find_map(|l| l.strip_prefix("Error: ")).unwrap_or(stderr.trim());
+                Err(code_message(line))
+            }
+        })
+        .collect()
+}
+
+fn write_walk_report(outcomes: &[(String, Outcome)], regressions: &[String], stale: &[String]) -> std::path::PathBuf {
+    let rev = std::process::Command::new("git")
+        .args(["rev-parse", "--short", "HEAD"])
+        .current_dir(repo_root())
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map_or_else(|| "unknown".to_owned(), |o| String::from_utf8_lossy(&o.stdout).trim().to_owned());
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("table-walk").join(rev);
+    std::fs::create_dir_all(&dir).expect("report dir");
+    let rows: Vec<Value> =
+        outcomes.iter().map(|(key, o)| serde_json::json!({"call": key, "outcome": o.label().0, "detail": o.label().1})).collect();
+    let json = serde_json::json!({"outcomes": rows, "regressions": regressions, "staleBaseline": stale});
+    std::fs::write(dir.join("report.json"), serde_json::to_string_pretty(&json).expect("json")).expect("report.json");
+    let count = |l: &str| outcomes.iter().filter(|(_, o)| o.label().0 == l).count();
+    let mut md = format!(
+        "# Table walk\n\n{} pass, {} fail, {} skip; {} regressions, {} stale baseline entries.\n\n| Call | Outcome | Detail |\n|---|---|---|\n",
+        count("pass"),
+        count("fail"),
+        count("skip"),
+        regressions.len(),
+        stale.len()
+    );
+    for (key, o) in outcomes {
+        md.push_str(&format!("| {key} | {} | {} |\n", o.label().0, o.label().1.replace('|', "\\|")));
+    }
+    std::fs::write(dir.join("report.md"), md).expect("report.md");
+    dir
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn table_walk_calls_every_method_through_every_front() {
+    let fixtures: Value = serde_json::from_str(&repo_file("apps/rb/tests/table-walk/fixtures.json")).expect("fixtures.json");
+    let baseline: Value = serde_json::from_str(&repo_file("apps/rb/tests/table-walk/baseline.json")).expect("baseline.json");
+    let known = baseline["known"].as_object().cloned().unwrap_or_default();
+
+    let srv = Server::start(None).await;
+    let listed: Vec<Value> = client(ClientOptions::default()).get_json(&srv.url("http", "/api/methods")).await.expect("methods");
+    let names: Vec<&str> = listed.iter().filter_map(|m| m["name"].as_str()).collect();
+    if let Some(methods) = fixtures["methods"].as_object() {
+        let unknown: Vec<&String> = methods.keys().filter(|k| !names.contains(&k.as_str())).collect();
+        assert!(unknown.is_empty(), "fixtures for methods the table doesn't list: {unknown:?}");
+    }
+
+    let plan = walk_plan(&listed, &fixtures);
+    let calls: Vec<(String, Call)> = plan.iter().filter_map(|(n, p)| p.clone().ok().map(|c| (n.clone(), c))).collect();
+    let http = walk_http(&srv, &calls).await;
+    srv.shutdown().await;
+    let mcp = tokio::task::spawn_blocking({
+        let names: Vec<String> = names.iter().map(|n| (*n).to_owned()).collect();
+        let calls = calls.clone();
+        move || walk_mcp(&names.iter().map(String::as_str).collect::<Vec<_>>(), &calls)
+    })
+    .await
+    .expect("mcp walk");
+    let cli = tokio::task::spawn_blocking({
+        let calls = calls.clone();
+        move || walk_cli(&calls)
+    })
+    .await
+    .expect("cli walk");
+
+    let mut answers = [http, mcp, cli].map(Vec::into_iter);
+    let mut outcomes = Vec::new();
+    for (name, p) in &plan {
+        for (front, answers) in FRONTS.iter().zip(answers.iter_mut()) {
+            let outcome = match p {
+                Ok(call) => judge(answers.next().expect("one answer per call"), call.expect.as_deref()),
+                Err(gap) => Outcome::Skip(gap.clone()),
+            };
+            outcomes.push((walk_key(name, front), outcome));
+        }
+    }
+    let (regressions, stale) = against_baseline(&outcomes, &known);
+    let dir = write_walk_report(&outcomes, &regressions, &stale);
+    assert_eq!(outcomes.len(), names.len() * FRONTS.len());
+    assert!(
+        regressions.is_empty(),
+        "table walk regressions (add a fixture, fix the method, or baseline it with a reason; report in {}):\n{}",
+        dir.display(),
+        regressions.join("\n")
+    );
+    assert!(stale.is_empty(), "baseline entries that pass or no longer exist; remove them: {stale:?}");
+}
+
+/// The walk's own logic, without a server: a new method needing params with no fixture is a gap
+/// and so a regression, an expected error is a pass, a baselined failure isn't a regression, and
+/// a baseline entry that passes is stale.
+#[test]
+fn table_walk_reports_gaps_expected_errors_and_stale_baseline_entries() {
+    let listed = vec![
+        serde_json::json!({"name": "a.list", "inputSchema": {"required": []}}),
+        serde_json::json!({"name": "a.new", "inputSchema": {"required": ["id", "kind"]}}),
+        serde_json::json!({"name": "a.verify", "inputSchema": {"required": ["token"]}}),
+    ];
+    let fixtures = serde_json::json!({"methods": {"a.verify": {"params": {"token": "t"}, "expect": "unauthorized"}}});
+    let plan = walk_plan(&listed, &fixtures);
+    assert_eq!(plan[0], ("a.list".into(), Ok(Call { params: serde_json::json!({}), expect: None })));
+    assert_eq!(plan[1], ("a.new".into(), Err("no fixture; requires id, kind".into())));
+    assert_eq!(plan[2].1.as_ref().map(|c| c.expect.as_deref()), Ok(Some("unauthorized")));
+
+    let err = |c: &str| Err((c.to_owned(), "m".to_owned()));
+    assert_eq!(judge(Ok(Value::Null), None), Outcome::Pass);
+    assert_eq!(judge(err("unauthorized"), Some("unauthorized")), Outcome::Pass);
+    assert_eq!(judge(Ok(Value::Null), Some("unauthorized")), Outcome::Fail("expected error `unauthorized`, got a result".into()));
+    assert_eq!(judge(err("internal"), None), Outcome::Fail("internal: m".into()));
+
+    let outcomes = vec![
+        (walk_key("a.list", "http"), Outcome::Pass),
+        (walk_key("a.list", "cli"), Outcome::Fail("internal: m".into())),
+        (walk_key("a.new", "http"), Outcome::Skip("no fixture; requires id, kind".into())),
+        (walk_key("a.verify", "mcp"), Outcome::Pass),
+    ];
+    let known: serde_json::Map<String, Value> = serde_json::from_value(serde_json::json!({
+        "a.list via cli": "known: no store in-process",
+        "a.verify via mcp": "fixed since",
+        "a.gone via http": "method removed",
+    }))
+    .expect("known");
+    let (regressions, stale) = against_baseline(&outcomes, &known);
+    assert_eq!(regressions, ["a.new via http: skip no fixture; requires id, kind"]);
+    assert_eq!(stale, ["a.gone via http", "a.verify via mcp"]);
+    assert_eq!(envelope(r#"{"error":{"code":"bad_request","message":"x"}}"#), ("bad_request".into(), "x".into()));
+    assert_eq!(code_message("missing_param: missing parameter `name`").0, "missing_param");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn tls_negotiates_h2_by_alpn_and_falls_back_to_h1() {
     let (server_tls, client_tls) = tls_pair();
@@ -291,7 +603,7 @@ async fn fallback_router_serves_unmatched_paths_but_api_keeps_json_404s() {
         assert_eq!((r.status.as_u16(), &r.body[..]), (200, &b"<html>spa</html>"[..]), "{path}");
         // The server's layers wrap the fallback too.
         assert!(r.headers.contains_key("x-request-id"), "{path}");
-        assert_eq!(r.headers.get("x-frame-options").map(|v| v.as_bytes()), Some(&b"DENY"[..]));
+        assert_eq!(r.headers.get("x-frame-options").map(http::HeaderValue::as_bytes), Some(&b"DENY"[..]));
     }
     for path in ["/api/nope", "/api/users/1/missing"] {
         let r = c.get(&format!("http://{addr}{path}")).await.expect("api 404");
@@ -342,6 +654,99 @@ async fn loadgen_against_a_live_server() {
         assert_eq!(snap.errors, 0, "{name}");
     }
     srv.shutdown().await;
+}
+
+/// Runs the `rb` binary off the async runtime so the in-process server keeps serving.
+async fn rb_cli(args: Vec<String>) -> std::process::Output {
+    tokio::task::spawn_blocking(move || {
+        std::process::Command::new(env!("CARGO_BIN_EXE_rb"))
+            .args(&args)
+            .env_remove("DATABASE_URL")
+            .env_remove("VALKEY_URL")
+            .env_remove("RB_URL")
+            .output()
+            .expect("run rb")
+    })
+    .await
+    .expect("join")
+}
+
+fn stdout_ok(out: &std::process::Output, what: &str) -> String {
+    let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
+    assert!(out.status.success(), "{what}: {:?}\nstdout: {stdout}\nstderr: {}", out.status, String::from_utf8_lossy(&out.stderr));
+    stdout
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn admin_commands_against_a_live_server() {
+    let srv = Server::start(None).await;
+    let h1 = client(ClientOptions::default());
+    // 5 seeded + 100 created: `rb admin users` has to follow the cursor past one 100-row page.
+    for i in 0..100 {
+        let _: User =
+            h1.post_json(&srv.url("http", "/api/users"), &serde_json::json!({"name": format!("user-{i}")})).await.expect("create");
+    }
+    let url = srv.url("http", "");
+    let admin = |rest: &[&str]| {
+        let mut args: Vec<String> = ["admin", "--url", &url].map(String::from).to_vec();
+        args.extend(rest.iter().map(ToString::to_string));
+        rb_cli(args)
+    };
+
+    let users: Vec<Value> = serde_json::from_str(&stdout_ok(&admin(&["users", "--json"]).await, "users --json")).expect("users json");
+    assert_eq!(users.len(), 105);
+    assert_eq!(users.last().map(|u| u["name"].clone()), Some(Value::from("user-99")));
+    let table = stdout_ok(&admin(&["users"]).await, "users");
+    assert!(table.starts_with("      ID  NAME\n"), "{table}");
+    assert!(table.ends_with("105 users\n"), "{table}");
+
+    let probes: Vec<Value> = serde_json::from_str(&stdout_ok(&admin(&["health", "--json"]).await, "health --json")).expect("health json");
+    assert!(!probes.is_empty() && probes.iter().all(|p| p["healthy"] == true), "{probes:?}");
+    let health = stdout_ok(&admin(&["health"]).await, "health");
+    assert!(health.lines().all(|l| l.starts_with("ok  ")), "{health}");
+
+    let traffic: Vec<Value> =
+        serde_json::from_str(&stdout_ok(&admin(&["traffic", "--json"]).await, "traffic --json")).expect("traffic json");
+    let posts = traffic.iter().find(|t| t["path"] == "/api/users" && t["method"] == "POST").expect("POST /api/users row");
+    assert_eq!(posts["count"], 100);
+    let table = stdout_ok(&admin(&["traffic"]).await, "traffic");
+    assert!(table.lines().next().is_some_and(|h| h.starts_with("METHOD")), "{table}");
+    assert!(table.lines().any(|l| l.starts_with("POST") && l.contains("/api/users")), "{table}");
+
+    let status = stdout_ok(&admin(&["status"]).await, "status");
+    assert!(status.contains("liveness   200") && status.contains("readiness  200"), "{status}");
+    assert!(status.contains("protocol   HTTP/1.1"), "{status}");
+
+    // Readiness flips while the server drains.
+    srv.state.set_shutting_down();
+    let status = stdout_ok(&admin(&["status"]).await, "status while draining");
+    assert!(status.contains("readiness  503"), "{status}");
+    srv.shutdown().await;
+
+    let down = admin(&["status"]).await;
+    assert!(!down.status.success(), "no server: status fails");
+}
+
+/// `rb migrate --fake` needs no database: the CI smoke for the migrate command.
+#[tokio::test]
+async fn migrate_fake_runs_without_a_database() {
+    let migrate = |rest: &[&str]| rb_cli(["migrate", "--fake"].iter().chain(rest).map(ToString::to_string).collect());
+    let embedded = rb_db::migrate::MIGRATIONS;
+    let last = embedded.last().expect("migrations").version;
+
+    let list = stdout_ok(&migrate(&["list"]).await, "list");
+    assert_eq!(list.lines().count(), embedded.len(), "{list}");
+    let status = stdout_ok(&migrate(&["status"]).await, "status");
+    assert!(status.contains(&format!("version: none  dirty: false  pending: {}", embedded.len())), "{status}");
+    let up = stdout_ok(&migrate(&["up"]).await, "up");
+    assert!(up.contains(&format!("version: {last}  dirty: false  pending: 0")), "{up}");
+    let one = stdout_ok(&migrate(&["up-one"]).await, "up-one");
+    assert!(one.contains("version: 1  dirty: false"), "{one}");
+    let forced = stdout_ok(&migrate(&["force", "none"]).await, "force none");
+    assert!(forced.contains("forced to None"), "{forced}");
+
+    let bad = migrate(&["force", "abc"]).await;
+    assert!(!bad.status.success(), "a non-numeric version is rejected");
 }
 
 /// A tunnel end running on an ephemeral port until `stop`.
@@ -397,7 +802,7 @@ async fn tunnel_client(mut opts: rb_tunnel::ClientOptions) -> Running {
 /// A self-signed CA-less identity, the server config (optionally requiring that same certificate
 /// from clients: mTLS) and client TLS options (presenting it when `mtls`).
 fn tunnel_tls(names: &[&str], mtls: bool) -> (Arc<rb_tls::rustls::ServerConfig>, rb_tls::ClientOptions) {
-    let ss = rb_tls::self_signed(&names.iter().map(|n| n.to_string()).collect::<Vec<_>>()).expect("cert");
+    let ss = rb_tls::self_signed(&names.iter().map(std::string::ToString::to_string).collect::<Vec<_>>()).expect("cert");
     let server = if mtls {
         rb_tls::server_config_mtls(ss.identity.clone(), &ss.identity.certs, &[]).expect("cfg")
     } else {
@@ -454,7 +859,7 @@ async fn http_through_a_tls_tunnel_in_raw_and_multiplexed_modes_with_mtls() {
             assert_eq!(resp.expect("through tunnel").status, 200, "{mode:?}");
         }
         let mut ws = rb_client::ws::connect(&format!("ws://{local}/ws"), rb_tls::ClientOptions::default()).await.expect("ws via tunnel");
-        assert_eq!(rb_client::ws::round_trip(&mut ws, "tunnelled").await.expect("echo").0, "tunnelled");
+        assert_eq!(rb_client::ws::round_trip(&mut ws, "tunneled").await.expect("echo").0, "tunneled");
         let _ = ws.close(None).await;
         drop(ws);
         tc.settle().await;
@@ -592,6 +997,245 @@ async fn sni_routes_pick_upstream_and_certificate_and_metrics_are_served() {
     srv.shutdown().await;
 }
 
+// ---------------------------------------------------------------------------------------------
+// Data layer. Tests named `*_on_test_backend` run on the in-memory fakes by default and, when
+// `RB_TEST_DATABASE_URL` is set (feature `postgres`), on a throwaway database of their own
+// (`rb_db::testdb`); CI's `integration` job runs them on every supported Postgres major. A test
+// that passes on the fake but fails on Postgres is a bug in the test, the code or the fake.
+// The remaining Postgres/Valkey tests skip unless their `RB_TEST_*` variable is set.
+// ---------------------------------------------------------------------------------------------
+
+#[cfg(any(feature = "postgres", feature = "valkey"))]
+fn test_env(var: &str) -> Option<String> {
+    let v = std::env::var(var).ok().filter(|v| !v.is_empty());
+    if v.is_none() {
+        eprintln!("skipping: {var} is not set");
+    }
+    v
+}
+
+#[cfg(feature = "postgres")]
+type TestDb = rb_db::testdb::TestDatabase;
+#[cfg(not(feature = "postgres"))]
+type TestDb = std::convert::Infallible;
+
+/// A fresh database when `RB_TEST_DATABASE_URL` is set, else `None` (use the fakes).
+#[cfg(feature = "postgres")]
+async fn test_database() -> Option<TestDb> {
+    let base = rb_db::testdb::url_from_env()?;
+    Some(TestDb::create(&base).await.expect("create test database"))
+}
+
+#[cfg(not(feature = "postgres"))]
+#[expect(clippy::unused_async, reason = "the same signature as the `postgres` build's, which awaits")]
+async fn test_database() -> Option<TestDb> {
+    if rb_db::testdb::url_from_env().is_some() {
+        eprintln!("{} is set but feature `postgres` is off: running on the fakes", rb_db::testdb::ENV);
+    }
+    None
+}
+
+fn test_migrator(db: Option<&TestDb>) -> Box<dyn rb_db::migrate::Migrator> {
+    match db {
+        None => Box::new(rb_db::migrate::FakeMigrator::new(rb_db::migrate::MIGRATIONS)),
+        #[cfg(feature = "postgres")]
+        Some(db) => Box::new(rb_db::pg::PgMigrator::new(rb_db::pg::pool(db.url(), 4).expect("pool"))),
+        #[cfg(not(feature = "postgres"))]
+        Some(never) => match *never {},
+    }
+}
+
+/// Migrations up → down → up, from an empty database.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn migrations_round_trip_on_test_backend() {
+    use rb_db::migrate::MIGRATIONS;
+
+    let db = test_database().await;
+    let m = test_migrator(db.as_ref());
+    // Only a real database has tables to look at; the fake tracks versions alone.
+    #[cfg(feature = "postgres")]
+    let pool = db.as_ref().map(|db| rb_db::pg::pool(db.url(), 1).expect("pool"));
+    let users_table = async |expected: bool| {
+        #[cfg(feature = "postgres")]
+        if let Some(pool) = &pool {
+            let c = pool.get().await.expect("conn");
+            let row = c.query_one("SELECT to_regclass('users') IS NOT NULL", &[]).await.expect("to_regclass");
+            assert_eq!(row.get::<_, bool>(0), expected, "users table exists");
+        }
+        let _ = expected;
+    };
+    let versions: Vec<i64> = MIGRATIONS.iter().map(|m| m.version).collect();
+    let last = versions.last().copied();
+
+    assert_eq!(m.status().await.map(|s| (s.current, s.dirty)), Ok((None, false)), "starts empty");
+    assert_eq!(m.up_all().await, Ok(versions.clone()));
+    let st = m.status().await.expect("status");
+    assert_eq!((st.current, st.dirty, st.pending()), (last, false, vec![]));
+    assert_eq!(m.up_one().await, Ok(None), "nothing left to apply");
+    users_table(true).await;
+
+    let mut downs = Vec::new();
+    while let Some(v) = m.down_one().await.expect("down") {
+        downs.push(v);
+    }
+    let expected: Vec<i64> = versions.iter().rev().skip(1).copied().collect();
+    assert_eq!(downs, expected, "each down reports the version that becomes current");
+    assert_eq!(m.status().await.map(|s| (s.current, s.dirty)), Ok((None, false)));
+    users_table(false).await;
+
+    assert_eq!(m.up_one().await, Ok(versions.first().copied()));
+    assert_eq!(m.up_all().await, Ok(versions[1..].to_vec()));
+}
+
+/// The `UserStore` contract: `MemoryStore` by default, `PgUserStore` on a migrated database.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn user_store_on_test_backend() {
+    use rb_server::{MemoryStore, NewUser, UserStore};
+
+    let db = test_database().await;
+    let store: Arc<dyn UserStore> = match &db {
+        None => Arc::new(MemoryStore::default()),
+        #[cfg(feature = "postgres")]
+        Some(db) => {
+            test_migrator(Some(db)).up_all().await.expect("migrate");
+            Arc::new(rb_server::PgUserStore(rb_db::pg::pool(db.url(), 4).expect("pool")))
+        }
+        #[cfg(not(feature = "postgres"))]
+        Some(never) => match *never {},
+    };
+
+    store.ping().await.expect("ping");
+    assert_eq!(store.list(None, 10).await.expect("list empty"), vec![]);
+    let ada = store.create(NewUser { name: "ada".into() }).await.expect("create");
+    let grace = store.create(NewUser { name: "grace".into() }).await.expect("create");
+    assert_eq!((ada.name.as_str(), grace.name.as_str()), ("ada", "grace"));
+    assert!(grace.id > ada.id, "ids ascend");
+    assert_eq!(store.list(None, 10).await.expect("list"), vec![ada.clone(), grace.clone()]);
+    assert_eq!(store.list(Some(ada.id), 10).await.expect("list after"), vec![grace.clone()]);
+    assert_eq!(store.list(None, 1).await.expect("list limit"), vec![ada]);
+    assert_eq!(store.list(Some(grace.id), 10).await.expect("list past end"), vec![]);
+}
+
+/// TLS to Postgres: `RB_TEST_DATABASE_TLS_URL` (`sslmode=require`) to a server whose self-signed
+/// certificate is in `RB_PG_CA`. The connection must be encrypted, and must fail without that CA.
+#[cfg(feature = "postgres")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn postgres_over_tls_trusts_rb_pg_ca_only() {
+    let Some(url) = test_env("RB_TEST_DATABASE_TLS_URL") else { return };
+    assert!(std::env::var_os("RB_PG_CA").is_some(), "RB_TEST_DATABASE_TLS_URL needs RB_PG_CA");
+
+    let pool = rb_db::pg::pool(&url, 1).expect("pool");
+    let c = pool.get().await.expect("connect over TLS");
+    let row = c.query_one("SELECT ssl FROM pg_stat_ssl WHERE pid = pg_backend_pid()", &[]).await.expect("pg_stat_ssl");
+    assert!(row.get::<_, bool>(0), "connection is encrypted");
+
+    let cfg: rb_db::pg::tokio_postgres::Config = url.parse().expect("url");
+    let webpki_only =
+        rb_tls::client_config(rb_tls::ClientOptions { trust: rb_tls::Trust::WebPki, alpn: vec![b"postgresql".to_vec()], identity: None })
+            .expect("client config");
+    let r = cfg.connect(rb_db::pg::MakeRustls::new(webpki_only)).await;
+    assert!(r.is_err(), "a self-signed server certificate is rejected without RB_PG_CA");
+}
+
+/// `PgStore` against the same `Store` contract suite `MemStore` runs in-module (claims under
+/// contention, uniqueness, retries, rescue, periodic exactly-once, clean, LISTEN wakeups), plus
+/// transactional enqueue, on a database of its own.
+#[cfg(feature = "postgres")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn postgres_job_store_meets_the_store_contract() {
+    use rb_core::cache::BoxFut;
+    use rb_db::migrate::Migrator;
+    use rb_jobs::conformance::{Harness, run_all};
+    use rb_jobs::{NewJob, PgStore, PingArgs, Store};
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    struct Pg {
+        pool: rb_db::pg::Pool,
+        store: Arc<dyn Store>,
+    }
+    impl Harness for Pg {
+        fn fresh(&self) -> BoxFut<'_, Arc<dyn Store>> {
+            Box::pin(async {
+                let c = self.pool.get().await.expect("conn");
+                c.batch_execute("TRUNCATE rb_job, rb_periodic").await.expect("truncate");
+                self.store.clone()
+            })
+        }
+        fn now(&self) -> SystemTime {
+            UNIX_EPOCH + rb_core::clock::Clock::unix(&rb_core::clock::System)
+        }
+        // Moving every stored time back is moving the database's clock forward.
+        fn advance(&self, d: Duration) -> BoxFut<'_, ()> {
+            Box::pin(async move {
+                let c = self.pool.get().await.expect("conn");
+                let back = d.as_secs_f64();
+                c.execute(
+                    "UPDATE rb_job SET scheduled_at = scheduled_at - make_interval(secs => $1),
+                         attempted_at = attempted_at - make_interval(secs => $1),
+                         finalized_at = finalized_at - make_interval(secs => $1),
+                         created_at = created_at - make_interval(secs => $1)",
+                    &[&back],
+                )
+                .await
+                .expect("shift jobs");
+                c.execute("UPDATE rb_periodic SET next_run_at = next_run_at - make_interval(secs => $1)", &[&back])
+                    .await
+                    .expect("shift periodic");
+            })
+        }
+    }
+
+    let Some(db) = test_database().await else {
+        eprintln!("skipping: {} is not set (MemStore runs the same suite in rb-jobs)", rb_db::testdb::ENV);
+        return;
+    };
+    let url = db.url().to_string();
+    let pool = rb_db::pg::pool(&url, 16).expect("pool");
+    rb_db::pg::PgMigrator::new(pool.clone()).up_all().await.expect("migrate");
+
+    let store: Arc<dyn Store> = Arc::new(PgStore::new(pool.clone(), Some(&url)).await.expect("store with LISTEN"));
+    let h = Pg { pool: pool.clone(), store: store.clone() };
+    run_all(&h).await;
+
+    // insert_in: the job (and its wakeup) exist only if the caller's transaction commits.
+    h.fresh().await;
+    let job = || NewJob::from_args(&PingArgs { message: "tx".into() }, h.now()).expect("job");
+    let mut c = pool.get().await.expect("conn");
+    let tx = c.transaction().await.expect("begin");
+    assert!(PgStore::insert_in(&*tx, &job()).await.expect("insert_in").is_some());
+    tx.rollback().await.expect("rollback");
+    assert_eq!(store.counts().await.expect("counts").available, 0, "rolled back: no job");
+    let tx = c.transaction().await.expect("begin");
+    let id = PgStore::insert_in(&*tx, &job()).await.expect("insert_in");
+    tx.commit().await.expect("commit");
+    assert!(id.is_some());
+    assert_eq!(store.counts().await.expect("counts").available, 1, "committed: one job");
+    drop(c);
+}
+
+#[cfg(feature = "valkey")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn valkey_cache_get_set_incr() {
+    use rb_core::cache::Cache;
+
+    let Some(url) = test_env("RB_TEST_VALKEY_URL") else { return };
+    let cache = rb_db::valkey::ValkeyCache::connect(&url).await.expect("connect");
+    cache.ping().await.expect("ping");
+    // Per-process keys: reruns against the same server don't see each other's values.
+    let key = |name: &str| format!("rb-e2e:{}:{name}", std::process::id());
+
+    assert_eq!(cache.get(&key("missing")).await, Ok(None));
+    cache.set(&key("plain"), "v1".into(), None).await.expect("set");
+    assert_eq!(cache.get(&key("plain")).await, Ok(Some("v1".into())));
+    cache.set(&key("plain"), "v2".into(), None).await.expect("overwrite");
+    assert_eq!(cache.get(&key("plain")).await, Ok(Some("v2".into())));
+    cache.set(&key("ttl"), "x".into(), Some(Duration::from_secs(60))).await.expect("set with ttl");
+    assert_eq!(cache.get(&key("ttl")).await, Ok(Some("x".into())));
+    assert_eq!(cache.incr(&key("gen")).await, Ok(1));
+    assert_eq!(cache.incr(&key("gen")).await, Ok(2));
+    assert_eq!(cache.get(&key("gen")).await, Ok(Some("2".into())));
+}
+
 // docs/benchmarks.md is the one source of published numbers (AGENTS.md, "Benchmarks and public
 // docs"): every measured row is dated, names a known machine and a command, and the README only
 // quotes rows that exist.
@@ -629,6 +1273,23 @@ fn rust_sources(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
     }
 }
 
+/// MSRV policy (docs/development.md#msrv): `rust-version` is the pinned toolchain's minor version,
+/// and clippy's `msrv` says the same, so a toolchain bump moves all three together.
+#[test]
+fn msrv_matches_the_pinned_toolchain() {
+    fn quoted_value(file: &str, key: &str) -> String {
+        let text = repo_file(file);
+        let line = text.lines().find(|l| l.trim_start().starts_with(key)).unwrap_or_else(|| panic!("{file}: no {key}"));
+        line.split('"').nth(1).unwrap_or_else(|| panic!("{file}: {key} is not quoted")).to_string()
+    }
+    let channel = quoted_value("rust-toolchain.toml", "channel");
+    let minor: String = channel.split('.').take(2).collect::<Vec<_>>().join(".");
+    let rust_version = quoted_value("Cargo.toml", "rust-version");
+    let clippy_msrv = quoted_value("clippy.toml", "msrv");
+    assert_eq!(rust_version, minor, "Cargo.toml rust-version vs rust-toolchain.toml channel {channel}");
+    assert_eq!(clippy_msrv, rust_version, "clippy.toml msrv vs Cargo.toml rust-version");
+}
+
 #[test]
 fn no_compile_time_manifest_dir_outside_build_scripts() {
     let root = repo_root();
@@ -651,7 +1312,36 @@ fn no_compile_time_manifest_dir_outside_build_scripts() {
 fn baked_manifest_dir_is_found() {
     let src = concat!("let a = 1;\nlet p = env!(", "\"CARGO_MANIFEST_DIR\");\n");
     assert_eq!(baked_manifest_dirs(src), vec![2]);
-    assert!(baked_manifest_dirs("std::env::var_os(\"CARGO_MANIFEST_DIR\")").is_empty());
+    assert_eq!(baked_manifest_dirs("std::env::var_os(\"CARGO_MANIFEST_DIR\")"), [] as [usize; 0]);
+}
+
+/// `rb devup` drives the repo's `docker-compose.yml`; `rb devup env` must point at what it
+/// publishes (same user, password, database and host ports).
+#[test]
+fn devup_env_matches_the_compose_file() {
+    let compose = repo_file("docker-compose.yml");
+    for service in ["postgres:", "valkey:", "otel-collector:", "api:"] {
+        assert!(compose.contains(&format!("\n  {service}\n")), "compose file defines {service}");
+    }
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_rb")).args(["devup", "env"]).output().expect("rb devup env");
+    let env = String::from_utf8(out.stdout).expect("utf8");
+    assert!(out.status.success());
+    let mut checked = 0;
+    for line in env.lines() {
+        let (_, url) = line.split_once('=').expect("KEY=value");
+        let (_, rest) = url.split_once("://").expect("scheme");
+        let (auth, host) = rest.split_once('@').unwrap_or(("", rest));
+        let port = host.split(['/', '?']).next().and_then(|h| h.rsplit_once(':')).map(|(_, p)| p).expect("port");
+        assert!(compose.contains(&format!("\"127.0.0.1:{port}:{port}\"")), "{line}: compose publishes {port}");
+        if let Some((user, pass)) = auth.split_once(':') {
+            let db = host.split_once('/').and_then(|(_, d)| d.split('?').next()).expect("database");
+            for want in [format!("POSTGRES_USER: {user}"), format!("POSTGRES_PASSWORD: {pass}"), format!("POSTGRES_DB: {db}")] {
+                assert!(compose.contains(&want), "{line}: compose sets {want}");
+            }
+        }
+        checked += 1;
+    }
+    assert_eq!(checked, 3, "{env}");
 }
 
 fn cells(line: &str) -> Option<Vec<&str>> {
@@ -693,7 +1383,7 @@ fn benchmark_rows(doc: &str) -> (Vec<String>, Vec<String>) {
             continue;
         };
         let Some(h) = &header else {
-            header = Some(row.iter().map(|s| s.to_string()).collect());
+            header = Some(row.iter().map(std::string::ToString::to_string).collect());
             continue;
         };
         if row.iter().all(|c| c.chars().all(|ch| ch == '-')) {
@@ -742,7 +1432,7 @@ fn check_readme_links(readme: &str, ids: &[String], anchors: &[String]) -> usize
 #[test]
 fn benchmarks_doc_rows_are_complete_and_readme_quotes_only_its_rows() {
     let (ids, anchors) = benchmark_rows(&repo_file("docs/benchmarks.md"));
-    assert!(!ids.is_empty());
+    assert_ne!(ids, [] as [std::string::String; 0]);
     let readme = repo_file("README.md");
     assert!(check_readme_links(&readme, &ids, &anchors) > 0, "README links no benchmark row");
     // "~170 MB" is an estimate: published numbers are measured, and quoted from a row.
@@ -779,12 +1469,10 @@ fn readme_cannot_link_a_missing_section() {
 
 // scripts/release/publish.sh and set-version.sh (crates.io publishing, README "Releases →
 // crates.io"), run against a throwaway workspace and a local sparse index: no network.
+/// A fresh directory for one test, removed when it drops, on a failed assertion too (rb-testkit).
 #[cfg(unix)]
-fn scratch(name: &str) -> std::path::PathBuf {
-    let dir = std::env::temp_dir().join(format!("rb-e2e-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).expect("create scratch dir");
-    dir
+fn scratch(name: &str) -> rb_testkit::Scratch {
+    rb_testkit::Scratch::new(&format!("e2e-{name}"))
 }
 
 #[cfg(unix)]
@@ -806,8 +1494,7 @@ fn publish_sh(ws: &std::path::Path, index: &std::path::Path, cmd: &str) -> (bool
     let _ = std::fs::remove_file(&calls);
     let fake = ws.join("fake-cargo");
     write(&fake, &format!("#!/bin/sh\nif [ \"$1\" = metadata ]; then exec cargo \"$@\"; fi\necho \"$*\" >> '{}'\n", calls.display()));
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).expect("chmod fake cargo");
+    std::fs::set_permissions(&fake, std::os::unix::fs::PermissionsExt::from_mode(0o755)).expect("chmod fake cargo");
     let out = std::process::Command::new("bash")
         .arg(script("publish.sh"))
         .arg(cmd)
@@ -822,7 +1509,7 @@ fn publish_sh(ws: &std::path::Path, index: &std::path::Path, cmd: &str) -> (bool
 
 /// A workspace of `ab`, `abc` and `beta` at 0.2.0, plus `gamma`, which keeps `publish = false`.
 #[cfg(unix)]
-fn publish_workspace(name: &str) -> std::path::PathBuf {
+fn publish_workspace(name: &str) -> rb_testkit::Scratch {
     let ws = scratch(name);
     write(&ws.join("Cargo.toml"), "[workspace]\nresolver = \"3\"\nmembers = [\"ab\", \"abc\", \"beta\", \"gamma\"]\n");
     for krate in ["ab", "abc", "beta", "gamma"] {
@@ -879,7 +1566,6 @@ fn publish_skips_crates_on_the_index_and_a_rerun_publishes_nothing() {
     assert!(calls.is_empty(), "a finished release published again: {calls}");
     let (ok, _, calls) = publish_sh(&ws, &index, "semver");
     assert!(ok && calls.is_empty());
-    let _ = std::fs::remove_dir_all(&ws);
 }
 
 #[test]
@@ -901,7 +1587,6 @@ fn publish_api_checks_released_crates_as_a_minor_release_until_bumped() {
         calls, "semver-checks check-release -p ab --release-type minor\nsemver-checks check-release -p abc\n",
         "an unbumped crate is checked as a minor release, a bumped one as its bump"
     );
-    let _ = std::fs::remove_dir_all(&ws);
 }
 
 #[test]
@@ -916,7 +1601,6 @@ fn publish_is_a_no_op_when_no_crate_opts_in() {
         assert!(ok, "{cmd} failed with nothing publishable");
         assert!(calls.is_empty(), "{cmd} ran cargo with nothing publishable: {calls}");
     }
-    let _ = std::fs::remove_dir_all(&ws);
 }
 
 #[test]
@@ -931,7 +1615,6 @@ fn publish_stops_when_the_index_cannot_be_read() {
         assert!(!ok, "{cmd} succeeded without the index");
         assert!(calls.is_empty(), "{cmd} ran cargo without the index: {calls}");
     }
-    let _ = std::fs::remove_dir_all(&ws);
 }
 
 #[test]
@@ -957,7 +1640,6 @@ fn set_version_rewrites_the_workspace_version_and_internal_pins() {
     assert!(desktop.contains("\nversion = \"1.2.3-rc.1\"\n"));
 
     assert_eq!(run("1.2").status.code(), Some(2), "a malformed version is refused");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// The repository itself: internal deps carry the exact pin set-version.sh rewrites.
@@ -967,7 +1649,7 @@ fn internal_dependencies_are_pinned_to_the_workspace_version() {
     let version =
         root.split("[workspace.package]\nversion = \"").nth(1).and_then(|r| r.split('"').next()).expect("workspace.package.version");
     let pins: Vec<&str> = root.lines().filter(|l| l.starts_with("rb-") && l.contains("path = ")).collect();
-    assert!(!pins.is_empty());
+    assert_ne!(pins, [] as [&str; 0]);
     for pin in pins {
         assert!(pin.contains(&format!("version = \"={version}\"")), "{pin}: pin it with version = \"={version}\"");
     }
@@ -1017,12 +1699,13 @@ fn release_script(dir: &std::path::Path, name: &str, args: &[&str], env: &[(&str
     (out.status.code(), String::from_utf8_lossy(&out.stdout).into_owned(), String::from_utf8_lossy(&out.stderr).into_owned())
 }
 
+#[cfg(unix)]
 const CHANGELOG: &str = "# Changelog\n\n## [Unreleased]\n\n### Fixed\n\n- the thing\n\n## [0.1.0] - 2026-01-01\n\n- first\n";
 
 /// A repository holding this checkout's Cargo.toml and desktop/Cargo.toml plus `changelog`, with
 /// one commit on `main`.
 #[cfg(unix)]
-fn release_repo(name: &str, changelog: &str) -> std::path::PathBuf {
+fn release_repo(name: &str, changelog: &str) -> rb_testkit::Scratch {
     let dir = scratch(name);
     write(&dir.join("Cargo.toml"), &repo_file("Cargo.toml"));
     write(&dir.join("desktop/Cargo.toml"), &repo_file("desktop/Cargo.toml"));
@@ -1063,7 +1746,166 @@ fn changelog_cut_moves_unreleased_entries_under_the_version() {
     let (code, _, err) = release_script(&dir, "changelog.sh", &["cut", "0.2.0", "2026-12-12"], &[]);
     assert_eq!(code, Some(1));
     assert!(err.contains("already has a [0.2.0]"), "{err}");
-    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// AGENTS.md is read on every agent turn, so its size is a cost on every turn: it keeps its
+/// sections in order and within a byte budget (issue #36). Grow the rules by moving detail into
+/// docs/, not by raising the budget.
+#[test]
+fn agents_md_keeps_its_sections_and_size_budget() {
+    let agents = repo_file("AGENTS.md");
+    let sections: Vec<&str> = agents.lines().filter_map(|l| l.strip_prefix("## ")).collect();
+    assert_eq!(
+        sections,
+        ["Working rules", "Layout", "Benchmarks and public docs", "CI", "Build & validate", "Unsafe boundaries", "Map"],
+        "AGENTS.md sections changed: update this list and docs/development.md together"
+    );
+    let map = agents.find("\n## Map\n").expect("a Map section");
+    let (rules, map) = agents.split_at(map);
+    assert!(rules.len() <= 9_000, "AGENTS.md rules are {} bytes, over the 9,000 budget", rules.len());
+    assert!(map.len() <= 3_000, "AGENTS.md Map is {} bytes, over the 3,000 budget: one line per crate", map.len());
+    assert!(!agents.contains("Push directly to `main`"), "branch and PR, never push to main");
+}
+
+/// The rows of the README table under `heading`: each row's first cell.
+fn readme_table_keys(heading: &str) -> Vec<String> {
+    let readme = repo_file("README.md");
+    let at = readme.find(&format!("\n{heading}\n")).unwrap_or_else(|| panic!("README has no {heading}"));
+    let body = &readme[at + heading.len() + 2..];
+    let body = &body[..body.find("\n#").unwrap_or(body.len())];
+    body.lines()
+        .filter(|l| l.starts_with("| `"))
+        .map(|l| l.trim_start_matches("| ").split(" |").next().unwrap_or_default().to_owned())
+        .collect()
+}
+
+/// README "Commands" names every `rb` subcommand and no other: a hand-kept table that mirrors the
+/// code drifts unless something checks it (AGENTS.md, "Layout").
+#[test]
+fn readme_command_table_matches_the_cli() {
+    let help = std::process::Command::new(env!("CARGO_BIN_EXE_rb")).arg("--help").output().expect("rb --help");
+    let help = String::from_utf8_lossy(&help.stdout);
+    let commands = help.split("Commands:\n").nth(1).expect("rb --help lists commands");
+    let mut cli: Vec<&str> =
+        commands.lines().take_while(|l| l.starts_with("  ")).filter_map(|l| l.split_whitespace().next()).filter(|c| *c != "help").collect();
+    let mut readme: Vec<String> = readme_table_keys("### Commands")
+        .iter()
+        .flat_map(|cell| cell.split("`rb ").skip(1).map(|c| c.split([' ', '`']).next().unwrap_or_default().to_owned()).collect::<Vec<_>>())
+        .collect();
+    cli.sort_unstable();
+    readme.sort();
+    assert_eq!(readme, cli, "README \"### Commands\" and `rb --help` list different subcommands");
+}
+
+/// README "API" lists every route the router serves and no other.
+#[test]
+fn readme_route_table_matches_the_router() {
+    let src = repo_file("crates/rb-server/src/api.rs");
+    let build = &src[src.find("fn build(").expect("api.rs has fn build")..];
+    let build = &build[..build.find("\n}\n").expect("end of fn build")];
+    // Routes before `let app` are nested under /api.
+    let split = build.find("let app = Router::new()").expect("the top-level router");
+    let mut router: Vec<String> = build
+        .match_indices(".route(\"")
+        .map(|(at, m)| {
+            let path = &build[at + m.len()..];
+            let path = &path[..path.find('"').expect("closing quote")];
+            if at < split { format!("/api{path}") } else { path.to_owned() }
+        })
+        .collect();
+    let mut readme: Vec<String> = readme_table_keys("### API")
+        .iter()
+        .flat_map(|cell| {
+            cell.split('`')
+                .filter_map(|code| code.split_whitespace().last().filter(|p| p.starts_with('/')))
+                .map(|p| p.split('?').next().unwrap_or_default().to_owned())
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    router.sort();
+    readme.sort();
+    readme.dedup();
+    assert_eq!(readme, router, "README \"### API\" and the router (rb-server api.rs) list different routes");
+}
+
+/// changelog.d/ fragments fold into the release section by kind, after Unreleased's own entries
+/// and in file-name order; the fragments are deleted, and a malformed one stops the cut.
+#[test]
+#[cfg(unix)]
+fn changelog_cut_folds_fragments_in_by_kind_and_deletes_them() {
+    let dir = scratch("changelog-fragments");
+    write(&dir.join("CHANGELOG.md"), CHANGELOG);
+    write(&dir.join("changelog.d/README.md"), "not a fragment\n");
+    write(&dir.join("changelog.d/b-retry.fixed.md"), "- retry \\[no longer\\] panics\n");
+    write(&dir.join("changelog.d/a-cache.fixed.md"), "- cache\n  keeps its entries\n");
+    write(&dir.join("changelog.d/zz-api.added.md"), "- a new API\n");
+    let (code, _, err) = release_script(&dir, "changelog.sh", &["check"], &[]);
+    assert_eq!(code, Some(0), "{err}");
+    let (code, _, err) = release_script(&dir, "changelog.sh", &["cut", "0.2.0", "2026-12-12"], &[]);
+    assert_eq!(code, Some(0), "{err}");
+    let (_, out, _) = release_script(&dir, "changelog.sh", &["section", "0.2.0"], &[]);
+    assert_eq!(out, "### Added\n\n- a new API\n\n### Fixed\n\n- the thing\n- cache\n  keeps its entries\n- retry \\[no longer\\] panics\n");
+    let left: Vec<_> =
+        std::fs::read_dir(dir.join("changelog.d")).expect("read changelog.d").map(|e| e.expect("entry").file_name()).collect();
+    assert_eq!(left, ["README.md"], "the fragments are folded in and deleted");
+
+    // Fragments alone are enough to cut: Unreleased is empty now.
+    write(&dir.join("changelog.d/later.changed.md"), "- later\n");
+    let (code, _, err) = release_script(&dir, "changelog.sh", &["cut", "0.3.0", "2026-12-13"], &[]);
+    assert_eq!(code, Some(0), "{err}");
+    let (_, out, _) = release_script(&dir, "changelog.sh", &["section", "0.3.0"], &[]);
+    assert_eq!(out, "### Changed\n\n- later\n");
+
+    // A badly named or written fragment, or an entry outside a known heading, stops the cut.
+    write(&dir.join("changelog.d/x.misc.md"), "- x\n");
+    write(&dir.join("changelog.d/y.fixed.md"), "prose\n");
+    let (code, _, err) = release_script(&dir, "changelog.sh", &["cut", "0.4.0", "2026-12-14"], &[]);
+    assert_eq!(code, Some(1));
+    assert!(err.contains("x.misc.md: name it") && err.contains("y.fixed.md: write '- ' bullets"), "{err}");
+    std::fs::remove_file(dir.join("changelog.d/x.misc.md")).expect("rm");
+    std::fs::remove_file(dir.join("changelog.d/y.fixed.md")).expect("rm");
+    let text = std::fs::read_to_string(dir.join("CHANGELOG.md")).expect("read CHANGELOG.md");
+    write(&dir.join("CHANGELOG.md"), &text.replace("## [Unreleased]\n", "## [Unreleased]\n\n### Notes\n\n- x\n"));
+    write(&dir.join("changelog.d/z.fixed.md"), "- z\n");
+    let (code, _, err) = release_script(&dir, "changelog.sh", &["cut", "0.4.0", "2026-12-14"], &[]);
+    assert_eq!(code, Some(1));
+    assert!(err.contains("unknown heading under Unreleased: ### Notes"), "{err}");
+}
+
+/// apps/rb/Cargo.toml's `cargo binstall` templates name the archive package-cli.sh builds and the
+/// binary inside it; a template that drifts from the archive layout fails the check.
+#[test]
+#[cfg(unix)]
+fn binstall_metadata_names_the_packaged_archive() {
+    let dir = scratch("binstall");
+    let target = "x86_64-unknown-linux-gnu";
+    write(&dir.join(format!("target/{target}/dist/rb")), "rb");
+    write(&dir.join("README.md"), "readme");
+    write(&dir.join("LICENSE-MIT"), "license");
+    write(&dir.join("LICENSE-APACHE"), "license");
+    let (code, _, err) = release_script(&dir, "package-cli.sh", &["0.2.0", target], &[]);
+    assert_eq!(code, Some(0), "{err}");
+
+    let manifest = repo_root().join("apps/rb/Cargo.toml");
+    let manifest = manifest.to_str().expect("utf-8 path");
+    let env = [("MANIFEST", manifest), ("TARGETS", target)];
+    let (code, out, err) = release_script(&dir, "check-binstall.sh", &["dist", "0.2.0"], &env);
+    assert_eq!(code, Some(0), "{err}");
+    assert!(out.contains(&format!("rb-0.2.0-{target}.tar.gz → rb-0.2.0-{target}/rb")), "{out}");
+
+    // A `v` in the archive's directory (the tag has one, the archive doesn't) is caught.
+    let drifted = dir.join("drifted.toml");
+    write(&drifted, &repo_file("apps/rb/Cargo.toml").replace("bin-dir = \"rb-", "bin-dir = \"rb-v"));
+    let env = [("MANIFEST", drifted.to_str().expect("utf-8 path")), ("TARGETS", target)];
+    let (code, _, err) = release_script(&dir, "check-binstall.sh", &["dist", "0.2.0"], &env);
+    assert_eq!(code, Some(1));
+    assert!(err.contains(&format!("bin-dir rb-v0.2.0-{target}/rb is not in")), "{err}");
+
+    // A target with no archive in dist is caught too.
+    let env = [("MANIFEST", manifest), ("TARGETS", "aarch64-apple-darwin")];
+    let (code, _, err) = release_script(&dir, "check-binstall.sh", &["dist", "0.2.0"], &env);
+    assert_eq!(code, Some(1));
+    assert!(err.contains("rb-0.2.0-aarch64-apple-darwin.tar.gz, which is not in dist"), "{err}");
 }
 
 #[test]
@@ -1106,7 +1948,7 @@ fn version_decides_release_skip_or_dry_run() {
     let (code, _, _) = version(&[("EVENT", "push"), ("REF_TYPE", "tag"), ("REF_NAME", "vnext")]);
     assert_eq!(code, Some(1));
 
-    // Dispatch is a dry run, labelled as a dev build.
+    // Dispatch is a dry run, labeled as a dev build.
     let (_, out, _) = version(&[("EVENT", "workflow_dispatch"), ("REF_TYPE", "branch"), ("REF_NAME", "x")]);
     assert_eq!(mode(&out), "dry-run");
     assert!(out.lines().any(|l| l.starts_with("label=0.9.0-dev.")), "{out}");
@@ -1141,22 +1983,20 @@ fn version_decides_release_skip_or_dry_run() {
     let (code, _, err) = version(&[("EVENT", "workflow_dispatch")]);
     assert_eq!(code, Some(1));
     assert!(err.contains("desktop/Cargo.toml version 1.0.0"), "{err}");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// A repo (`release_repo`) pushed to a local bare origin, and stand-ins for cargo and gh that
-/// record their arguments (gh also keeps the PR body). Returns (repo, origin, env).
+/// record their arguments (gh also keeps the PR body) in the origin's directory as `calls`.
+/// Returns (repo, origin, env).
 #[cfg(unix)]
-fn release_pr_setup(name: &str, changelog: &str) -> (std::path::PathBuf, std::path::PathBuf, Vec<(String, String)>) {
+fn release_pr_setup(name: &str, changelog: &str) -> (rb_testkit::Scratch, rb_testkit::Scratch, Vec<(String, String)>) {
     use std::os::unix::fs::PermissionsExt;
     let dir = release_repo(name, changelog);
-    let origin = dir.with_extension("origin.git");
-    let _ = std::fs::remove_dir_all(&origin);
+    let origin = scratch(&format!("{name}-origin"));
     git(&dir, &["init", "-q", "--bare", origin.to_str().expect("utf-8 path")]);
     git(&dir, &["remote", "add", "origin", origin.to_str().expect("utf-8 path")]);
     git(&dir, &["push", "-q", "origin", "HEAD:refs/heads/main"]);
-    let calls = origin.with_extension("calls");
-    let _ = std::fs::remove_file(&calls);
+    let calls = origin.join("calls");
     let mut env = vec![("RELEASE_DATE".to_owned(), "2026-12-11".to_owned())];
     for (tool, body) in [
         ("cargo", format!("#!/bin/sh\necho \"cargo $*\" >> '{0}'\n", calls.display())),
@@ -1168,7 +2008,7 @@ fn release_pr_setup(name: &str, changelog: &str) -> (std::path::PathBuf, std::pa
             ),
         ),
     ] {
-        let fake = origin.with_extension(tool);
+        let fake = origin.join(tool);
         write(&fake, &body);
         std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).expect("chmod fake");
         env.push((tool.to_uppercase(), fake.display().to_string()));
@@ -1181,6 +2021,10 @@ fn release_pr_setup(name: &str, changelog: &str) -> (std::path::PathBuf, std::pa
 fn release_opens_a_pr_from_a_release_branch_and_never_tags() {
     let (dir, origin, env) = release_pr_setup("release-pr", CHANGELOG);
     let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    write(&dir.join("changelog.d/api.added.md"), "- a new API\n");
+    git(&dir, &["add", "-A"]);
+    git(&dir, &["commit", "-qm", "a change with a fragment"]);
+    git(&dir, &["push", "-q", "origin", "HEAD:refs/heads/main"]);
     let (code, _, err) = release_script(&dir, "release.sh", &["0.2.0"], &env);
     assert_eq!(code, Some(0), "{err}");
 
@@ -1191,12 +2035,14 @@ fn release_opens_a_pr_from_a_release_branch_and_never_tags() {
     assert!(toml.contains("[workspace.package]\nversion = \"0.2.0\"\n") && toml.contains("version = \"=0.2.0\""));
     assert!(git(&origin, &["show", &format!("{branch}:desktop/Cargo.toml")]).contains("\nversion = \"0.2.0\"\n"));
     assert!(
-        git(&origin, &["show", &format!("{branch}:CHANGELOG.md")]).contains("## [Unreleased]\n\n## [0.2.0] - 2026-12-11\n\n### Fixed\n")
+        git(&origin, &["show", &format!("{branch}:CHANGELOG.md")])
+            .contains("## [Unreleased]\n\n## [0.2.0] - 2026-12-11\n\n### Added\n\n- a new API\n\n### Fixed\n")
     );
+    assert_eq!(git(&origin, &["ls-tree", "--name-only", &branch, "changelog.d/"]), "", "the release commit deletes the fragments");
     assert_eq!(git(&origin, &["tag", "-l"]), "", "the release workflow makes the tag, not release.sh");
     assert_eq!(git(&dir, &["tag", "-l"]), "");
 
-    let calls = std::fs::read_to_string(origin.with_extension("calls")).expect("read calls");
+    let calls = std::fs::read_to_string(origin.join("calls")).expect("read calls");
     assert!(calls.contains("cargo update --workspace --offline\n"), "{calls}");
     assert!(
         calls.contains("gh pr create --base main --head release/v0.2.0 --title Release v0.2.0 --body-file ")
@@ -1211,14 +2057,12 @@ fn release_opens_a_pr_from_a_release_branch_and_never_tags() {
     let (code, _, err) = release_script(&dir, "release.sh", &["0.2.0"], &env);
     assert_eq!(code, Some(1));
     assert!(err.contains("already on origin"), "{err}");
-    let _ = std::fs::remove_dir_all(&dir);
-    let _ = std::fs::remove_dir_all(&origin);
 }
 
 #[test]
 #[cfg(unix)]
 fn release_refuses_a_dirty_tree_an_existing_tag_or_an_empty_changelog() {
-    let (dir, origin, env) = release_pr_setup("release-refuse", CHANGELOG);
+    let (dir, _origin, env) = release_pr_setup("release-refuse", CHANGELOG);
     let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
     let pushed = |dir: &std::path::Path| git(dir, &["ls-remote", "--heads", "origin", "release/*"]);
 
@@ -1239,17 +2083,13 @@ fn release_refuses_a_dirty_tree_an_existing_tag_or_an_empty_changelog() {
     let (code, _, _) = release_script(&dir, "release.sh", &["0.2"], &env);
     assert_eq!(code, Some(2), "a malformed version is refused");
     assert_eq!(pushed(&dir), "");
-    let _ = std::fs::remove_dir_all(&dir);
-    let _ = std::fs::remove_dir_all(&origin);
 
-    let (dir, origin, env) = release_pr_setup("release-empty", "# Changelog\n\n## [Unreleased]\n\n## [0.1.0] - 2026-01-01\n\n- first\n");
+    let (dir, _origin, env) = release_pr_setup("release-empty", "# Changelog\n\n## [Unreleased]\n\n## [0.1.0] - 2026-01-01\n\n- first\n");
     let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
     let (code, _, err) = release_script(&dir, "release.sh", &["0.2.0"], &env);
     assert_eq!(code, Some(1));
     assert!(err.contains("nothing under"), "{err}");
     assert_eq!(pushed(&dir), "", "nothing is pushed for an empty release");
-    let _ = std::fs::remove_dir_all(&dir);
-    let _ = std::fs::remove_dir_all(&origin);
 }
 
 #[test]
@@ -1265,5 +2105,4 @@ fn notes_cover_an_untagged_commit() {
     assert_eq!(code, Some(0), "{err}");
     assert!(out.starts_with("### Fixed\n\n- the thing\n\n## Changes since v0.1.0\n\n- fix the thing ("), "{out}");
     assert!(out.contains("https://github.com/o/r/releases/download/v0.2.0/"));
-    let _ = std::fs::remove_dir_all(&dir);
 }

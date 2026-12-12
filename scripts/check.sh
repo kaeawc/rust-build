@@ -5,15 +5,19 @@
 #   --all    every step, whatever changed (what `make ci` runs)
 #   --plan   print the steps it would run, run nothing
 # Changed files: everything since the merge-base with $CHECK_BASE (default origin/main), plus
-# uncommitted and untracked files. A docs-only change runs nothing. Each step prints a whole
+# uncommitted and untracked files. Prose no test reads runs nothing. Each step prints a whole
 # "start" line before it runs (a hung step is named) and its wall time after; a failure prints the
 # step's output and a one-line `rerun:` command. Installed as the pre-push hook by
 # scripts/install-hooks.sh; skip it once with `git push --no-verify`.
+# Left to CI: coverage, Postgres/Valkey integration, per-feature builds, cross-target clippy, semver.
 # Portable to macOS's bash 3.2: no associative arrays, no mapfile.
 set -euo pipefail
 
+# This file's directory, also when check_test.sh sources it.
+CHECK_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
 # Steps in run order: cheapest first, so the common failure (formatting) costs seconds.
-ALL_STEPS="fmt fmt-desktop script-tests unsafe deny clippy clippy-all-features types test web desktop-clippy desktop-test"
+ALL_STEPS="fmt fmt-desktop script-tests unsafe lint-scripts deny shear clippy clippy-all-features doc types test web desktop-clippy desktop-test"
 QUICK_STEPS="fmt fmt-desktop clippy test"
 
 # The exact command for a step: CI's, so passing here means passing there.
@@ -23,10 +27,14 @@ step_cmd() {
     # rustfmt directly (not cargo fmt) so the desktop workspace's Rune git dep isn't fetched.
     fmt-desktop) echo "rustfmt --check --edition 2024 desktop/src/main.rs" ;;
     script-tests) echo "bash scripts/check_test.sh" ;;
+    # --all only: its findings depend on the installed tools' versions (pins: ci/tools.txt).
+    lint-scripts) echo "scripts/lint.sh" ;;
     unsafe) echo "scripts/check-unsafe.sh" ;;
     deny) echo "cargo deny --locked check" ;;
+    shear) echo "cargo shear" ;;
     clippy) echo "cargo clippy --locked --all-targets --profile ci -- -D warnings" ;;
     clippy-all-features) echo "cargo clippy --locked --all-targets --all-features --profile ci -- -D warnings" ;;
+    doc) echo "RUSTDOCFLAGS='-D warnings' cargo doc --locked --workspace --no-deps --all-features --profile ci" ;;
     types) echo "make types-check" ;;
     test)
       if command -v cargo-nextest >/dev/null 2>&1; then
@@ -45,6 +53,7 @@ step_cmd() {
 step_missing() {
   case "$1" in
     deny) command -v cargo-deny >/dev/null 2>&1 || echo "cargo-deny not installed: make tools" ;;
+    shear) command -v cargo-shear >/dev/null 2>&1 || echo "cargo-shear not installed: make tools" ;;
     web) command -v bun >/dev/null 2>&1 || echo "bun not installed" ;;
   esac
   return 0
@@ -73,7 +82,11 @@ changed_files() {
 
 # The steps to run, one per line, for MODE (normal|quick|all) and the changed paths on stdin.
 plan_steps() {
-  local mode="$1" path rust=0 desktop=0 unsafe=0 deny=0 types=0 web=0 self=0 all=0 steps step
+  local mode="$1" path paths rust=0 desktop=0 unsafe=0 deny=0 types=0 web=0 self=0 test=0 all=0 steps step
+  paths="$(cat)"
+  # Tests read files outside the crates too (README.md, AGENTS.md, scripts/, desktop/): run them for
+  # every change CI runs them for.
+  [[ "$(printf '%s\n' "$paths" | "$CHECK_DIR/ci/changes.sh" --stdin)" == rust=true ]] && test=1
   while IFS= read -r path; do
     case "$path" in
       "") ;;
@@ -89,22 +102,23 @@ plan_steps() {
       deny.toml) deny=1 ;;
       rust-toolchain.toml | rustfmt.toml | clippy.toml | .cargo/* | .config/nextest.toml) rust=1 ;;
       *.rs) rust=1 ;;
-      scripts/check.sh | scripts/check_test.sh | scripts/install-hooks.sh | .githooks/*) self=1 ;;
       # The unsafe-boundary list lives in AGENTS.md.
       AGENTS.md | scripts/check-unsafe.sh) unsafe=1 ;;
+      scripts/check.sh | scripts/check_test.sh | scripts/install-hooks.sh | .githooks/*) self=1 ;;
     esac
-  done
+  done <<<"$paths"
   [[ "$mode" == all ]] && all=1
   steps="$ALL_STEPS"
   [[ "$mode" == quick ]] && steps="$QUICK_STEPS"
   for step in $steps; do
     if [[ "$all" == 1 ]]; then echo "$step"; continue; fi
     case "$step" in
-      fmt | clippy | clippy-all-features | test) [[ "$rust" == 1 ]] && echo "$step" ;;
+      test) [[ "$rust" == 1 || "$test" == 1 ]] && echo "$step" ;;
+      fmt | clippy | clippy-all-features | doc) [[ "$rust" == 1 ]] && echo "$step" ;;
       fmt-desktop) [[ "$rust" == 1 || "$desktop" == 1 ]] && echo "$step" ;;
       script-tests) [[ "$self" == 1 ]] && echo "$step" ;;
       unsafe) [[ "$rust" == 1 || "$desktop" == 1 || "$unsafe" == 1 ]] && echo "$step" ;;
-      deny) [[ "$deny" == 1 ]] && echo "$step" ;;
+      deny | shear) [[ "$deny" == 1 ]] && echo "$step" ;;
       types) [[ "$types" == 1 ]] && echo "$step" ;;
       web) [[ "$web" == 1 ]] && echo "$step" ;;
       desktop-clippy | desktop-test) [[ "$desktop" == 1 ]] && echo "$step" ;;

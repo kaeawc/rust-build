@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, Debug, clap::ValueEnum)]
-pub enum Scenario {
+pub(crate) enum Scenario {
     /// ~200 events/s, mostly info.
     Steady,
     /// Quiet with periodic bursts.
@@ -19,7 +19,7 @@ pub enum Scenario {
 }
 
 #[derive(clap::Args)]
-pub struct Args {
+pub(crate) struct Args {
     #[arg(long, value_enum, default_value = "steady")]
     scenario: Scenario,
     #[arg(long, value_parser = super::duration, default_value = "5s")]
@@ -73,7 +73,7 @@ fn next_event(r: &mut Pcg32, scenario: Scenario, n: u64) -> Event {
     } else {
         "info"
     };
-    let kind = KINDS[r.below(KINDS.len() as u64) as usize];
+    let kind = *rb_core::random::pick(r, &KINDS).expect("KINDS is not empty");
     Event { level, kind, message: format!("{kind} event #{n}") }
 }
 
@@ -85,7 +85,7 @@ fn per_tick(scenario: Scenario, tick: u64) -> u64 {
     }
 }
 
-pub async fn run(a: Args) -> anyhow::Result<()> {
+pub(crate) async fn run(a: Args) -> anyhow::Result<()> {
     let bus = Arc::new(Async::<Event>::new(AsyncConfig { buffer: 4096, drop_when_full: true }));
     let state = Arc::new(Mutex::new(Inspector::default()));
     let (s, keep) = (state.clone(), a.tail);
@@ -122,7 +122,7 @@ pub async fn run(a: Args) -> anyhow::Result<()> {
                 let levels: Vec<String> = st.by_level.iter().map(|(k, v)| format!("{k}={v}")).collect();
                 println!("{:>5.1}s  total {:>6}  {:>7.1}/s  {}", start.elapsed().as_secs_f64(), st.total, rate, levels.join(" "));
             }
-            _ = tokio::time::sleep(a.duration.saturating_sub(start.elapsed())), if producer.is_finished() => break,
+            () = tokio::time::sleep(a.duration.saturating_sub(start.elapsed())), if producer.is_finished() => break,
         }
         if producer.is_finished() {
             break;

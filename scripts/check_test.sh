@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Tests for scripts/check.sh: which steps a change plans, the timing lines, and the runner's
 # stop-at-first-failure and rerun output. No cargo, no network: steps are stubbed.
-# Run: bash scripts/check_test.sh (CI runs it in the fmt job).
+# Run: bash scripts/check_test.sh (scripts/lint.sh runs it, so CI's `scripts` job does).
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=scripts/check.sh
@@ -27,45 +27,50 @@ expect_plan() {
   [[ "$got" == "$want" ]] || fail "plan $*: want [$want], got [$got]"
 }
 
-# Docs-only and CI-only changes run nothing.
-expect_plan "" normal README.md docs/guide.md
-expect_plan "" normal .github/workflows/release.yml
+# Prose plans nothing, or the tests when a test reads the file.
 expect_plan "" normal ""
+expect_plan "" normal docs/logo.svg
+expect_plan "" normal docs/guide.md changelog.d/x.fixed.md
+expect_plan "test" normal README.md
+expect_plan "test" normal docs/benchmarks.md
+expect_plan "test" normal .github/workflows/release.yml
+expect_plan "" normal .github/workflows/web.yml
 
 # A Rust change outside the DTO crates: fmt, both clippy passes, tests; no deny, types, web.
-expect_plan "fmt fmt-desktop unsafe clippy clippy-all-features test" normal crates/rb-tls/src/lib.rs
-expect_plan "fmt fmt-desktop unsafe clippy clippy-all-features test" normal apps/rb/src/cmd/serve.rs
+expect_plan "fmt fmt-desktop unsafe clippy clippy-all-features doc test" normal crates/rb-tls/src/lib.rs
+expect_plan "fmt fmt-desktop unsafe clippy clippy-all-features doc test" normal apps/rb/src/cmd/serve.rs
 
 # The ts-rs DTO crates also check web/src/api/gen for drift.
-expect_plan "fmt fmt-desktop unsafe clippy clippy-all-features types test" normal crates/rb-server/src/api.rs
+expect_plan "fmt fmt-desktop unsafe clippy clippy-all-features doc types test" normal crates/rb-server/src/api.rs
 
 # Dependency changes add the dependency policy.
-expect_plan "fmt fmt-desktop unsafe deny clippy clippy-all-features types test" normal Cargo.lock
-expect_plan "fmt fmt-desktop unsafe deny clippy clippy-all-features test" normal crates/rb-tls/Cargo.toml
+expect_plan "fmt fmt-desktop unsafe deny shear clippy clippy-all-features doc types test" normal Cargo.lock
+expect_plan "fmt fmt-desktop unsafe deny shear clippy clippy-all-features doc test" normal crates/rb-tls/Cargo.toml
 # A DTO crate's manifest plans both deny and the ts-rs drift check.
-expect_plan "fmt fmt-desktop unsafe deny clippy clippy-all-features types test" normal crates/rb-server/Cargo.toml
-expect_plan "fmt fmt-desktop unsafe deny clippy clippy-all-features types test" normal crates/rb-core/Cargo.toml
-expect_plan "fmt fmt-desktop unsafe deny clippy clippy-all-features types test" normal crates/rb-tokens/Cargo.toml
-expect_plan "deny" normal deny.toml
+expect_plan "fmt fmt-desktop unsafe deny shear clippy clippy-all-features doc types test" normal crates/rb-server/Cargo.toml
+expect_plan "fmt fmt-desktop unsafe deny shear clippy clippy-all-features doc types test" normal crates/rb-core/Cargo.toml
+expect_plan "fmt fmt-desktop unsafe deny shear clippy clippy-all-features doc types test" normal crates/rb-tokens/Cargo.toml
+expect_plan "deny shear test" normal deny.toml
 
 # Web and desktop only run their own steps.
 expect_plan "web" normal web/src/routes/index.tsx
-expect_plan "fmt-desktop unsafe desktop-clippy desktop-test" normal desktop/src/view.rs
+expect_plan "fmt-desktop unsafe test desktop-clippy desktop-test" normal desktop/src/view.rs
 
-# The unsafe-boundary list (AGENTS.md) and its checker plan only the unsafe check.
-expect_plan "unsafe" normal AGENTS.md
-expect_plan "unsafe" normal scripts/check-unsafe.sh
+# The unsafe-boundary list (AGENTS.md) and its checker plan the unsafe check.
+expect_plan "unsafe test" normal AGENTS.md
+expect_plan "unsafe test" normal scripts/check-unsafe.sh
 
 # The gate tests itself when it changes.
-expect_plan "script-tests" normal scripts/check.sh
-expect_plan "script-tests" normal .githooks/pre-push
+expect_plan "script-tests test" normal scripts/check.sh
+expect_plan "script-tests test" normal .githooks/pre-push
 
-# --quick: fmt, host clippy, tests, and still only when Rust changed.
+# --quick: fmt, host clippy, tests, and still only what the change affects.
 expect_plan "fmt fmt-desktop clippy test" quick crates/rb-server/src/api.rs Cargo.lock web/x.ts
-expect_plan "" quick README.md
+expect_plan "" quick docs/guide.md
+expect_plan "test" quick README.md
 
 # --all, or no merge-base ("*"): everything, whatever changed.
-all_steps="fmt fmt-desktop script-tests unsafe deny clippy clippy-all-features types test web desktop-clippy desktop-test"
+all_steps="fmt fmt-desktop script-tests unsafe lint-scripts deny shear clippy clippy-all-features doc types test web desktop-clippy desktop-test"
 expect_plan "$all_steps" all README.md
 expect_plan "$all_steps" normal "*"
 expect_plan "fmt fmt-desktop clippy test" quick "*"
@@ -112,9 +117,9 @@ step_missing() { [[ "$1" == one ]] && echo "tool not installed"; return 0; }
 out="$(run_plan "one")" || fail "a skipped step failed the gate"
 grep -q '^check: one skipped (tool not installed)$' <<<"$out" || fail "no skip line: $out"
 
-# End to end: a docs-only change exits at once with nothing run.
-out="$(CHECK_CHANGED=$'README.md\ndocs/x.md' bash "$here/check.sh")" || fail "docs-only run failed"
-[[ "$out" == "check: nothing to check (no file this gate covers changed)" ]] || fail "docs-only output: $out"
+# End to end: a change no step covers exits at once with nothing run.
+out="$(CHECK_CHANGED=docs/logo.svg bash "$here/check.sh")" || fail "nothing-to-check run failed"
+[[ "$out" == "check: nothing to check (no file this gate covers changed)" ]] || fail "nothing-to-check output: $out"
 out="$(CHECK_CHANGED=crates/rb-core/src/lib.rs bash "$here/check.sh" --quick --plan | tr '\n' ' ')"
 [[ "$out" == "fmt fmt-desktop clippy test " ]] || fail "--quick --plan: $out"
 rc=0

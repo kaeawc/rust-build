@@ -3,7 +3,7 @@
 //! The workspace forbids `unsafe_code`. When unsafe is unavoidable (FFI, mmap, signal masks,
 //! zero-copy buffers), it lives in a thin boundary crate like this one, listed in AGENTS.md, whose
 //! lints (see Cargo.toml) require a `// SAFETY:` comment on every unsafe block and one unsafe
-//! operation per block. Only the module that holds `#![allow(unsafe_code)]` may use unsafe; the
+//! operation per block. Only the module that holds `#![expect(unsafe_code, reason = "...")]` may use unsafe; the
 //! rest of the crate, and its callers, stay safe. Its tests run under Miri in CI
 //! (`.github/workflows/miri.yml`). See docs/unsafe-boundaries.md.
 
@@ -15,7 +15,7 @@ pub use ring::ByteRing;
 mod tests {
     use std::collections::BTreeSet;
 
-    /// Lint keys in `[<prefix>.rust]` and `[<prefix>.clippy]` of a Cargo.toml.
+    /// Lint keys in `[<prefix>.rust]` and `[<prefix>.clippy]` of a Cargo.toml (comments skipped).
     fn lint_keys(manifest: &str, prefix: &str) -> BTreeSet<String> {
         let mut keys = BTreeSet::new();
         let mut section = None;
@@ -25,6 +25,9 @@ mod tests {
                     .into_iter()
                     .find(|tool| line == format!("[{prefix}{tool}"))
                     .map(|tool| tool.trim_end_matches(']').trim_start_matches('.'));
+                continue;
+            }
+            if line.starts_with('#') {
                 continue;
             }
             if let (Some(tool), Some((key, _))) = (section, line.split_once('=')) {

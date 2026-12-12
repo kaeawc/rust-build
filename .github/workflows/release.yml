@@ -177,7 +177,7 @@ jobs:
       - run: rustup target add "$TARGET"
       - name: Install musl-tools
         if: matrix.musl
-        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends musl-tools
+        run: scripts/ci/apt-install.sh musl-tools
       - name: Build
         env:
           # ring's C/asm for musl targets.
@@ -192,9 +192,13 @@ jobs:
       - name: unzip for install-action
         if: runner.os == 'Windows'
         run: command -v unzip || choco install unzip --no-progress -y
-      - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
+      - id: tools
+        shell: bash
+        # Pinned in ci/tools.txt (one version for CI and `make tools`).
+        run: echo "list=$(scripts/ci/tools.sh install-action cargo-cyclonedx)" >> "$GITHUB_OUTPUT"
+      - uses: taiki-e/install-action@ddbdb3c12fbe943b2930a6348dda5ca57d70454f # v2.90.18
         with:
-          tool: cargo-cyclonedx
+          tool: ${{ steps.tools.outputs.list }}
       - name: SBOM (CycloneDX, this target's dependency graph)
         run: |
           set -euo pipefail
@@ -240,7 +244,7 @@ jobs:
       - run: rustup target add "$TARGET"
       - name: Install Rune's Linux build deps
         if: runner.os == 'Linux'
-        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends libxkbcommon-dev libwayland-dev
+        run: scripts/ci/apt-install.sh libxkbcommon-dev libwayland-dev
       # --locked here (unlike desktop.yml): a stale desktop/Cargo.lock must fail the release.
       - name: Build
         working-directory: desktop
@@ -269,7 +273,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          sparse-checkout: scripts/release
+          sparse-checkout: |
+            scripts/release
+            apps/rb
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: cli-*
@@ -287,6 +293,10 @@ jobs:
           sha256sum -- * | sort -k2 > "$RUNNER_TEMP/SHA256SUMS"
           mv "$RUNNER_TEMP/SHA256SUMS" SHA256SUMS
           cat SHA256SUMS
+      # `cargo binstall rb` reads apps/rb/Cargo.toml's templates: every target's URL and binary
+      # path must name an archive and a file this run built.
+      - name: cargo binstall metadata matches the archives
+        run: bash scripts/release/check-binstall.sh dist "$LABEL"
       # The formula is rendered on every run, so a template or checksum mistake shows up in dry runs.
       - name: Homebrew formula renders
         env:
@@ -368,16 +378,16 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          sparse-checkout: scripts/release
+          sparse-checkout: |
+            scripts/release
+            scripts/ci
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-dist
           path: dist
       - name: Install a display and software Vulkan
         if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update -q
-          sudo apt-get install -y -q --no-install-recommends xvfb libxkbcommon-x11-0 libwayland-client0 mesa-vulkan-drivers
+        run: scripts/ci/apt-install.sh xvfb libxkbcommon-x11-0 libwayland-client0 mesa-vulkan-drivers
       - name: Launch and wait for Rune's ready receipt
         env:
           TARGET: ${{ matrix.target }}
@@ -673,9 +683,13 @@ jobs:
         with:
           persist-credentials: false
       - run: rustup show active-toolchain || rustup toolchain install
-      - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
+      - id: tools
+        shell: bash
+        # Pinned in ci/tools.txt (one version for CI and `make tools`).
+        run: echo "list=$(scripts/ci/tools.sh install-action cargo-semver-checks)" >> "$GITHUB_OUTPUT"
+      - uses: taiki-e/install-action@ddbdb3c12fbe943b2930a6348dda5ca57d70454f # v2.90.18
         with:
-          tool: cargo-semver-checks
+          tool: ${{ steps.tools.outputs.list }}
       # Against each crate's last release; a crate's first release has no baseline and is skipped.
       - name: No accidental breaking change
         run: bash scripts/release/publish.sh semver

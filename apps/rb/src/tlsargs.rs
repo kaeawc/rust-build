@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 /// How a client trusts servers.
 #[derive(Args, Clone, Debug, Default)]
-pub struct ClientTls {
+pub(crate) struct ClientTls {
     /// Trust this CA (PEM) in addition to the built-in webpki roots.
     #[arg(long)]
     pub ca: Option<PathBuf>,
@@ -22,7 +22,7 @@ pub struct ClientTls {
 }
 
 impl ClientTls {
-    pub fn options(&self) -> anyhow::Result<rb_tls::ClientOptions> {
+    pub(crate) fn options(&self) -> anyhow::Result<rb_tls::ClientOptions> {
         let trust = if self.insecure {
             rb_tls::Trust::Insecure
         } else if let Some(ca) = &self.ca {
@@ -32,7 +32,10 @@ impl ClientTls {
             rb_tls::Trust::WebPki
         };
         let identity = match (&self.client_cert, &self.client_key) {
-            (Some(c), Some(k)) => Some(rb_tls::Identity::from_pem_files(c, k)?),
+            (Some(c), Some(k)) => {
+                warn_if_exposed(k);
+                Some(rb_tls::Identity::from_pem_files(c, k)?)
+            }
             _ => None,
         };
         Ok(rb_tls::ClientOptions { trust, alpn: Vec::new(), identity })
@@ -41,7 +44,7 @@ impl ClientTls {
 
 /// Where a server's certificate comes from.
 #[derive(Args, Clone, Debug, Default)]
-pub struct ServerTls {
+pub(crate) struct ServerTls {
     /// Certificate chain (PEM).
     #[arg(long, requires = "key")]
     pub cert: Option<PathBuf>,
@@ -57,14 +60,17 @@ pub struct ServerTls {
 }
 
 impl ServerTls {
-    pub fn enabled(&self) -> bool {
+    pub(crate) fn enabled(&self) -> bool {
         self.cert.is_some() || self.self_signed.is_some()
     }
 
     /// Builds a server config, or `None` when no TLS flags were given.
-    pub fn config(&self, alpn: &[&[u8]]) -> anyhow::Result<Option<std::sync::Arc<rb_tls::rustls::ServerConfig>>> {
+    pub(crate) fn config(&self, alpn: &[&[u8]]) -> anyhow::Result<Option<std::sync::Arc<rb_tls::rustls::ServerConfig>>> {
         let identity = match (&self.cert, &self.key, &self.self_signed) {
-            (Some(c), Some(k), _) => rb_tls::Identity::from_pem_files(c, k)?,
+            (Some(c), Some(k), _) => {
+                warn_if_exposed(k);
+                rb_tls::Identity::from_pem_files(c, k)?
+            }
             (_, _, Some(hosts)) => {
                 let hosts = if hosts.is_empty() { vec!["localhost".to_string()] } else { hosts.clone() };
                 tracing::warn!(?hosts, "serving a throwaway self-signed certificate");
@@ -78,7 +84,11 @@ impl ServerTls {
 
     /// A config for `identity` with this server's client-auth policy (`--client-ca`), so every
     /// certificate a server presents enforces the same mTLS rule.
-    pub fn config_for(&self, identity: rb_tls::Identity, alpn: &[&[u8]]) -> anyhow::Result<std::sync::Arc<rb_tls::rustls::ServerConfig>> {
+    pub(crate) fn config_for(
+        &self,
+        identity: rb_tls::Identity,
+        alpn: &[&[u8]],
+    ) -> anyhow::Result<std::sync::Arc<rb_tls::rustls::ServerConfig>> {
         Ok(match &self.client_ca {
             Some(ca) => {
                 let pem = std::fs::read(ca).with_context(|| format!("reading {}", ca.display()))?;
@@ -87,5 +97,13 @@ impl ServerTls {
             }
             None => rb_tls::server_config(identity, alpn)?,
         })
+    }
+}
+
+/// Warns, like ssh, when a private key file is readable by group or others. Hosts without file
+/// modes (`Unavailable`) and read errors stay quiet: loading the key reports those.
+fn warn_if_exposed(key: &std::path::Path) {
+    if let Ok(Some(mode)) = rb_tls::keyfile::exposed(key) {
+        tracing::warn!(key = %key.display(), mode = format_args!("{mode:o}"), "private key is readable by group or others; chmod 600 it");
     }
 }

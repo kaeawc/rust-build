@@ -5,7 +5,7 @@ use crate::tlsargs::ClientTls;
 use serde_json::Value;
 
 #[derive(clap::Args)]
-pub struct Args {
+pub(crate) struct Args {
     #[command(subcommand)]
     action: Action,
     /// Server base URL.
@@ -30,7 +30,7 @@ enum Action {
     Status,
 }
 
-pub async fn run(a: Args) -> anyhow::Result<()> {
+pub(crate) async fn run(a: Args) -> anyhow::Result<()> {
     let client = rb_client::HttpClient::new(rb_client::ClientOptions { tls: a.tls.options()?, ..Default::default() })?;
     let base = a.url.trim_end_matches('/');
     match a.action {
