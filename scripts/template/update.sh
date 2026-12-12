@@ -26,8 +26,11 @@ template=$(get template) name=$(get name) bin=$(get bin) repo=$(get repo)
 commit=$(get commit) tree=$(get tree)
 
 git remote get-url template >/dev/null 2>&1 || git remote add template "${TEMPLATE_URL:-https://github.com/$template.git}"
-git fetch -q template "+${TEMPLATE_REF:-main}:refs/remotes/template/main"
+# --update-shallow: from a shallow source (a CI checkout) git otherwise rejects the ref with only
+# a warning.
+git fetch -q --update-shallow template "+${TEMPLATE_REF:-main}:refs/remotes/template/main"
 head=refs/remotes/template/main
+git rev-parse -q --verify "$head^{commit}" >/dev/null || { echo "update: fetching the template gave no $head" >&2; exit 1; }
 
 if [[ -z "$commit" ]]; then
   commit=$(git log --format='%H %T' "$head" | awk -v t="$tree" '$2 == t { print $1; exit }')

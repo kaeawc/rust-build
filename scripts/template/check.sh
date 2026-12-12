@@ -38,7 +38,7 @@ grep -q '^init: 0 files edited, 0 paths moved$' <<<"$again" || { echo "check: a 
 
 echo "== update.sh finds the template commit by its tree"
 head=$(git -C "$root" rev-parse HEAD)
-up=$(TEMPLATE_URL="$root" TEMPLATE_REF=HEAD scripts/template/update.sh 2>&1)
+up=$(TEMPLATE_URL="$root" TEMPLATE_REF=HEAD scripts/template/update.sh 2>&1) || { echo "$up"; exit 1; }
 echo "$up"
 grep -qx "commit = \"$head\"" .template.toml || { echo "check: .template.toml should record $head" >&2; exit 1; }
 grep -q '^Up to date with ' <<<"$up" || { echo "check: nothing to take from the commit it came from" >&2; exit 1; }
