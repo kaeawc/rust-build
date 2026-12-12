@@ -2,7 +2,7 @@
 //!
 //! The pure-Rust kind of unsafe that Miri can check: raw copies into `MaybeUninit` storage, with
 //! the initialized region tracked by `head` and `len`. The public API is safe.
-#![allow(unsafe_code)]
+#![expect(unsafe_code, reason = "the boundary: raw copies into MaybeUninit storage")]
 
 use std::mem::MaybeUninit;
 use std::ptr;
@@ -138,7 +138,7 @@ mod tests {
         for step in 0..steps {
             let size = next() % 10;
             if next() % 2 == 0 {
-                let src: Vec<u8> = (0..size).map(|i| (step + i) as u8).collect();
+                let src: Vec<u8> = (0..size).map(|i| u8::try_from((step + i) % 256).expect("< 256")).collect();
                 let wrote = ring.write(&src);
                 assert_eq!(wrote, size.min(7 - model.len()));
                 model.extend(&src[..wrote]);

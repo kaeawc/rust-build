@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 #[derive(clap::Subcommand)]
-pub enum Command {
+pub(crate) enum Command {
     /// Enqueue a `ping` job (deduped per message per minute).
     Ping {
         message: String,
@@ -30,7 +30,7 @@ pub enum Command {
 }
 
 /// The workers every `rb` process knows.
-pub fn runner(store: Arc<dyn Store>, clock: SharedClock) -> Runner {
+pub(crate) fn runner(store: Arc<dyn Store>, clock: SharedClock) -> Runner {
     Runner::new(store, clock, RunnerConfig::default())
         .worker(Worker::new(|args: PingArgs| async move {
             tracing::info!(message = %args.message, "jobs.ping");
@@ -42,7 +42,7 @@ pub fn runner(store: Arc<dyn Store>, clock: SharedClock) -> Runner {
         }))
 }
 
-pub async fn run(c: Command) -> anyhow::Result<()> {
+pub(crate) async fn run(c: Command) -> anyhow::Result<()> {
     let clock: SharedClock = Arc::new(rb_core::clock::System);
     match c {
         Command::Ping { message, db } => {

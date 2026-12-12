@@ -205,7 +205,7 @@ Caveats:
   to River Go ≥ 0.48. So a mixed Go/Rust deployment on one database means upgrading River Go to
   ≥ 0.48 first. A fresh rust-build database has no such issue.
 - **Time is not injectable.** Scheduling uses database time and tokio timers, not
-  `rb_core::clock::Clock`. Unit tests use `riverqueue-test::work_once` (no DB, no clock). Behaviour
+  `rb_core::clock::Clock`. Unit tests use `riverqueue-test::work_once` (no DB, no clock). Behavior
   across time (backoff, periodic, uniqueness windows) is covered by River's own tests, and we only
   smoke-test it against a real Postgres.
 - It forces **sqlx**. If rust-build chooses tokio-postgres for the app, riverqueue would add sqlx

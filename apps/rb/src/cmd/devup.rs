@@ -1,4 +1,4 @@
-//! `rb devup`: the local stack (Postgres, Valkey, OTel collector, the API) via `docker compose`.
+//! `rb devup`: the local stack (Postgres, Valkey, `OTel` collector, the API) via `docker compose`.
 //! Subprocesses go through [`Runner`] so tests check the exact commands without running Docker.
 
 use anyhow::bail;
@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
 #[derive(clap::Args)]
-pub struct Args {
+pub(crate) struct Args {
     #[command(subcommand)]
     action: Action,
     /// Compose file.
@@ -34,13 +34,14 @@ enum Action {
 }
 
 /// Runs a program; the seam tests replace.
-pub trait Runner {
+pub(crate) trait Runner {
     fn run(&self, program: &str, args: &[String]) -> anyhow::Result<i32>;
 }
 
-pub struct Os;
+pub(crate) struct Os;
 
 impl Runner for Os {
+    #[expect(clippy::disallowed_methods, reason = "devup's job is to run `docker compose` once, interactively")]
     fn run(&self, program: &str, args: &[String]) -> anyhow::Result<i32> {
         let status = Command::new(program).args(args).stdin(Stdio::inherit()).status()?;
         Ok(status.code().unwrap_or(1))
@@ -68,11 +69,11 @@ fn compose_args(file: &std::path::Path, action: &Action) -> Option<Vec<String>> 
     Some(a)
 }
 
-pub const STACK_ENV: &str = "DATABASE_URL=postgres://appuser:apppass@127.0.0.1:5432/appdb?sslmode=disable
+pub(crate) const STACK_ENV: &str = "DATABASE_URL=postgres://appuser:apppass@127.0.0.1:5432/appdb?sslmode=disable
 VALKEY_URL=redis://127.0.0.1:6379
 OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318";
 
-pub fn run_with(a: Args, runner: &dyn Runner) -> anyhow::Result<()> {
+pub(crate) fn run_with(a: Args, runner: &dyn Runner) -> anyhow::Result<()> {
     let Some(args) = compose_args(&a.file, &a.action) else {
         println!("{STACK_ENV}");
         return Ok(());
@@ -87,7 +88,7 @@ pub fn run_with(a: Args, runner: &dyn Runner) -> anyhow::Result<()> {
     Ok(())
 }
 
-pub fn run(a: Args) -> anyhow::Result<()> {
+pub(crate) fn run(a: Args) -> anyhow::Result<()> {
     run_with(a, &Os)
 }
 

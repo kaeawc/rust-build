@@ -3,7 +3,10 @@
 /certs
 .env
 junit.xml
+lcov.info
 *.png
 !docs/**/*.png
 # scripts/release output
 /dist/
+# tear-pbt saves local failures here and replays them first; a real bug becomes a named test.
+.tear-failures/

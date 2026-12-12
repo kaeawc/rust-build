@@ -18,10 +18,13 @@ workspace = true
 
 [features]
 postgres = ["rb-db/postgres"]
+# `rb_jobs::conformance`: the Store contract suite, for running against other stores (e2e).
+conformance = []
 
 [dependencies]
 rb-core.workspace = true
 rb-db.workspace = true
+prometheus-client.workspace = true
 ring.workspace = true
 serde.workspace = true
 serde_json.workspace = true

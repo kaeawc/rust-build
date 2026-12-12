@@ -5,7 +5,7 @@ use std::io::Write as _;
 use std::time::{Duration, Instant};
 
 #[derive(clap::Args)]
-pub struct Args {
+pub(crate) struct Args {
     url: String,
     /// HTTP method.
     #[arg(short = 'X', long, default_value = "GET")]
@@ -34,7 +34,7 @@ pub struct Args {
     tls: ClientTls,
 }
 
-pub async fn run(a: Args) -> anyhow::Result<()> {
+pub(crate) async fn run(a: Args) -> anyhow::Result<()> {
     let client = rb_client::HttpClient::new(rb_client::ClientOptions {
         tls: a.tls.options()?,
         h2c: a.h2c,
