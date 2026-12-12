@@ -10,12 +10,16 @@
 //!
 //! Delivery is at-least-once: workers must be idempotent.
 
+#[cfg(any(test, feature = "conformance"))]
+pub mod conformance;
 mod mem;
+mod metrics;
 #[cfg(feature = "postgres")]
 mod pg;
 mod runner;
 
 pub use mem::MemStore;
+pub use metrics::{JobMetrics, KindLabels, StateLabels};
 #[cfg(feature = "postgres")]
 pub use pg::PgStore;
 pub use runner::{Outcome, Periodic, Runner, RunnerConfig, Worker};
@@ -183,11 +187,27 @@ pub trait Store: Send + Sync + 'static {
 pub struct Client {
     store: std::sync::Arc<dyn Store>,
     clock: rb_core::clock::SharedClock,
+    metrics: Option<JobMetrics>,
 }
 
 impl Client {
     pub fn new(store: std::sync::Arc<dyn Store>, clock: rb_core::clock::SharedClock) -> Self {
-        Client { store, clock }
+        Client { store, clock, metrics: None }
+    }
+
+    /// Counts inserts in `metrics` (`jobs_enqueued_total`).
+    pub fn with_metrics(mut self, metrics: JobMetrics) -> Self {
+        self.metrics = Some(metrics);
+        self
+    }
+
+    async fn insert_job(&self, job: NewJob) -> Result<Option<JobId>, JobError> {
+        let kind = job.kind.clone();
+        let id = self.store.insert(job).await?;
+        if let (Some(m), Some(_)) = (&self.metrics, id) {
+            m.enqueued(&kind);
+        }
+        Ok(id)
     }
 
     fn now(&self) -> SystemTime {
@@ -195,11 +215,11 @@ impl Client {
     }
 
     pub async fn insert<A: JobArgs>(&self, args: &A) -> Result<Option<JobId>, JobError> {
-        self.store.insert(NewJob::from_args(args, self.now())?).await
+        self.insert_job(NewJob::from_args(args, self.now())?).await
     }
 
     pub async fn insert_with<A: JobArgs>(&self, args: &A, opts: InsertOpts) -> Result<Option<JobId>, JobError> {
-        self.store.insert(NewJob::with_opts(args, opts, self.now())?).await
+        self.insert_job(NewJob::with_opts(args, opts, self.now())?).await
     }
 
     pub async fn counts(&self) -> Result<Counts, JobError> {

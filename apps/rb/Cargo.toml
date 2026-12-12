@@ -55,6 +55,8 @@ tracing.workspace = true
 [dev-dependencies]
 # The e2e suite mounts a stand-in fallback router (what `--features web` mounts).
 axum.workspace = true
+# The Store contract suite, run against PgStore in the integration job.
+rb-jobs = { workspace = true, features = ["conformance"] }
 
 # `cargo binstall rb`: download the release archive instead of compiling. Names and layout match
 # scripts/release/package-cli.sh (`rb-<ver>-<target>/rb`, no `v` in the archive name);

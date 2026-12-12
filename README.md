@@ -17,6 +17,7 @@ from a dated row in [docs/benchmarks.md](docs/benchmarks.md).
 | `crates/rb-tls` | rustls configs on the `ring` provider: server (optional mTLS), client (webpki roots / custom CA / insecure), self-signed dev certs. |
 | `crates/rb-server` | axum app + hyper-util serve loop: HTTP/1.1 and HTTP/2 (ALPN under TLS, h2c in plaintext), WebSockets (incl. RFC 8441 over h2), request ids, traffic stats, health/readiness probes, graceful drain. |
 | `crates/rb-db` | Storage backends behind features: Postgres (`postgres`: tokio-postgres + deadpool, TLS through rustls/ring) with golang-migrate-compatible migrations from `sql/migrations`, and a Valkey cache (`valkey`). |
+| `crates/rb-jobs` | Background jobs (River's shape): retries with backoff, scheduling, priority, uniqueness, periodic jobs, rescue, graceful drain. Postgres (`FOR UPDATE SKIP LOCKED` claims, `LISTEN/NOTIFY` wakeups, transactional enqueue) or in-memory. |
 | `crates/rb-client` | Pooled HTTP/1.1 + HTTP/2 client whose connector does TCP + rustls itself, WebSocket client (`ws://`/`wss://`), load-generation engine with live snapshots. |
 | `crates/rb-tunnel` | stunnel-style TLS tunnel: server terminates TLS → TCP upstream; client accepts TCP → TLS to the server. HTTP/2 multiplexing (one TLS connection, an extended-CONNECT stream per TCP connection) with fallback to 1:1, per-stream targets checked against an allowlist, SNI routing, idle timeouts/keepalives, mTLS in every mode, `rb_tunnel_*` metrics. |
 | `crates/rb-web` | Serves the web UI from inside the binary (feature `web`): precompressed `.br`/`.gz`, SHA-256 ETags, immutable hashed assets, SPA fallback, CSP. |
@@ -53,6 +54,30 @@ cargo run -p rb -- tunnel server --listen :9443 --upstream 127.0.0.1:8080 --cert
 cargo run -p rb -- tunnel client --listen 127.0.0.1:9000 --remote 127.0.0.1:9443 --ca certs/cert.pem
 cd desktop && cargo run                                   # desktop app (starts an embedded server)
 cd desktop && cargo run -- --snap panel.png --scene demo  # render it headless
+```
+
+### Commands
+
+`rb --help` lists them; `rb <command> --help` gives the flags.
+
+| Command | |
+| --- | --- |
+| `rb serve` | the API server (`--database-url`, `--valkey-url`, `--migrate`, `--jobs`) |
+| `rb get`, `rb ws`, `rb loadgen` | HTTP/1.1 + HTTP/2 client, WebSocket client, load generator |
+| `rb call`, `rb mcp` | the capability table from the command line, or as an MCP server over stdio |
+| `rb token`, `rb cert`, `rb env` | HS256 tokens, self-signed certificates, `.env` presets |
+| `rb tunnel server\|client` | the TLS tunnel |
+| `rb migrate status\|up\|up-one\|down\|force\|list` | schema migrations (`--fake` needs no database) |
+| `rb jobs ping\|counts\|work` | enqueue, count and run background jobs |
+| `rb admin users\|health\|traffic\|status` | inspect a running server over its API (`--url`, `--json`) |
+| `rb devup up\|down\|ps\|logs\|restart\|env` | the local stack in [docker-compose.yml](docker-compose.yml): Postgres 17, Valkey 8, an OTel collector and the API |
+| `rb scaffold crate\|command\|handler <name>` | generate a new crate, subcommand or handler (`--dry-run`; never overwrites) |
+| `rb inspect --scenario steady\|bursty\|noisy` | the event bus under load, as a streaming report |
+
+```bash
+cargo run -p rb -- devup up postgres valkey && eval "$(cargo run -q -p rb -- devup env)"
+cargo run -p rb --features full -- serve --migrate --jobs
+cargo run -p rb -- admin status                           # liveness, readiness, protocol, uptime
 ```
 
 ### Tunnel
@@ -130,6 +155,31 @@ cargo run -p rb --features full -- serve --migrate      # apply pending migratio
   `RB_TEST_DATABASE_TLS_URL` (+ `RB_PG_CA`) and `RB_TEST_VALKEY_URL` are set, and skip otherwise:
   `cargo nextest run -p rb --features postgres,valkey --test e2e -E 'test(/postgres|valkey/)'`.
 
+### Background jobs
+
+`rb serve --jobs` (`RB_JOBS`) runs job workers in the server process; `rb jobs work` runs them on
+their own. With `--database-url` jobs live in Postgres (table `rb_job`, from the migrations) and
+any number of processes share the queue; without it they live in memory and die with the process.
+
+```bash
+cargo run -p rb --features postgres -- jobs ping hello      # enqueue (deduped per message per minute)
+cargo run -p rb --features postgres -- jobs counts          # jobs by state
+cargo run -p rb --features postgres -- jobs work --heartbeat 1m
+```
+
+- Delivery is at-least-once: a worker can run a job twice (after a crash or a rescue), so workers
+  must be idempotent.
+- A failed attempt retries with exponential backoff (1 s, growing ×4 to an hour, 25 attempts),
+  then the job is discarded. A job that runs longer than an hour is assumed dead and rescued.
+- On shutdown, running jobs get 30 s to finish. Jobs still running after that are cancelled and
+  put back as available with that attempt refunded, so the next worker starts them at once.
+- With `--jobs`, `/metrics` adds `rb_jobs_enqueued_total`, `rb_jobs_completed_total`,
+  `rb_jobs_failed_total` (every failed attempt) and `rb_jobs_discarded_total` by `kind`,
+  `rb_jobs_run_duration_seconds` by `kind`, and `rb_jobs_depth` by `state` (refreshed every
+  second; `available` includes scheduled and retrying jobs).
+- `MemStore` and `PgStore` pass the same contract suite (`rb_jobs::conformance`); the integration
+  job runs it against Postgres. Design notes: [docs/research/job-queue.md](docs/research/job-queue.md).
+
 ### API
 
 | Route | |
@@ -196,7 +246,8 @@ What makes it fast, and why:
   ([S3](docs/benchmarks.md#sizes)). `make worktree NAME=<branch>` and the recommended setup for
   running several on one machine are in [docs/development.md](docs/development.md#working-in-several-worktrees).
 
-CI (`.github/workflows/ci.yml`): `fmt` (no compile, no cache) · `lint` (clippy, check-mode cache)
+CI (`.github/workflows/ci.yml`): `fmt` (no compile, no cache) · `lint` (clippy, check-mode cache,
+plus macOS and Windows targets from Linux via `scripts/cross-clippy.sh`)
 · `test` (nextest, JUnit) · `coverage` (`cargo llvm-cov nextest`, fails below the line-coverage
 floor `COVERAGE_FLOOR` in the `Makefile`, which only ever rises; `lcov.info` artifact) ·
 `integration` (Postgres 17 + Valkey 8 services, TLS to Postgres) · `build` (release `rb` artifact),
@@ -217,11 +268,12 @@ time and per-job times: [B4, B5](docs/benchmarks.md#build-loop).
 | `internal/healthcheck` | `rb_server::Probe`, parallel with per-probe timeout |
 | `cmd/loadgen` | `rb loadgen` / `rb_client::loadgen`, and the desktop app's load card |
 | `cmd/onboard --preset --yes` | `rb env --preset` |
-| `cmd/admin` TUI | desktop app (traffic, health, embedded server) |
+| `cmd/admin` TUI | `rb admin`, and the desktop app (traffic, health, embedded server) |
 | `internal/clock`, `idgen`, `random`, `retry`, `circuitbreaker`, `ratelimit`, `kv`, `eventbus`, `paginator`, `tokens` | `rb-core` modules, `rb-tokens` |
+| River jobs | `rb-jobs`, `rb jobs`, `rb serve --jobs` |
 | — | `rb-tls`, `rb-tunnel`, HTTP/2, `wss://`, mTLS |
 
-Not ported (yet): River jobs, the web SPA.
+Not ported (yet): the web SPA.
 
 ## Releases
 
