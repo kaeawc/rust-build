@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Time `rb` process start-up against the process floor (`/bin/true`), for docs/benchmarks.md.
+# Time `rb` process start-up against the process floor (`/bin/true`, `/usr/bin/true` on macOS), for docs/benchmarks.md.
 #
 # Usage: scripts/cli-start.sh [-r ROUNDS] [-n RUNS] [RB_BINARY]
 #
@@ -27,22 +27,25 @@ else
   rb="${CARGO_TARGET_DIR:-target}/release/rb"
 fi
 
+floor=/bin/true
+[ -x "$floor" ] || floor=/usr/bin/true
+
 out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
 echo "load before: $(cut -d' ' -f1-3 /proc/loadavg 2>/dev/null || uptime)"
 for i in $(seq "$rounds"); do
   hyperfine -N --style none --warmup 20 --runs "$runs" --export-json "$out/$i.json" \
-    /bin/true "$rb --version" "$rb token issue --sub bench" "$rb call" >/dev/null
+    "$floor" "$rb --version" "$rb token issue --sub bench" "$rb call" >/dev/null
 done
 echo "load after:  $(cut -d' ' -f1-3 /proc/loadavg 2>/dev/null || uptime)"
 
-python3 - "$out" <<'EOF'
+python3 - "$out" "$floor" <<'EOF'
 import json, os, statistics, sys
 pooled = {}
 for f in sorted(os.listdir(sys.argv[1])):
     for r in json.load(open(os.path.join(sys.argv[1], f)))["results"]:
         pooled.setdefault(r["command"], []).extend(m["time_wall_clock"]["value"] for m in r["measurements"])
-floor = statistics.median(pooled["/bin/true"])
+floor = statistics.median(pooled[sys.argv[2]])
 for cmd, t in pooled.items():
     med = statistics.median(t)
     print(f"{med * 1e3:6.2f} ms  (+{(med - floor) * 1e3:.2f} over floor; {min(t) * 1e3:.2f}-{max(t) * 1e3:.2f} ms, n={len(t)})  {cmd}")
