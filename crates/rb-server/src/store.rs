@@ -46,6 +46,14 @@ impl MemoryStore {
         let users = names.iter().zip(1..).map(|(n, id)| User { id, name: (*n).to_string() }).collect();
         MemoryStore { users: Mutex::new(users) }
     }
+
+    /// `n` synthetic users (`user-0000001`, …, ids 1..=n): production-sized state for benchmarks and
+    /// profiling (`rb serve --seed-users`), so a lookup that is O(inventory) shows up before
+    /// production finds it.
+    pub fn synthetic(n: usize) -> Self {
+        let users = (1..).take(n).map(|id: i64| User { id, name: format!("user-{id:07}") }).collect();
+        MemoryStore { users: Mutex::new(users) }
+    }
 }
 
 impl UserStore for MemoryStore {
@@ -107,5 +115,36 @@ impl UserStore for PgUserStore {
 
     fn ping(&self) -> BoxFut<'_, Result<(), StoreError>> {
         Box::pin(async move { rb_db::pg::ping(&self.0).await.map_err(|e| StoreError(e.to_string())) })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn synthetic_store_holds_n_users_with_ascending_ids() {
+        let store = MemoryStore::synthetic(1_000);
+        let all = store.list(None, usize::MAX).await.expect("list");
+        assert_eq!(all.len(), 1_000);
+        assert_eq!(all.first(), Some(&User { id: 1, name: "user-0000001".into() }));
+        assert_eq!(all.last(), Some(&User { id: 1_000, name: "user-0001000".into() }));
+        let tail = store.list(Some(998), 10).await.expect("list");
+        assert_eq!(tail.iter().map(|u| u.id).collect::<Vec<_>>(), [999, 1_000]);
+        assert_eq!(store.create(NewUser { name: "next".into() }).await.expect("create").id, 1_001);
+    }
+
+    /// `list` binary-searches the cursor: same pages as a filter over every user, for cursors
+    /// before, inside, between and past the ids.
+    #[tokio::test]
+    async fn list_after_matches_a_full_scan() {
+        let store = MemoryStore::seeded(&["a", "b", "c", "d", "e"]);
+        let all = store.list(None, usize::MAX).await.expect("list");
+        for after in [None, Some(i64::MIN), Some(-1), Some(0), Some(1), Some(3), Some(4), Some(5), Some(6), Some(i64::MAX)] {
+            for limit in [0, 1, 2, 10] {
+                let want: Vec<User> = all.iter().filter(|u| after.is_none_or(|a| u.id > a)).take(limit).cloned().collect();
+                assert_eq!(store.list(after, limit).await.expect("list"), want, "after {after:?}, limit {limit}");
+            }
+        }
     }
 }

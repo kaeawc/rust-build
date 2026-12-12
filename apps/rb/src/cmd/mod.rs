@@ -9,6 +9,7 @@ pub(crate) mod jobs;
 pub(crate) mod loadgen;
 pub(crate) mod mcp;
 pub(crate) mod migrate;
+pub(crate) mod profile;
 pub(crate) mod scaffold;
 pub(crate) mod serve;
 pub(crate) mod token;

@@ -74,6 +74,8 @@ opentelemetry-otlp = { version = "0.33", default-features = false, features = ["
 opentelemetry-http = { version = "0.33", default-features = false }
 tracing-opentelemetry = { version = "0.34", default-features = false }
 webpki-roots = "1"
+# `rb profile split`: perf can't demangle Rust's v0 symbols, so the splitter does (no dependencies).
+rustc-demangle = { version = "0.1", default-features = false }
 # Web UI: `web/dist` embedded in the binary (feature `web`). include_dir depends only on
 # proc-macro2/quote; rust-embed would pull sha2 0.11 and duplicate digest.
 include_dir = { version = "0.7", default-features = false }
@@ -166,6 +168,12 @@ codegen-units = 1
 incremental = false
 lto = "thin"
 strip = true
+
+# Profiling (scripts/profile-op.sh): release code with line tables, so perf can name frames.
+[profile.profiling]
+inherits = "release"
+debug = "line-tables-only"
+strip = "none"
 
 # CI: from-scratch builds where incremental state is never reused, so skip writing it, and skip
 # debuginfo entirely. `cargo nextest run --cargo-profile ci`.

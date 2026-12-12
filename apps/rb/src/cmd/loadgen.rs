@@ -73,7 +73,8 @@ pub(crate) async fn run(a: Args) -> anyhow::Result<()> {
             "{}",
             serde_json::json!({
                 "url": a.url, "elapsedSecs": finished.elapsed.as_secs_f64(), "total": finished.total, "errors": finished.errors,
-                "rps": finished.rps, "p50Ms": finished.p50.as_secs_f64() * 1e3, "p95Ms": finished.p95.as_secs_f64() * 1e3,
+                "rps": finished.rps, "p50Ms": finished.p50.as_secs_f64() * 1e3, "p90Ms": finished.p90.as_secs_f64() * 1e3,
+                "p95Ms": finished.p95.as_secs_f64() * 1e3,
                 "p99Ms": finished.p99.as_secs_f64() * 1e3, "statuses": statuses, "lastError": finished.last_error,
             })
         );

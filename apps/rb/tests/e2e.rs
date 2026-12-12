@@ -229,6 +229,41 @@ fn mcp_serves_the_capability_table_over_stdio() {
     assert!(listed.contains("\"Hedy\""), "the create and the list share the session's state: {listed}");
 }
 
+/// `rb profile split` through the binary, with the shipped category map: a demangled v0 frame of
+/// our own code is own code, a parked worker is dropped; and `--seed-users` refuses Postgres.
+#[test]
+fn profile_split_and_seeded_serve_flags() {
+    let dir = std::env::temp_dir().join(format!("rb-e2e-profile-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("scratch dir");
+    let perf = dir.join("perf.txt");
+    std::fs::write(
+        &perf,
+        "rb 1/2 1.0: 1001001 task-clock:ppp:\n\
+         \t1 _RNvXs0_NtCsg78Qvx8717U_9rb_server5storeNtB5_11MemoryStoreNtB5_9UserStore4list+0x77 (/bin/rb)\n\n\
+         rb 1/3 1.1: 1001001 task-clock:ppp:\n\
+         \tffffffff1 do_epoll_wait+0x1 ([kernel.kallsyms])\n",
+    )
+    .expect("write perf.txt");
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_rb"))
+        .args(["profile", "split", "--json", "--map"])
+        .arg(repo_root().join("scripts/profile/categories.txt"))
+        .arg(&perf)
+        .output()
+        .expect("run rb profile split");
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let v: Value = serde_json::from_slice(&out.stdout).expect("JSON");
+    assert_eq!((v["counted"].as_u64(), v["idle"].as_u64()), (Some(1), Some(1)), "{v}");
+    assert_eq!(v["rows"][0]["category"], "own code", "{v}");
+
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_rb"))
+        .args(["serve", "--seed-users", "10", "--database-url", "postgres://x"])
+        .output()
+        .expect("run rb serve");
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("cannot be used with"), "{}", String::from_utf8_lossy(&out.stderr));
+}
+
 // The table walk: every method `GET /api/methods` lists is called once through each front (HTTP
 // `/api/call`, `rb mcp`, in-process `rb call`) and judged against a committed baseline, so a new
 // method with no way to call it shows up as a gap instead of going untested. Arguments come from

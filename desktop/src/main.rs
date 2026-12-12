@@ -128,6 +128,7 @@ fn demo(s: &mut State) {
         rps: 12_246.8,
         mean: Duration::from_micros(1300),
         p50: Duration::from_micros(1100),
+        p90: Duration::from_micros(2400),
         p95: Duration::from_micros(2900),
         p99: Duration::from_micros(4700),
         done: true,

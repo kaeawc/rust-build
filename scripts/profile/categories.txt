@@ -1,0 +1,32 @@
+# Crate-to-category map for `rb profile split` (scripts/profile-op.sh).
+#
+# `category: pattern …`. A pattern is a symbol path prefix (`serde_json::`), `has=` for a substring
+# anywhere in the symbol (`+` stands for a space), or `dso=` for the object the frame is in. A
+# sample takes the category of the nearest frame (leaf first) that a pattern matches; between
+# patterns matching the same frame, the earlier line wins. Unmatched frames (`core::`, `alloc::`,
+# libc's `memcpy`) pass to their caller, so a copy made by serde_json counts as serialization.
+#
+# `idle` is special: a sample with an idle frame anywhere in its stack is a parked worker, and is
+# dropped from the total instead of counted.
+
+idle: do_epoll_wait epoll_wait futex_wait futex_wait_queue do_nanosleep std::thread::park tokio::runtime::park::Inner::park tokio::runtime::scheduler::multi_thread::park::Parker::park
+
+# Waiting on a child process. Intentional sleep doesn't show here: perf samples on-CPU time, and
+# a sleeping thread is off the CPU (it is the gap between the wall-time median and the CPU split).
+subprocess: std::process:: tokio::process:: std::sys::pal::unix::process::
+
+allocator: malloc free realloc calloc cfree _int_malloc _int_free _int_realloc malloc_consolidate __rust_alloc __rust_dealloc __rust_realloc alloc::alloc:: tcache_ dso=libjemalloc dso=libmimalloc
+
+# Derived and hand-written Serialize impls on our own types are serialization, not own code, so
+# this line comes before `own code`.
+serialization: serde:: serde_json:: ryu:: itoa:: has=as+serde::ser::Serialize> has=as+serde::de::Deserialize> has=as+serde::ser::Serializer> has=as+serde::de::Deserializer>
+
+encode: flate2:: miniz_oxide:: fdeflate:: png:: base64::
+
+tls/crypto: rustls:: ring:: ring_core_ dso=ring
+
+own code: rb_server:: rb_core:: rb_client:: rb_db:: rb_jobs:: rb_tokens:: rb_tls:: rb_tunnel:: rb_telemetry:: rb_web:: rb::
+
+framework: axum:: hyper:: hyper_util:: h2:: http:: http_body:: http_body_util:: tower:: tower_http:: tokio:: mio:: bytes:: futures_util:: futures_core:: tracing:: tracing_core:: tracing_subscriber:: matchit::
+
+kernel: dso=[kernel

@@ -58,6 +58,9 @@ enum Command {
     Devup(cmd::devup::Args),
     /// Generate a crate, an `rb` subcommand, or a server handler.
     Scaffold(cmd::scaffold::Args),
+    /// Profiling helpers: split a `perf` capture into time categories (scripts/profile-op.sh).
+    #[command(subcommand)]
+    Profile(cmd::profile::Command),
     /// Event-bus demo: synthetic producers with a live counter report.
     Inspect(cmd::inspect::Args),
 }
@@ -72,7 +75,10 @@ fn main() -> anyhow::Result<()> {
     };
 
     // Synchronous commands skip building a runtime entirely (and never export traces).
-    if matches!(cli.command, Command::Cert(_) | Command::Token(_) | Command::Env(_) | Command::Devup(_) | Command::Scaffold(_)) {
+    if matches!(
+        cli.command,
+        Command::Cert(_) | Command::Token(_) | Command::Env(_) | Command::Devup(_) | Command::Scaffold(_) | Command::Profile(_)
+    ) {
         let _guard = rb_telemetry::init(&rb_telemetry::Config { otlp_endpoint: None, ..telemetry })?;
         return match cli.command {
             Command::Cert(a) => cmd::cert::run(a),
@@ -80,6 +86,7 @@ fn main() -> anyhow::Result<()> {
             Command::Env(a) => cmd::env::run(a),
             Command::Devup(a) => cmd::devup::run(a),
             Command::Scaffold(a) => cmd::scaffold::run(a),
+            Command::Profile(c) => cmd::profile::run(c),
             _ => unreachable!("matched above"),
         };
     }
@@ -100,7 +107,7 @@ fn main() -> anyhow::Result<()> {
             Command::Call(a) => cmd::call::run(a).await,
             Command::Mcp(a) => cmd::mcp::run(a).await,
             Command::Inspect(a) => cmd::inspect::run(a).await,
-            Command::Cert(_) | Command::Token(_) | Command::Env(_) | Command::Devup(_) | Command::Scaffold(_) => {
+            Command::Cert(_) | Command::Token(_) | Command::Env(_) | Command::Devup(_) | Command::Scaffold(_) | Command::Profile(_) => {
                 unreachable!("handled above")
             }
         }

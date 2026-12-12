@@ -54,6 +54,13 @@ release's heading.
   (one-process libtest at 16 × cores threads and nextest at 4 × cores, under a CPU and fork
   burner), so load flakes show up there first. `docs/timing-tests.md` has the rules for tests
   that use real threads, sockets or processes.
+- Per-operation profiling: `scripts/profile-op.sh <path>` times an operation against
+  production-sized state (1 warm-up, then median, p90, N and the host's load) and splits its CPU
+  into categories (own code, framework, kernel, allocator, serialization, …) from a `perf`
+  capture, with `rb profile split` and the crate-to-category map `scripts/profile/categories.txt`.
+  `rb serve --seed-users N` starts with N synthetic users and `--users-cache-ttl 0s` turns the
+  page cache off; `rb loadgen --json` reports `p90Ms`. docs/benchmarks.md
+  ("Where the time goes") has the worked example.
 - `rb_core::wait::until` / `until_blocking`: wait for a condition with a deadline measured by a
   `Clock`, failing with the name of what was awaited.
 - CI `semver` job: once a crate is on crates.io, a PR that breaks its public API fails
