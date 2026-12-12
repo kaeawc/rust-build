@@ -23,6 +23,9 @@ rustls-pki-types.workspace = true
 thiserror.workspace = true
 webpki-roots.workspace = true
 
+[dev-dependencies]
+rb-testkit.workspace = true
+
 # docs.rs: document every feature, with feature badges on gated items.
 [package.metadata.docs.rs]
 all-features = true

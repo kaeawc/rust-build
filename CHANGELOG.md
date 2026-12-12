@@ -8,6 +8,10 @@ release's heading.
 
 ### Added
 
+- `rb-testkit`: test temp dirs removed on drop (even when the test panics) and child processes
+  stopped as a process group, so a test no longer orphans what a fake tool started.
+  `scripts/leak-check.sh` runs the suite and fails if it leaves an `rb-*` temp entry or a process
+  behind. The e2e release tests no longer leave `*.origin.*` files in the temp dir.
 - Data-layer tests run on the in-memory fakes by default and, with `RB_TEST_DATABASE_URL` set,
   on a throwaway database each (`rb_db::testdb`). CI's `integration` job runs them on every
   supported Postgres major (15, 16, 17, 18).

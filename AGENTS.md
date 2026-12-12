@@ -24,6 +24,10 @@ Rust port of golang-build: API server, CLI clients, TLS tunnel, and a Rune deskt
   entry through every front. An entry with required params adds an exceptions-only row to
   `apps/rb/tests/table-walk/fixtures.json`; a known failure goes in `baseline.json` with a reason.
 - Keep integration tests in `apps/rb/tests/e2e.rs` (one binary). Prefer unit tests in-module.
+- Tests leave nothing behind. A temp dir is an `rb_testkit::TempDir` (removed on drop, panic or
+  not); a spawned process goes through `rb_testkit::spawn_group`, which stops its whole process
+  group, grandchildren included. A fake-tool script ends in `exec` so stopping it stops the tool.
+  `scripts/leak-check.sh` runs the suite and fails on a leaked `rb-*` temp entry or process.
 - Data-layer behaviour is checked against the real server, not only the fake: write the test once
   as `*_on_test_backend`, opening its store through `test_database()` (the fake by default, a
   throwaway database per test from `rb_db::testdb` when `RB_TEST_DATABASE_URL` is set). CI's
@@ -105,6 +109,7 @@ safe crates.
 
 - `crates/rb-core` — clock, idgen, random, retry, circuitbreaker, ratelimit, kv, eventbus, paginator, stats.
 - `crates/rb-tokens` — HS256 tokens.
+- `crates/rb-testkit` — test support (dev-dependency only): `TempDir`, `spawn_group`; `scripts/leak-check.sh` checks a run.
 - `crates/rb-tls` — rustls (ring) server/client configs, self-signed certs, key file permissions (`keyfile`: the `cfg`-gating example).
 - `crates/rb-server` — axum router (`api.rs`), capability table (`methods.rs`) and its MCP front (`mcp.rs`), serve loop (`serve.rs`), state/probes, traffic recorder, `UserStore`.
 - `crates/rb-db` — Postgres pool + TLS (`pg.rs`, feature `postgres`), golang-migrate-compatible migrations (`migrate.rs`, files in `sql/migrations`), `ValkeyCache` (`valkey.rs`, feature `valkey`). Features on `apps/rb`: `postgres`, `valkey`, `full`.

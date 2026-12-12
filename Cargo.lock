@@ -1566,6 +1566,7 @@ dependencies = [
  "rb-jobs",
  "rb-server",
  "rb-telemetry",
+ "rb-testkit",
  "rb-tls",
  "rb-tokens",
  "rb-tunnel",
@@ -1686,9 +1687,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "rb-testkit"
+version = "0.1.0"
+
+[[package]]
 name = "rb-tls"
 version = "0.1.0"
 dependencies = [
+ "rb-testkit",
  "rcgen",
  "rustls",
  "rustls-pki-types",

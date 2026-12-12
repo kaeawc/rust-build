@@ -1,0 +1,20 @@
+[package]
+name = "rb-testkit"
+description = "Test support that cleans up after itself: temp dirs removed on drop, child processes stopped as a group."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+publish.workspace = true
+
+[lib]
+doctest = false
+
+[lints]
+workspace = true
+
+# std only: a dev-dependency of every crate that spawns or writes to disk in tests.
+[dependencies]

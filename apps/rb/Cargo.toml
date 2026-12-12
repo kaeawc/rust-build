@@ -53,6 +53,8 @@ tokio.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
+# Temp dirs and child processes that clean up after a failing test (scripts/leak-check.sh).
+rb-testkit.workspace = true
 # The e2e suite mounts a stand-in fallback router (what `--features web` mounts).
 axum.workspace = true
 # The Store contract suite, run against PgStore in the integration job.

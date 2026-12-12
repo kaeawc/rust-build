@@ -191,15 +191,16 @@ async fn capability_table_is_listed_and_callable_over_http() {
 #[test]
 fn mcp_serves_the_capability_table_over_stdio() {
     use std::io::Write as _;
-    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_rb"))
-        .args(["mcp", "--log", "debug"])
-        .env_remove("DATABASE_URL")
-        .env_remove("VALKEY_URL")
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .expect("spawn rb mcp");
+    let mut child = rb_testkit::spawn_group(
+        std::process::Command::new(env!("CARGO_BIN_EXE_rb"))
+            .args(["mcp", "--log", "debug"])
+            .env_remove("DATABASE_URL")
+            .env_remove("VALKEY_URL")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped()),
+    )
+    .expect("spawn rb mcp");
     let input = [
         r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"e2e","version":"0"}}}"#,
         r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
@@ -207,7 +208,7 @@ fn mcp_serves_the_capability_table_over_stdio() {
         r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"users.create","arguments":{"name":"Hedy"}}}"#,
         r#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"users.list","arguments":{"pageSize":100}}}"#,
     ];
-    child.stdin.take().expect("stdin").write_all(format!("{}\n", input.join("\n")).as_bytes()).expect("write");
+    child.child().stdin.take().expect("stdin").write_all(format!("{}\n", input.join("\n")).as_bytes()).expect("write");
     let out = child.wait_with_output().expect("rb mcp exits at EOF");
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
 
@@ -359,16 +360,17 @@ fn walk_mcp(listed: &[&str], calls: &[(String, Call)]) -> Vec<Result<Value, (Str
         );
     }
     let input: String = lines.iter().map(|l| format!("{l}\n")).collect();
-    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_rb"))
-        .arg("mcp")
-        .env_remove("DATABASE_URL")
-        .env_remove("VALKEY_URL")
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .expect("spawn rb mcp");
-    child.stdin.take().expect("stdin").write_all(input.as_bytes()).expect("write");
+    let mut child = rb_testkit::spawn_group(
+        std::process::Command::new(env!("CARGO_BIN_EXE_rb"))
+            .arg("mcp")
+            .env_remove("DATABASE_URL")
+            .env_remove("VALKEY_URL")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped()),
+    )
+    .expect("spawn rb mcp");
+    child.child().stdin.take().expect("stdin").write_all(input.as_bytes()).expect("write");
     let out = child.wait_with_output().expect("rb mcp exits at EOF");
     assert!(out.status.success(), "rb mcp: {}", String::from_utf8_lossy(&out.stderr));
     let replies: Vec<Value> = String::from_utf8_lossy(&out.stdout).lines().filter_map(|l| serde_json::from_str(l).ok()).collect();
@@ -1453,11 +1455,8 @@ fn readme_cannot_link_a_missing_section() {
 // scripts/release/publish.sh and set-version.sh (crates.io publishing, README "Releases →
 // crates.io"), run against a throwaway workspace and a local sparse index: no network.
 #[cfg(unix)]
-fn scratch(name: &str) -> std::path::PathBuf {
-    let dir = std::env::temp_dir().join(format!("rb-e2e-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).expect("create scratch dir");
-    dir
+fn scratch(name: &str) -> rb_testkit::TempDir {
+    rb_testkit::TempDir::new(&format!("e2e-{name}")).expect("create scratch dir")
 }
 
 #[cfg(unix)]
@@ -1495,7 +1494,7 @@ fn publish_sh(ws: &std::path::Path, index: &std::path::Path, cmd: &str) -> (bool
 
 /// A workspace of `ab`, `abc` and `beta` at 0.2.0, plus `gamma`, which keeps `publish = false`.
 #[cfg(unix)]
-fn publish_workspace(name: &str) -> std::path::PathBuf {
+fn publish_workspace(name: &str) -> rb_testkit::TempDir {
     let ws = scratch(name);
     write(&ws.join("Cargo.toml"), "[workspace]\nresolver = \"3\"\nmembers = [\"ab\", \"abc\", \"beta\", \"gamma\"]\n");
     for krate in ["ab", "abc", "beta", "gamma"] {
@@ -1552,7 +1551,6 @@ fn publish_skips_crates_on_the_index_and_a_rerun_publishes_nothing() {
     assert!(calls.is_empty(), "a finished release published again: {calls}");
     let (ok, _, calls) = publish_sh(&ws, &index, "semver");
     assert!(ok && calls.is_empty());
-    let _ = std::fs::remove_dir_all(&ws);
 }
 
 #[test]
@@ -1574,7 +1572,6 @@ fn publish_api_checks_released_crates_as_a_minor_release_until_bumped() {
         calls, "semver-checks check-release -p ab --release-type minor\nsemver-checks check-release -p abc\n",
         "an unbumped crate is checked as a minor release, a bumped one as its bump"
     );
-    let _ = std::fs::remove_dir_all(&ws);
 }
 
 #[test]
@@ -1589,7 +1586,6 @@ fn publish_is_a_no_op_when_no_crate_opts_in() {
         assert!(ok, "{cmd} failed with nothing publishable");
         assert!(calls.is_empty(), "{cmd} ran cargo with nothing publishable: {calls}");
     }
-    let _ = std::fs::remove_dir_all(&ws);
 }
 
 #[test]
@@ -1604,7 +1600,6 @@ fn publish_stops_when_the_index_cannot_be_read() {
         assert!(!ok, "{cmd} succeeded without the index");
         assert!(calls.is_empty(), "{cmd} ran cargo without the index: {calls}");
     }
-    let _ = std::fs::remove_dir_all(&ws);
 }
 
 #[test]
@@ -1630,7 +1625,6 @@ fn set_version_rewrites_the_workspace_version_and_internal_pins() {
     assert!(desktop.contains("\nversion = \"1.2.3-rc.1\"\n"));
 
     assert_eq!(run("1.2").status.code(), Some(2), "a malformed version is refused");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// The repository itself: internal deps carry the exact pin set-version.sh rewrites.
@@ -1696,7 +1690,7 @@ const CHANGELOG: &str = "# Changelog\n\n## [Unreleased]\n\n### Fixed\n\n- the th
 /// A repository holding this checkout's Cargo.toml and desktop/Cargo.toml plus `changelog`, with
 /// one commit on `main`.
 #[cfg(unix)]
-fn release_repo(name: &str, changelog: &str) -> std::path::PathBuf {
+fn release_repo(name: &str, changelog: &str) -> rb_testkit::TempDir {
     let dir = scratch(name);
     write(&dir.join("Cargo.toml"), &repo_file("Cargo.toml"));
     write(&dir.join("desktop/Cargo.toml"), &repo_file("desktop/Cargo.toml"));
@@ -1737,7 +1731,6 @@ fn changelog_cut_moves_unreleased_entries_under_the_version() {
     let (code, _, err) = release_script(&dir, "changelog.sh", &["cut", "0.2.0", "2026-12-12"], &[]);
     assert_eq!(code, Some(1));
     assert!(err.contains("already has a [0.2.0]"), "{err}");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// apps/rb/Cargo.toml's `cargo binstall` templates name the archive package-cli.sh builds and the
@@ -1773,7 +1766,6 @@ fn binstall_metadata_names_the_packaged_archive() {
     let (code, _, err) = release_script(&dir, "check-binstall.sh", &["dist", "0.2.0"], &env);
     assert_eq!(code, Some(1));
     assert!(err.contains("rb-0.2.0-aarch64-apple-darwin.tar.gz, which is not in dist"), "{err}");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -1851,22 +1843,20 @@ fn version_decides_release_skip_or_dry_run() {
     let (code, _, err) = version(&[("EVENT", "workflow_dispatch")]);
     assert_eq!(code, Some(1));
     assert!(err.contains("desktop/Cargo.toml version 1.0.0"), "{err}");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// A repo (`release_repo`) pushed to a local bare origin, and stand-ins for cargo and gh that
-/// record their arguments (gh also keeps the PR body). Returns (repo, origin, env).
+/// record their arguments (gh also keeps the PR body) in `<origin>/calls`. Returns (repo, origin,
+/// env).
 #[cfg(unix)]
-fn release_pr_setup(name: &str, changelog: &str) -> (std::path::PathBuf, std::path::PathBuf, Vec<(String, String)>) {
+fn release_pr_setup(name: &str, changelog: &str) -> (rb_testkit::TempDir, rb_testkit::TempDir, Vec<(String, String)>) {
     use std::os::unix::fs::PermissionsExt;
     let dir = release_repo(name, changelog);
-    let origin = dir.with_extension("origin.git");
-    let _ = std::fs::remove_dir_all(&origin);
+    let origin = scratch(&format!("{name}-origin"));
     git(&dir, &["init", "-q", "--bare", origin.to_str().expect("utf-8 path")]);
     git(&dir, &["remote", "add", "origin", origin.to_str().expect("utf-8 path")]);
     git(&dir, &["push", "-q", "origin", "HEAD:refs/heads/main"]);
-    let calls = origin.with_extension("calls");
-    let _ = std::fs::remove_file(&calls);
+    let calls = origin.join("calls");
     let mut env = vec![("RELEASE_DATE".to_owned(), "2026-12-11".to_owned())];
     for (tool, body) in [
         ("cargo", format!("#!/bin/sh\necho \"cargo $*\" >> '{0}'\n", calls.display())),
@@ -1878,7 +1868,7 @@ fn release_pr_setup(name: &str, changelog: &str) -> (std::path::PathBuf, std::pa
             ),
         ),
     ] {
-        let fake = origin.with_extension(tool);
+        let fake = origin.join(format!("fake-{tool}"));
         write(&fake, &body);
         std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).expect("chmod fake");
         env.push((tool.to_uppercase(), fake.display().to_string()));
@@ -1906,7 +1896,7 @@ fn release_opens_a_pr_from_a_release_branch_and_never_tags() {
     assert_eq!(git(&origin, &["tag", "-l"]), "", "the release workflow makes the tag, not release.sh");
     assert_eq!(git(&dir, &["tag", "-l"]), "");
 
-    let calls = std::fs::read_to_string(origin.with_extension("calls")).expect("read calls");
+    let calls = std::fs::read_to_string(origin.join("calls")).expect("read calls");
     assert!(calls.contains("cargo update --workspace --offline\n"), "{calls}");
     assert!(
         calls.contains("gh pr create --base main --head release/v0.2.0 --title Release v0.2.0 --body-file ")
@@ -1921,14 +1911,12 @@ fn release_opens_a_pr_from_a_release_branch_and_never_tags() {
     let (code, _, err) = release_script(&dir, "release.sh", &["0.2.0"], &env);
     assert_eq!(code, Some(1));
     assert!(err.contains("already on origin"), "{err}");
-    let _ = std::fs::remove_dir_all(&dir);
-    let _ = std::fs::remove_dir_all(&origin);
 }
 
 #[test]
 #[cfg(unix)]
 fn release_refuses_a_dirty_tree_an_existing_tag_or_an_empty_changelog() {
-    let (dir, origin, env) = release_pr_setup("release-refuse", CHANGELOG);
+    let (dir, _origin, env) = release_pr_setup("release-refuse", CHANGELOG);
     let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
     let pushed = |dir: &std::path::Path| git(dir, &["ls-remote", "--heads", "origin", "release/*"]);
 
@@ -1949,17 +1937,13 @@ fn release_refuses_a_dirty_tree_an_existing_tag_or_an_empty_changelog() {
     let (code, _, _) = release_script(&dir, "release.sh", &["0.2"], &env);
     assert_eq!(code, Some(2), "a malformed version is refused");
     assert_eq!(pushed(&dir), "");
-    let _ = std::fs::remove_dir_all(&dir);
-    let _ = std::fs::remove_dir_all(&origin);
 
-    let (dir, origin, env) = release_pr_setup("release-empty", "# Changelog\n\n## [Unreleased]\n\n## [0.1.0] - 2026-01-01\n\n- first\n");
+    let (dir, _origin, env) = release_pr_setup("release-empty", "# Changelog\n\n## [Unreleased]\n\n## [0.1.0] - 2026-01-01\n\n- first\n");
     let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
     let (code, _, err) = release_script(&dir, "release.sh", &["0.2.0"], &env);
     assert_eq!(code, Some(1));
     assert!(err.contains("nothing under"), "{err}");
     assert_eq!(pushed(&dir), "", "nothing is pushed for an empty release");
-    let _ = std::fs::remove_dir_all(&dir);
-    let _ = std::fs::remove_dir_all(&origin);
 }
 
 #[test]
@@ -1975,5 +1959,38 @@ fn notes_cover_an_untagged_commit() {
     assert_eq!(code, Some(0), "{err}");
     assert!(out.starts_with("### Fixed\n\n- the thing\n\n## Changes since v0.1.0\n\n- fix the thing ("), "{out}");
     assert!(out.contains("https://github.com/o/r/releases/download/v0.2.0/"));
-    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// scripts/leak-check.sh (AGENTS.md "Tests leave nothing behind"): it passes a clean command, and
+// fails one that leaves a temp dir or a process behind. TMPDIR points at a guard, so the dirs it
+// plants never reach the real temp dir.
+#[cfg(target_os = "linux")]
+fn leak_check(tmp: &std::path::Path, script: &str) -> (Option<i32>, String) {
+    let out = std::process::Command::new(repo_root().join("scripts/leak-check.sh"))
+        .args(["sh", "-c", script])
+        .env("TMPDIR", tmp)
+        .stdin(std::process::Stdio::null())
+        .output()
+        .expect("run leak-check.sh");
+    (out.status.code(), String::from_utf8_lossy(&out.stderr).into_owned())
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn leak_check_fails_a_run_that_leaves_a_dir_or_a_process() {
+    let tmp = scratch("leak-check");
+    let (code, err) = leak_check(&tmp, "mkdir \"$TMPDIR/rb-made-and-removed\"; rmdir \"$TMPDIR/rb-made-and-removed\"");
+    assert_eq!(code, Some(0), "{err}");
+
+    let (code, err) = leak_check(&tmp, "exit 7");
+    assert_eq!(code, Some(7), "the command's own failure wins: {err}");
+
+    let (code, err) = leak_check(&tmp, "mkdir \"$TMPDIR/rb-left-behind\" \"$TMPDIR/other\"");
+    assert_eq!(code, Some(3), "{err}");
+    assert!(err.contains("rb-left-behind") && !err.contains("other"), "only `rb-` entries count: {err}");
+
+    // The simee bug: a shell stopped by pid orphans its child. The leaked `sleep` is listed and killed.
+    let (code, err) = leak_check(&tmp, "sleep 600 >/dev/null 2>&1 & exit 0");
+    assert_eq!(code, Some(3), "{err}");
+    assert!(err.contains("sleep 600"), "{err}");
 }

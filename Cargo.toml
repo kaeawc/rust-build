@@ -33,6 +33,7 @@ rb-telemetry = { path = "crates/rb-telemetry", version = "=0.1.0" }
 rb-db = { path = "crates/rb-db", version = "=0.1.0" }
 rb-jobs = { path = "crates/rb-jobs", version = "=0.1.0" }
 rb-web = { path = "crates/rb-web", version = "=0.1.0" }
+rb-testkit = { path = "crates/rb-testkit", version = "=0.1.0" }
 
 anyhow = "1"
 axum = { version = "0.8", default-features = false, features = ["http1", "http2", "json", "query", "tokio", "ws", "matched-path"] }
