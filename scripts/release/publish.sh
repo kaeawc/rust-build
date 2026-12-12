@@ -117,6 +117,21 @@ released() {
   done <<<"$crates"
 }
 
+# Prints --allow-dirty when the git tree is clean. A file a crate lists in `include` but git
+# ignores (rb-web's dist/, the release's copy of web/dist) is generated, and cargo counts it as an
+# uncommitted change, so check the tree here instead: anything modified or untracked still stops
+# the run. Outside a git work tree, prints nothing and cargo decides.
+dirty_flag() {
+  git rev-parse --is-inside-work-tree >/dev/null 2>&1 || return 0
+  local changes
+  changes=$(git status --porcelain --untracked-files=all)
+  if [[ -n "$changes" ]]; then
+    printf 'uncommitted changes; commit or remove them first:\n%s\n' "$changes" >&2
+    return 1
+  fi
+  echo --allow-dirty
+}
+
 # -p a -p b ... from the first column of $1 (tab-separated lines). Capture the list in a variable
 # first: a failure inside <(...) would be ignored, and an index error must stop the run.
 pkg_args() {
@@ -138,7 +153,8 @@ case "$cmd" in
     crates=$(list)
     mapfile -t args < <(pkg_args "$crates")
     if ((${#args[@]} == 0)); then echo "no publishable crates; nothing to package"; exit 0; fi
-    "$cargo" package --locked "${args[@]}"
+    flag=$(dirty_flag)
+    "$cargo" package --locked ${flag:+"$flag"} "${args[@]}"
     ;;
   semver)
     # A crate's first release has no baseline to compare against, so it is skipped.
@@ -171,7 +187,8 @@ case "$cmd" in
     todo=$(pending)
     mapfile -t args < <(pkg_args "$todo")
     if ((${#args[@]} == 0)); then echo "nothing to publish: every publishable crate is on the index"; exit 0; fi
-    "$cargo" publish --locked "${args[@]}"
+    flag=$(dirty_flag)
+    "$cargo" publish --locked ${flag:+"$flag"} "${args[@]}"
     ;;
   *)
     echo "unknown command: $cmd (list|pending|package|semver|released|api|publish)" >&2

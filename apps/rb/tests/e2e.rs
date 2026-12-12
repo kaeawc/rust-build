@@ -1247,6 +1247,39 @@ fn publish_stops_when_the_index_cannot_be_read() {
     let _ = std::fs::remove_dir_all(&ws);
 }
 
+/// In a git tree, publish.sh lets cargo package files that git ignores but a crate `include`s
+/// (rb-web's dist/, copied in by the release) only when nothing tracked or untracked is changed.
+#[test]
+#[cfg(unix)]
+fn publish_packages_ignored_generated_files_only_from_a_clean_tree() {
+    let ws = publish_workspace("publish-git");
+    let index = ws.join("index");
+    std::fs::create_dir_all(&index).expect("create index");
+    write(&ws.join(".gitignore"), "/index/\n/calls\n/fake-cargo\n/target/\n/Cargo.lock\n/ab/dist/\n");
+    git(&ws, &["init", "-q", "-b", "main"]);
+    git(&ws, &["add", "-A"]);
+    git(&ws, &["commit", "-q", "-m", "init"]);
+    write(&ws.join("ab/dist/index.html"), "<!doctype html>");
+
+    for (cmd, verb) in [("package", "package"), ("publish", "publish")] {
+        let (ok, _, calls) = publish_sh(&ws, &index, cmd);
+        assert!(ok, "{cmd} failed on a clean tree");
+        assert_eq!(calls, format!("{verb} --locked --allow-dirty -p ab -p abc -p beta\n"));
+    }
+
+    write(&ws.join("beta/src/lib.rs"), "pub fn changed() {}\n");
+    for cmd in ["package", "publish"] {
+        let (ok, _, calls) = publish_sh(&ws, &index, cmd);
+        assert!(!ok, "{cmd} went ahead with a modified tracked file");
+        assert!(calls.is_empty(), "{cmd} ran cargo on a dirty tree: {calls}");
+    }
+    git(&ws, &["checkout", "-q", "--", "beta/src/lib.rs"]);
+    write(&ws.join("beta/src/new.rs"), "");
+    let (ok, _, calls) = publish_sh(&ws, &index, "publish");
+    assert!(!ok && calls.is_empty(), "publish went ahead with an untracked file: {calls}");
+    let _ = std::fs::remove_dir_all(&ws);
+}
+
 #[test]
 #[cfg(unix)]
 fn set_version_rewrites_the_workspace_version_and_internal_pins() {
@@ -1283,6 +1316,97 @@ fn internal_dependencies_are_pinned_to_the_workspace_version() {
     assert!(!pins.is_empty());
     for pin in pins {
         assert!(pin.contains(&format!("version = \"={version}\"")), "{pin}: pin it with version = \"={version}\"");
+    }
+}
+
+/// Every `include_str!`/`include_bytes!` path stays inside its crate: crates.io gets only the
+/// crate directory, so a path out of it breaks the packaged build.
+#[test]
+fn embedded_files_live_inside_their_crate() {
+    let root = repo_root();
+    let mut files = Vec::new();
+    let mut dirs = vec![root.join("crates"), root.join("apps")];
+    while let Some(dir) = dirs.pop() {
+        for entry in std::fs::read_dir(&dir).expect("read dir").flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                dirs.push(path);
+            } else if path.extension().is_some_and(|e| e == "rs") {
+                files.push(path);
+            }
+        }
+    }
+    let mut checked = 0;
+    for file in files {
+        let text = std::fs::read_to_string(&file).expect("read source");
+        let krate = file.ancestors().find(|d| d.join("Cargo.toml").is_file()).expect("file in a crate");
+        let chunks = ["include_str!(", "include_bytes!("].into_iter().flat_map(|m| text.split(m).skip(1));
+        for chunk in chunks {
+            // The first string literal: the path, or the leading part of a concat!.
+            let Some(lit) = chunk.split('"').nth(1) else { continue };
+            if !lit.starts_with("..") {
+                continue;
+            }
+            let mut resolved = file.parent().expect("parent").to_path_buf();
+            for part in lit.split('/') {
+                match part {
+                    ".." => {
+                        resolved.pop();
+                    }
+                    "" | "." => {}
+                    p => resolved.push(p),
+                }
+            }
+            assert!(resolved.starts_with(krate), "{}: {lit:?} reads outside {}", file.display(), krate.display());
+            checked += 1;
+        }
+    }
+    assert!(checked > 0, "found no relative include paths; did the scan break?");
+}
+
+/// rb-db packages its migrations, and `sql/migrations` (the golang-migrate path) is the same set.
+#[test]
+fn rb_db_packages_its_migrations() {
+    let root = repo_root();
+    let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+    let out = std::process::Command::new(cargo)
+        .args(["package", "--list", "--allow-dirty", "--offline", "-p", "rb-db"])
+        .current_dir(&root)
+        .output()
+        .expect("run cargo package --list");
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let listed = String::from_utf8_lossy(&out.stdout);
+    let mut on_disk: Vec<String> = std::fs::read_dir(root.join("sql/migrations"))
+        .expect("sql/migrations")
+        .filter_map(|e| e.ok()?.file_name().into_string().ok())
+        .collect();
+    on_disk.sort();
+    assert!(!on_disk.is_empty());
+    for name in on_disk {
+        assert!(listed.lines().any(|l| l == format!("migrations/{name}")), "rb-db's package lacks migrations/{name}:\n{listed}");
+    }
+}
+
+/// rb-web's packaged UI: the release copies web/dist into the crate's gitignored dist/, which
+/// `include` packages, in both jobs that package or publish crates.
+#[test]
+fn rb_web_packages_the_release_copy_of_the_ui() {
+    let manifest = repo_file("crates/rb-web/Cargo.toml");
+    let include = manifest.lines().find(|l| l.starts_with("include = ")).expect("rb-web sets include");
+    for needed in ["\"src/**\"", "\"build.rs\"", "\"dist/**\"", "\"README.md\"", "\"LICENSE\""] {
+        assert!(include.contains(needed), "rb-web include lacks {needed}: {include}");
+    }
+    assert!(repo_file("crates/rb-web/build.rs").contains("manifest.join(\"dist\")"), "build.rs reads the crate's dist/");
+    let ignored = std::process::Command::new("git")
+        .args(["check-ignore", "-q", "crates/rb-web/dist/index.html"])
+        .current_dir(repo_root())
+        .status()
+        .expect("run git check-ignore");
+    assert!(ignored.success(), "crates/rb-web/dist must be gitignored");
+    let release = repo_file(".github/workflows/release.yml");
+    for job in ["\n  crates:\n", "\n  crates-io:\n"] {
+        let body = release.split(job).nth(1).and_then(|r| r.split("\n  # ").next()).expect("job in release.yml");
+        assert!(body.contains("name: web-dist\n          path: crates/rb-web/dist"), "{job:?} doesn't copy web-dist into rb-web");
     }
 }
 

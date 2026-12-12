@@ -17,6 +17,9 @@ release's heading.
   writes `report.json` and `report.md` to `target/tmp/table-walk/<commit>/`.
 - CI `semver` job: once a crate is on crates.io, a PR that breaks its public API fails
   (`cargo semver-checks`). Label the PR `breaking-change` for an intended break.
+- `rb-db` and `rb-web` can be published to crates.io. The migrations now live in
+  `crates/rb-db/migrations` (`sql/migrations` links there), and the release copies the built web
+  UI into `rb-web` before packaging it, so the published crate serves the UI.
 
 ### Changed
 
