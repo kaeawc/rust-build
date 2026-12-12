@@ -123,28 +123,5 @@ the same host. Load average was 1.1–1.7. See [CLI cold start](development.md#c
 
 ## Not yet measured
 
-Claims here have no number until a row above backs them.
-
-- **A quiet machine.** Every timing above comes from a shared VM or CI. B1–B3 and R1–R3 on a
-  developer laptop, with nothing else running, are still to do.
-- **What each build choice buys.** The desktop workspace split, `ring` instead of aws-lc, one
-  version per crate, minimal features, the `dev` profile's debuginfo settings, the linkers,
-  doctests off and the single `e2e` binary each have a "why" in the README but no before/after
-  row.
-- **sccache across worktrees.** No cold-vs-shared measurement yet.
-- **The desktop test build per worktree.** `cd desktop && cargo test --no-run` doesn't link on
-  `cloud-4` (no `libxkbcommon`), so `desktop/target/` after tests has no row beside S5.
-- **Against golang-build.** No row compares `rb loadgen` with golang-build's `cmd/loadgen` on the
-  same host.
-- **Library hot paths.** `rb-core`'s rate limiter, kv store, id generators and stats have no
-  microbenchmarks.
-- **The tunnel.** No throughput or latency row for raw or multiplexed mode.
-- **The one-second path end to end.** Webhook delivery from a push to a receiver, and the time to
-  post a check run, have no row: K4 only reads. Until they do, the research doc gives no
-  push-to-green number for the webhook option.
-- **The cranelift backend** for test builds: needs a nightly toolchain; not tried.
-- **The wild linker**, **sccache across CI runners**, **an `ssh-keygen -Y verify` attestation**
-  (not installed on `cloud-4b`), **nextest archives sharded across runners**, and **a split
-  `rb` app crate**: no row yet.
-- **The local CI rows on a quiet machine**: L1–L13 come from a shared VM.
-
+Claims with no number yet are listed in [benchmarks-pending.md](benchmarks-pending.md), a file of
+independent bullets that merges without conflicts.

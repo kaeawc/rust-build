@@ -1,16 +1,14 @@
 # Changelog
 
 User-visible changes, in the [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) format.
-Add entries under `## [Unreleased]`; `scripts/release/release.sh X.Y.Z` moves them under the
-release's heading.
+Don't edit this file: add a fragment in [changelog.d/](changelog.d/README.md).
+`scripts/release/release.sh X.Y.Z` folds the fragments and anything still under `## [Unreleased]`
+into the release's heading.
 
 ## [Unreleased]
 
 ### Added
 
-- `scripts/cli-start.sh` times `rb` start-up against the process floor, and
-  [docs/development.md](docs/development.md#cli-cold-start) says how to tell whether clap's
-  command tree is worth a fast path. Today it isn't ([P1–P4](docs/benchmarks.md#cli-start-up)).
 - Property and model tests with tear (`tear-pbt`): tunnel path codec, pagination cursors and page
   walks, allowlist rules against a reference, retry delays, token tampering, and models of the
   circuit breaker and rate limiter under a fake clock. PR CI runs them at a fixed seed; a nightly

@@ -86,7 +86,9 @@ pub struct RunnerConfig {
     pub retry: Policy,
     /// Wake up to look for work at least this often (notifications usually come sooner).
     pub poll_interval: Duration,
-    /// Jobs running longer than this are assumed dead and made runnable again.
+    /// Jobs running longer than this are assumed dead and made runnable again, or discarded on their
+    /// last attempt. Set it above the longest handler: there is no heartbeat, so a slower job is
+    /// treated as dead (run twice, or discarded while it still runs).
     pub rescue_after: Duration,
     /// Finished jobs are deleted after this long.
     pub retain_finished: Duration,
