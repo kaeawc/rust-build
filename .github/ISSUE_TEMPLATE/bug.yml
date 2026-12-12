@@ -37,3 +37,10 @@ body:
       description: Output, error and logs (`RUST_LOG=debug` helps).
     validations:
       required: true
+  - type: textarea
+    id: done
+    attributes:
+      label: Done when
+      description: What can be checked to say it's fixed (a command and its right output, a test). Optional.
+    validations:
+      required: false

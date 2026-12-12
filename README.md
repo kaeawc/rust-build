@@ -8,6 +8,9 @@ edit → check → test loop, locally and in CI. After a one-line edit, `cargo c
 ([B3](docs/benchmarks.md#build-loop)) on a 4-vCPU cloud VM. Every number in this README comes
 from a dated row in [docs/benchmarks.md](docs/benchmarks.md).
 
+It is also a template: [docs/template.md](docs/template.md) renames it to your project in one
+command (`scripts/template/init.py`) and lists the settings, secrets and parts to delete.
+
 ## Layout
 
 | Path | What |
@@ -16,7 +19,7 @@ from a dated row in [docs/benchmarks.md](docs/benchmarks.md).
 | `crates/rb-tokens` | HS256 JWT-compatible tokens on `ring` (alg pinned, exp/nbf with leeway, clock-injected). |
 | `crates/rb-tls` | rustls configs on the `ring` provider: server (optional mTLS), client (webpki roots / custom CA / insecure), self-signed dev certs. |
 | `crates/rb-server` | axum app + hyper-util serve loop: HTTP/1.1 and HTTP/2 (ALPN under TLS, h2c in plaintext), WebSockets (incl. RFC 8441 over h2), request ids, traffic stats, health/readiness probes, graceful drain. |
-| `crates/rb-db` | Storage backends behind features: Postgres (`postgres`: tokio-postgres + deadpool, TLS through rustls/ring) with golang-migrate-compatible migrations from `sql/migrations`, and a Valkey cache (`valkey`). |
+| `crates/rb-db` | Storage backends behind features: Postgres (`postgres`: tokio-postgres + deadpool, TLS through rustls/ring) with golang-migrate-compatible migrations from `crates/rb-db/migrations`, and a Valkey cache (`valkey`). |
 | `crates/rb-jobs` | Background jobs (River's shape): retries with backoff, scheduling, priority, uniqueness, periodic jobs, rescue, graceful drain. Postgres (`FOR UPDATE SKIP LOCKED` claims, `LISTEN/NOTIFY` wakeups, transactional enqueue) or in-memory. |
 | `crates/rb-client` | Pooled HTTP/1.1 + HTTP/2 client whose connector does TCP + rustls itself, WebSocket client (`ws://`/`wss://`), load-generation engine with live snapshots. |
 | `crates/rb-tunnel` | stunnel-style TLS tunnel: server terminates TLS → TCP upstream; client accepts TCP → TLS to the server. HTTP/2 multiplexing (one TLS connection, an extended-CONNECT stream per TCP connection) with fallback to 1:1, per-stream targets checked against an allowlist, SNI routing, idle timeouts/keepalives, mTLS in every mode, `rb_tunnel_*` metrics. |
@@ -337,9 +340,10 @@ The design is in `docs/research/release-pipeline.md`.
 
 **One-time setup before the first release:**
 
-1. Settings → Environments → New environment `release`. Add deployment rules: branch `main` and
-   tags `v*`. Optionally add yourself as a required reviewer for a last check before anything goes
-   public.
+1. `scripts/release/setup-github.sh` creates the `release` and `crates-io` environments, each
+   deployable only from branch `main` and tags `v*` (or Settings → Environments by hand).
+   Optionally add yourself as a required reviewer on `release` for a last check before anything
+   goes public.
 2. In that environment, add the secret **`HOMEBREW_TAP_TOKEN`**: a fine-grained personal access
    token for `kaeawc/homebrew-tap` with **Contents: Read and write**. It is the only secret.
    GHCR, the release and the attestations use the workflow's `GITHUB_TOKEN`. Without the secret,
@@ -377,18 +381,29 @@ What a crate needs before it can opt in:
 
 - Every internal crate it depends on is publishable too (crates.io needs them all).
 - No git dependencies (crates.io rejects them).
-- Nothing read from outside the crate directory: `rb-db` (`sql/migrations`) and `rb-web`
-  (`web/dist`) can't be published as they are. Tests that read outside it go in `exclude`, as
-  `apps/rb` does with `tests/`.
+- Nothing embedded from outside the crate directory (`rb-db` keeps its migrations in
+  `crates/rb-db/migrations` for this; an e2e test fails on an `include_str!` that climbs out).
+  Tests that read outside it go in `exclude`, as `apps/rb` does with `tests/`. `rb-web` embeds
+  `web/dist` in a checkout; for the packaged crate the release copies the built UI into the
+  crate's gitignored `dist/`, which its `include` packages, so a published `rb-web` serves the UI.
+  cargo counts that copy as uncommitted, so `publish.sh` passes `--allow-dirty` only after
+  checking that git shows no modified or untracked file.
 
-**One-time setup, before the first release that publishes a crate:**
+**First release, in this order** (before the first release that publishes a crate). Trusted
+publishing can't create a crate, so a crate crates.io has never seen would fail the release's last
+job; the `verify` job checks for that first (`scripts/release/preflight.sh`): an error on a
+release, a warning on the release PR's dry run.
 
-1. Settings → Environments → New environment `crates-io`, deployment rules: branch `main` and
-   tags `v*`.
-2. Publish each crate's first version by hand (`cargo publish -p <crate>`): crates.io sets up a
-   trusted publisher only for a crate that exists.
-3. On crates.io, for each crate: Settings → Trusted Publishing → add GitHub with this repository,
-   workflow `release.yml`, environment `crates-io`.
+1. Environments: `scripts/release/setup-github.sh` (creates `crates-io` with its rules).
+2. First publish with a token: a crates.io API token with the `publish-new` scope, given with
+   `cargo login < token-file` (pasted into `cargo login`, it stays in the scrollback) or
+   `CARGO_REGISTRY_TOKEN`. Then `scripts/release/first-publish.sh` publishes the crates crates.io
+   has never seen. crates.io allows 5 new crates at once, then about one every 10 minutes: for
+   more than 5, rerun it at the time the 429 names (published crates are skipped).
+3. Trusted publishers: `first-publish.sh` ends by printing each crate's page and the values
+   (this repository, workflow `release.yml`, environment `crates-io`).
+4. Revoke the token.
+5. Merge the release PR, only now: merging earlier races the bootstrap.
 
 ## Repository security
 
