@@ -17,11 +17,18 @@ release's heading.
   `rb mcp` and `rb call`, and judged against `apps/rb/tests/table-walk/baseline.json`. A new
   method that needs parameters and has no entry in `fixtures.json` fails it as a gap. Each run
   writes `report.json` and `report.md` to `target/tmp/table-walk/<commit>/`.
+- Background jobs metrics: with `rb serve --jobs`, `/metrics` reports jobs enqueued, completed,
+  failed and discarded by kind, run time by kind, and jobs by state.
+- The Postgres job store is tested against the same contract as the in-memory one (concurrent
+  claims, uniqueness, retries, rescue, periodic jobs, LISTEN wakeups, transactional enqueue) in
+  the CI `integration` job.
 - CI `semver` job: once a crate is on crates.io, a PR that breaks its public API fails
   (`cargo semver-checks`). Label the PR `breaking-change` for an intended break.
 
 ### Changed
 
+- Jobs still running when the shutdown grace period ends are put back as available with that
+  attempt refunded, instead of staying `running` until the hourly rescue.
 - The desktop app reads the traffic table through the capability table
   (`POST /api/call/admin.traffic`) instead of its own REST route.
 - `rb cert` on Windows now prints a warning that it could not restrict access to `key.pem`, where

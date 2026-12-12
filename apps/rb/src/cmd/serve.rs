@@ -38,7 +38,9 @@ pub async fn run(a: Args) -> anyhow::Result<()> {
     let (cache, job_store) = tokio::try_join!(crate::backend::cache(&a.db), async {
         if a.jobs { crate::backend::job_store(&a.db, clock.clone()).await.map(Some) } else { Ok(None) }
     })?;
-    let jobs = job_store.clone().map(|s| rb_jobs::Client::new(s, clock.clone()));
+    let metrics = Arc::new(rb_telemetry::metrics::Metrics::new("rb", env!("CARGO_PKG_VERSION")));
+    let job_metrics = job_store.as_ref().map(|_| metrics.with_registry(rb_jobs::JobMetrics::register));
+    let jobs = job_store.clone().zip(job_metrics.clone()).map(|(s, m)| rb_jobs::Client::new(s, clock.clone()).with_metrics(m));
 
     let state = rb_server::AppState::new(rb_server::Config {
         token_secret: a.token_secret.into_bytes(),
@@ -46,6 +48,7 @@ pub async fn run(a: Args) -> anyhow::Result<()> {
         cache,
         clock: clock.clone(),
         jobs,
+        metrics,
         ..Default::default()
     });
     #[cfg(feature = "web")]
@@ -71,7 +74,8 @@ pub async fn run(a: Args) -> anyhow::Result<()> {
             let _ = rx.wait_for(|s| *s).await;
         }
     };
-    let worker = job_store.map(|store| tokio::spawn(super::jobs::runner(store, clock.clone()).run(stopped())));
+    let worker =
+        job_store.zip(job_metrics).map(|(store, m)| tokio::spawn(super::jobs::runner(store, clock.clone()).metrics(m).run(stopped())));
 
     let shutdown = {
         let state = state.clone();

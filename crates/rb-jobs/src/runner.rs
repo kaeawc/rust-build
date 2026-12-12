@@ -1,6 +1,6 @@
 //! Executes jobs from a [`Store`](crate::Store).
 
-use crate::{JobArgs, NewJob, RawJob, Store};
+use crate::{JobArgs, JobMetrics, NewJob, RawJob, Store};
 use rb_core::cache::BoxFut;
 use rb_core::clock::SharedClock;
 use rb_core::retry::Policy;
@@ -122,11 +122,18 @@ pub struct Runner {
     cfg: RunnerConfig,
     workers: HashMap<&'static str, Worker>,
     periodic: Vec<Periodic>,
+    metrics: Option<JobMetrics>,
 }
 
 impl Runner {
     pub fn new(store: Arc<dyn Store>, clock: SharedClock, cfg: RunnerConfig) -> Self {
-        Runner { store, clock, cfg, workers: HashMap::new(), periodic: Vec::new() }
+        Runner { store, clock, cfg, workers: HashMap::new(), periodic: Vec::new(), metrics: None }
+    }
+
+    /// Records outcomes, run time and queue depth in `metrics`.
+    pub fn metrics(mut self, metrics: JobMetrics) -> Self {
+        self.metrics = Some(metrics);
+        self
     }
 
     pub fn worker(mut self, (kind, worker): (&'static str, Worker)) -> Self {
@@ -140,7 +147,8 @@ impl Runner {
     }
 
     /// Runs until `shutdown` resolves, then stops fetching and drains in-flight jobs for up to
-    /// `shutdown_grace`.
+    /// `shutdown_grace`. Jobs still running after that are cancelled and put back as `available`
+    /// with the attempt they were on refunded, so another worker picks them up straight away.
     pub async fn run(self, shutdown: impl Future<Output = ()>) {
         let this = Arc::new(self);
         let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
@@ -163,6 +171,8 @@ impl Runner {
         let permits = Arc::new(Semaphore::new(limit.max(1)));
         let mut wake = self.store.wakeups();
         let mut running = JoinSet::new();
+        // In-flight jobs by task, so the ones cancelled at shutdown can be put back.
+        let mut inflight: HashMap<tokio::task::Id, RawJob> = HashMap::new();
         loop {
             if *stop.borrow() {
                 break;
@@ -175,10 +185,14 @@ impl Runner {
                         for job in jobs {
                             let Ok(permit) = permits.clone().try_acquire_owned() else { break };
                             let this = self.clone();
-                            running.spawn(async move {
-                                this.execute(job).await;
-                                drop(permit);
+                            let handle = running.spawn({
+                                let job = job.clone();
+                                async move {
+                                    this.execute(job).await;
+                                    drop(permit);
+                                }
                             });
+                            inflight.insert(handle.id(), job);
                         }
                         if fetched == free {
                             // Likely more waiting: go again without sleeping.
@@ -191,26 +205,61 @@ impl Runner {
             tokio::select! {
                 _ = stop.changed() => {}
                 _ = wake.changed() => {}
-                Some(_) = running.join_next(), if !running.is_empty() => {}
+                Some(done) = running.join_next_with_id(), if !running.is_empty() => {
+                    inflight.remove(&task_id(&done));
+                }
                 () = tokio::time::sleep(self.cfg.poll_interval) => {}
             }
         }
-        let drained = tokio::time::timeout(self.cfg.shutdown_grace, async { while running.join_next().await.is_some() {} }).await;
+        let drained = tokio::time::timeout(self.cfg.shutdown_grace, async {
+            while let Some(done) = running.join_next_with_id().await {
+                inflight.remove(&task_id(&done));
+            }
+        })
+        .await;
         if drained.is_err() {
-            tracing::warn!(queue, remaining = running.len(), "jobs: grace period over; abandoning in-flight jobs (they will be rescued)");
+            tracing::warn!(queue, remaining = running.len(), "jobs: grace period over; cancelling in-flight jobs and putting them back");
             running.abort_all();
+            while let Some(done) = running.join_next_with_id().await {
+                let Some(job) = inflight.remove(&task_id(&done)) else { continue };
+                if done.is_err() {
+                    self.release(&job).await;
+                }
+            }
+        }
+    }
+
+    /// Puts a cancelled job back: `available` now, with `attempt - 1` (a zero snooze). A job
+    /// that already finished is left alone, since every store update checks `state = 'running'`.
+    async fn release(&self, job: &RawJob) {
+        match self.store.snooze(job, Duration::ZERO).await {
+            Ok(()) => tracing::info!(id = job.id, kind = %job.kind, "jobs: cancelled at shutdown; made available again"),
+            Err(e) => tracing::warn!(id = job.id, error = %e, "jobs: putting a cancelled job back failed (rescue will retry it)"),
         }
     }
 
     async fn execute(&self, job: RawJob) {
         let span = tracing::info_span!("job", kind = %job.kind, queue = %job.queue, id = job.id, attempt = job.attempt);
         let _enter = span.enter();
+        let last_attempt = job.attempt >= job.max_attempts;
         let Some(worker) = self.workers.get(job.kind.as_str()).cloned() else {
             let _ = self.store.fail(&job, &format!("no worker registered for kind {:?}", job.kind), self.backoff(job.attempt)).await;
+            if let Some(m) = &self.metrics {
+                m.failed("unregistered", last_attempt);
+            }
             return;
         };
         drop(_enter);
+        let started = self.clock.now();
         let result = tokio::time::timeout(worker.timeout, (worker.handler)(job.clone())).await;
+        if let Some(m) = &self.metrics {
+            m.ran(&job.kind, self.clock.now().saturating_duration_since(started));
+            match &result {
+                Ok(Ok(Outcome::Complete)) => m.completed(&job.kind),
+                Ok(Ok(Outcome::Snooze(_))) => {}
+                Ok(Err(_)) | Err(_) => m.failed(&job.kind, last_attempt),
+            }
+        }
         let outcome = match result {
             Ok(Ok(Outcome::Complete)) => self.store.complete(&job).await,
             Ok(Ok(Outcome::Snooze(d))) => self.store.snooze(&job, d).await,
@@ -239,8 +288,15 @@ impl Runner {
                 match self.store.tick_periodic(p.name, now + p.every).await {
                     Ok(true) => match (p.make)(now) {
                         Ok(job) => {
-                            if let Err(e) = self.store.insert(job).await {
-                                tracing::warn!(name = p.name, error = %e, "jobs: periodic insert failed");
+                            let kind = job.kind.clone();
+                            match self.store.insert(job).await {
+                                Ok(Some(_)) => {
+                                    if let Some(m) = &self.metrics {
+                                        m.enqueued(&kind);
+                                    }
+                                }
+                                Ok(None) => {}
+                                Err(e) => tracing::warn!(name = p.name, error = %e, "jobs: periodic insert failed"),
                             }
                         }
                         Err(e) => tracing::warn!(name = p.name, error = %e, "jobs: periodic args failed"),
@@ -257,11 +313,24 @@ impl Runner {
             if let Err(e) = self.store.clean(self.cfg.retain_finished).await {
                 tracing::warn!(error = %e, "jobs: clean failed");
             }
+            if let Some(m) = &self.metrics {
+                match self.store.counts().await {
+                    Ok(c) => m.set_depth(&c),
+                    Err(e) => tracing::warn!(error = %e, "jobs: counting for metrics failed"),
+                }
+            }
             tokio::select! {
                 _ = stop.changed() => break,
                 () = tokio::time::sleep(self.cfg.poll_interval) => {}
             }
         }
+    }
+}
+
+fn task_id<T>(done: &Result<(tokio::task::Id, T), tokio::task::JoinError>) -> tokio::task::Id {
+    match done {
+        Ok((id, _)) => *id,
+        Err(e) => e.id(),
     }
 }
 
@@ -283,7 +352,9 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn runs_retries_and_periodic_then_drains() {
         let store: Arc<dyn Store> = Arc::new(MemStore::new(Arc::new(System)));
-        let client = Client::new(store.clone(), Arc::new(System));
+        let mut registry = prometheus_client::registry::Registry::with_prefix("rb");
+        let metrics = JobMetrics::register(&mut registry);
+        let client = Client::new(store.clone(), Arc::new(System)).with_metrics(metrics.clone());
         let pings = Arc::new(AtomicU32::new(0));
         let attempts = Arc::new(AtomicU32::new(0));
         let (p, a) = (pings.clone(), attempts.clone());
@@ -298,6 +369,7 @@ mod tests {
             ..RunnerConfig::default()
         };
         let runner = Runner::new(store.clone(), Arc::new(System), cfg)
+            .metrics(metrics)
             .worker(Worker::new(move |args: PingArgs| {
                 let p = p.clone();
                 async move {
@@ -340,5 +412,52 @@ mod tests {
         assert_eq!(attempts.load(Ordering::SeqCst), 3, "two failures then success");
         let _ = stop_tx.send(());
         tokio::time::timeout(Duration::from_secs(5), run).await.expect("drains").expect("joins");
+
+        let mut out = String::new();
+        prometheus_client::encoding::text::encode(&mut out, &registry).expect("encode");
+        for want in [
+            r#"rb_jobs_enqueued_total{kind="ping"} 3"#,
+            r#"rb_jobs_enqueued_total{kind="flaky"} 1"#,
+            r#"rb_jobs_completed_total{kind="ping"} 3"#,
+            r#"rb_jobs_completed_total{kind="flaky"} 1"#,
+            r#"rb_jobs_failed_total{kind="flaky"} 2"#,
+            r#"rb_jobs_run_duration_seconds_count{kind="flaky"} 3"#,
+        ] {
+            assert!(out.contains(want), "missing {want} in:\n{out}");
+        }
+        assert!(!out.contains("rb_jobs_discarded_total{"), "nothing discarded:\n{out}");
+    }
+
+    #[derive(serde::Serialize, serde::Deserialize)]
+    struct Hang;
+    impl JobArgs for Hang {
+        const KIND: &'static str = "hang";
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn shutdown_puts_cancelled_jobs_back_with_the_attempt_refunded() {
+        let store: Arc<dyn Store> = Arc::new(MemStore::new(Arc::new(System)));
+        let client = Client::new(store.clone(), Arc::new(System));
+        let (started_tx, started_rx) = tokio::sync::mpsc::unbounded_channel::<()>();
+        let cfg = RunnerConfig { shutdown_grace: Duration::from_millis(10), ..RunnerConfig::default() };
+        let runner = Runner::new(store.clone(), Arc::new(System), cfg).worker(Worker::new(move |Hang| {
+            let started = started_tx.clone();
+            async move {
+                let _ = started.send(());
+                std::future::pending::<()>().await;
+                Ok(())
+            }
+        }));
+        let id = client.insert(&Hang).await.expect("insert").expect("id");
+        let mut started_rx = started_rx;
+        let run = tokio::spawn(runner.run(async move {
+            let _ = started_rx.recv().await;
+        }));
+        tokio::time::timeout(Duration::from_secs(5), run).await.expect("stops after the grace period").expect("joins");
+
+        let c = client.counts().await.expect("counts");
+        assert_eq!((c.available, c.running), (1, 0), "the cancelled job is available again, not left running");
+        let job = store.fetch("default", 1, "next").await.expect("fetch").remove(0);
+        assert_eq!((job.id, job.attempt), (id, 1), "the cancelled attempt doesn't count");
     }
 }
