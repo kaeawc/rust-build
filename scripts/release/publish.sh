@@ -13,6 +13,9 @@
 #             the published one, as a minor release (any breaking change fails); once bumped, as the
 #             bump says
 #   publish   one cargo publish --locked -p a -p b ... for the pending crates
+#   unpublished  names of publishable crates with no version on the index at all: trusted
+#             publishing can't create a crate, so these need a first publish by hand
+#             (scripts/release/first-publish.sh)
 #
 # `publish` is resumable: crates already on the index are skipped, so rerunning a release after a
 # rate limit or network failure carries on where it stopped, and a rerun of a finished release
@@ -31,7 +34,7 @@ fi
 # Errors inside $(...) must stop the run too (an index error must never read as "unpublished").
 shopt -s inherit_errexit
 
-cmd="${1:?usage: publish.sh list|pending|package|semver|released|api|publish}"
+cmd="${1:?usage: publish.sh list|pending|package|semver|released|api|publish|unpublished}"
 index="${CRATES_INDEX:-https://index.crates.io}"
 cargo="${CARGO:-cargo}"
 
@@ -153,6 +156,10 @@ case "$cmd" in
     for ((i = 1; i < ${#args[@]}; i += 2)); do
       "$cargo" semver-checks check-release -p "${args[i]}"
     done
+    ;;
+  unpublished)
+    todo=$(pending)
+    [[ -z "$todo" ]] || awk -F'\t' '$3 == "no" {print $1}' <<<"$todo"
     ;;
   released)
     done_=$(released)

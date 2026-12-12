@@ -1549,6 +1549,9 @@ fn publish_skips_crates_on_the_index_and_a_rerun_publishes_nothing() {
     let (ok, _, calls) = publish_sh(&ws, &index, "semver");
     assert!(ok);
     assert_eq!(calls, "semver-checks check-release -p abc\n", "beta has no earlier release to compare with");
+    let (ok, out, _) = publish_sh(&ws, &index, "unpublished");
+    assert!(ok);
+    assert_eq!(out, "beta\n", "only beta has no version at all: trusted publishing can't create it");
     let (ok, _, calls) = publish_sh(&ws, &index, "publish");
     assert!(ok);
     assert_eq!(calls, "publish --locked -p abc -p beta\n");
@@ -1589,6 +1592,55 @@ fn publish_api_checks_released_crates_as_a_minor_release_until_bumped() {
     );
 }
 
+/// Runs preflight.sh at `level` in `ws`, with a gh stand-in that answers 404 for the environments
+/// in `missing` and 200 for the rest. Returns (success, stdout).
+#[cfg(unix)]
+fn preflight_sh(ws: &std::path::Path, index: &std::path::Path, level: &str, missing: &[&str]) -> (bool, String) {
+    let bin = ws.join("bin");
+    let mut gh = String::from("#!/bin/sh\ncase \"$2\" in\n");
+    for env in missing {
+        gh.push_str(&format!("  */environments/{env}) echo 'gh: Not Found (HTTP 404)' >&2; exit 1 ;;\n"));
+    }
+    gh.push_str("esac\nexit 0\n");
+    write(&bin.join("gh"), &gh);
+    std::fs::set_permissions(bin.join("gh"), std::os::unix::fs::PermissionsExt::from_mode(0o755)).expect("chmod fake gh");
+    let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default());
+    let out = std::process::Command::new("bash")
+        .arg(script("preflight.sh"))
+        .arg(level)
+        .current_dir(ws)
+        .env("PATH", path)
+        .env("CRATES_INDEX", index)
+        .env("GITHUB_REPOSITORY", "owner/repo")
+        .output()
+        .expect("run preflight.sh");
+    (out.status.success(), String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+#[test]
+#[cfg(unix)]
+fn release_preflight_fails_on_unpublished_crates_and_warns_on_missing_environments() {
+    let ws = publish_workspace("preflight");
+    let index = ws.join("index");
+    write(&index.join("2/ab"), &index_line("ab", "0.2.0"));
+    write(&index.join("3/a/abc"), &index_line("abc", "0.1.0"));
+
+    let (ok, out) = preflight_sh(&ws, &index, "error", &["crates-io"]);
+    assert!(!ok, "a release fails in its first job:\n{out}");
+    assert!(out.contains("::error::crates never published: beta "), "{out}");
+    assert!(out.contains("::warning::environment 'crates-io' is missing"), "a missing environment only warns: {out}");
+    assert!(!out.contains("'release' is missing"), "{out}");
+
+    let (ok, out) = preflight_sh(&ws, &index, "warning", &["crates-io"]);
+    assert!(ok, "a dry run only warns:\n{out}");
+    assert!(out.contains("::warning::crates never published: beta "), "{out}");
+
+    write(&index.join("be/ta/beta"), &index_line("beta", "0.1.0"));
+    let (ok, out) = preflight_sh(&ws, &index, "error", &[]);
+    assert!(ok, "{out}");
+    assert!(out.starts_with("release setup: ok (release crates-io;"), "{out}");
+}
+
 #[test]
 #[cfg(unix)]
 fn publish_is_a_no_op_when_no_crate_opts_in() {
@@ -1596,7 +1648,7 @@ fn publish_is_a_no_op_when_no_crate_opts_in() {
     write(&ws.join("Cargo.toml"), "[package]\nname = \"solo\"\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n");
     write(&ws.join("src/lib.rs"), "");
     let index = ws.join("index");
-    for cmd in ["list", "pending", "package", "semver", "released", "api", "publish"] {
+    for cmd in ["list", "pending", "package", "semver", "released", "api", "publish", "unpublished"] {
         let (ok, _, calls) = publish_sh(&ws, &index, cmd);
         assert!(ok, "{cmd} failed with nothing publishable");
         assert!(calls.is_empty(), "{cmd} ran cargo with nothing publishable: {calls}");
