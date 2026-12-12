@@ -16,7 +16,7 @@ from a dated row in [docs/benchmarks.md](docs/benchmarks.md).
 | `crates/rb-tokens` | HS256 JWT-compatible tokens on `ring` (alg pinned, exp/nbf with leeway, clock-injected). |
 | `crates/rb-tls` | rustls configs on the `ring` provider: server (optional mTLS), client (webpki roots / custom CA / insecure), self-signed dev certs. |
 | `crates/rb-server` | axum app + hyper-util serve loop: HTTP/1.1 and HTTP/2 (ALPN under TLS, h2c in plaintext), WebSockets (incl. RFC 8441 over h2), request ids, traffic stats, health/readiness probes, graceful drain. |
-| `crates/rb-db` | Storage backends behind features: Postgres (`postgres`: tokio-postgres + deadpool, TLS through rustls/ring) with golang-migrate-compatible migrations from `sql/migrations`, and a Valkey cache (`valkey`). |
+| `crates/rb-db` | Storage backends behind features: Postgres (`postgres`: tokio-postgres + deadpool, TLS through rustls/ring) with golang-migrate-compatible migrations from `crates/rb-db/migrations`, and a Valkey cache (`valkey`). |
 | `crates/rb-jobs` | Background jobs (River's shape): retries with backoff, scheduling, priority, uniqueness, periodic jobs, rescue, graceful drain. Postgres (`FOR UPDATE SKIP LOCKED` claims, `LISTEN/NOTIFY` wakeups, transactional enqueue) or in-memory. |
 | `crates/rb-client` | Pooled HTTP/1.1 + HTTP/2 client whose connector does TCP + rustls itself, WebSocket client (`ws://`/`wss://`), load-generation engine with live snapshots. |
 | `crates/rb-tunnel` | stunnel-style TLS tunnel: server terminates TLS → TCP upstream; client accepts TCP → TLS to the server. HTTP/2 multiplexing (one TLS connection, an extended-CONNECT stream per TCP connection) with fallback to 1:1, per-stream targets checked against an allowlist, SNI routing, idle timeouts/keepalives, mTLS in every mode, `rb_tunnel_*` metrics. |
@@ -376,9 +376,11 @@ What a crate needs before it can opt in:
 - No git dependencies (crates.io rejects them).
 - Nothing embedded from outside the crate directory (`rb-db` keeps its migrations in
   `crates/rb-db/migrations` for this; an e2e test fails on an `include_str!` that climbs out).
-  Tests that read outside it go in `exclude`, as `apps/rb` does with `tests/`. `rb-web` packages,
-  but its build script embeds `web/dist` only from a checkout, so a published `rb-web` serves
-  "web UI not built".
+  Tests that read outside it go in `exclude`, as `apps/rb` does with `tests/`. `rb-web` embeds
+  `web/dist` in a checkout; for the packaged crate the release copies the built UI into the
+  crate's gitignored `dist/`, which its `include` packages, so a published `rb-web` serves the UI.
+  cargo counts that copy as uncommitted, so `publish.sh` passes `--allow-dirty` only after
+  checking that git shows no modified or untracked file.
 
 **One-time setup, before the first release that publishes a crate:**
 

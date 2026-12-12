@@ -1681,6 +1681,39 @@ fn publish_stops_when_the_index_cannot_be_read() {
     let _ = std::fs::remove_dir_all(&ws);
 }
 
+// rb-web packages the release's copy of web/dist from its gitignored dist/, which cargo counts as
+// uncommitted. publish.sh checks the tree itself instead: a clean tree (ignored files aside) passes
+// --allow-dirty, and a modified or untracked file stops the run before cargo.
+#[test]
+#[cfg(unix)]
+fn publish_allows_ignored_files_but_stops_on_uncommitted_changes() {
+    let ws = publish_workspace("publish-dirty");
+    let index = ws.join("index");
+    write(&ws.join(".gitignore"), "/index/\n/calls\n/fake-cargo\n/target/\n/ab/dist/\n");
+    git(&ws, &["init", "-q"]);
+    git(&ws, &["add", "-A"]);
+    git(&ws, &["commit", "-qm", "init"]);
+    write(&ws.join("ab/dist/index.html"), "<!doctype html>");
+
+    for (cmd, expected) in [
+        ("package", "package --locked --allow-dirty -p ab -p abc -p beta\n"),
+        ("publish", "publish --locked --allow-dirty -p ab -p abc -p beta\n"),
+    ] {
+        let (ok, out, calls) = publish_sh(&ws, &index, cmd);
+        assert!(ok, "{cmd} failed on a clean tree: {out}");
+        assert_eq!(calls, expected, "an ignored file is not a change");
+    }
+
+    write(&ws.join("beta/src/lib.rs"), "pub fn edited() {}\n");
+    write(&ws.join("notes.txt"), "untracked");
+    for cmd in ["package", "publish"] {
+        let (ok, _, calls) = publish_sh(&ws, &index, cmd);
+        assert!(!ok, "{cmd} ran with uncommitted changes");
+        assert!(calls.is_empty(), "{cmd} ran cargo with uncommitted changes: {calls}");
+    }
+    let _ = std::fs::remove_dir_all(&ws);
+}
+
 #[test]
 #[cfg(unix)]
 fn set_version_rewrites_the_workspace_version_and_internal_pins() {
