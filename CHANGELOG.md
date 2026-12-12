@@ -27,6 +27,7 @@ release's heading.
 
 ### Changed
 
+- `rb tunnel`: a stream path whose escape has a sign (`%+F`) is rejected instead of decoded.
 - Jobs still running when the shutdown grace period ends are put back as available with that
   attempt refunded, instead of staying `running` until the hourly rescue.
 - The desktop app reads the traffic table through the capability table
