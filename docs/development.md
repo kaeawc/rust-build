@@ -123,3 +123,31 @@ test once, and `scripts/ci/flaky.sh` lists every test that passed only on retry 
 the PR and in the job summary. A heavy test joins a nextest test group (`.config/nextest.toml`)
 with a reason; a slow test gets an override with a reason, never a global timeout bump.
 
+
+## Property and model tests
+
+Code whose correctness is a rule over every input, or over every sequence of actions, gets a
+[tear](https://github.com/anomalyco/tear) test (`tear-pbt`, a dev-dependency) next to its unit
+tests, in a `props` (properties) or `model` (action sequences) module:
+
+- **Properties**: parsers and codecs round-trip and never panic on garbage
+  (`rb-tunnel` `target`, `rb-core` `paginator`), a rule agrees with a naive reference
+  (`rb-tunnel` `allow`), a computation is total over its whole input range (`retry`), a token
+  verifies and rejects any one-byte change (`rb-tokens`).
+- **Model tests**: a generated sequence of actions and fake-clock jumps against the real type,
+  checking after every step only the facts the type exposes, never a shadow re-implementation
+  (`circuitbreaker`, `ratelimit`). Bias the action generator toward edges: bursts, cancels
+  mid-flight, exact boundaries, huge clock jumps, values past configured maxima. Use `.cover()` so
+  a test fails if the generator never reaches the case it exists for.
+
+Time comes only from `rb_core::clock::Fake`; no real sleeps. A failure prints the shrunk
+counterexample and a replay line:
+
+```bash
+PBT_REPLAY=tpbt2_... cargo test -p rb-core circuitbreaker::tests::model
+```
+
+PR CI runs them at a fixed seed (`PBT_SEED` in `ci.yml`). The nightly `Properties` workflow and
+`make props` run 50,000 cases per property at a random seed. A bug they find gets a named minimal
+regression test beside the fix (see `a_cancelled_probe_frees_the_slot`). Local failures are saved
+in `.tear-failures/` (ignored by git) and replayed first on the next run.

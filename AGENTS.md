@@ -24,6 +24,8 @@ Rust port of golang-build: API server, CLI clients, TLS tunnel, and a Rune deskt
   entry through every front. An entry with required params adds an exceptions-only row to
   `apps/rb/tests/table-walk/fixtures.json`; a known failure goes in `baseline.json` with a reason.
 - Keep integration tests in `apps/rb/tests/e2e.rs` (one binary). Prefer unit tests in-module.
+- Parsers, codecs and state machines get tear property or model tests (`props`/`model` modules,
+  fake clock only); a bug they find gets a named regression test (docs/development.md).
 - Doctests are disabled; don't rely on them for coverage.
 - Rust line coverage has a floor (`COVERAGE_FLOOR` in the `Makefile`, enforced by the CI
   `coverage` job): raise the floor with coverage, never lower it. Locally: `make coverage`, or

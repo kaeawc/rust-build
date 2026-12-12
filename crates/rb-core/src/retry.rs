@@ -212,4 +212,26 @@ mod tests {
             assert!((d.as_secs_f64() - base).abs() <= base * 0.2 + 1e-9, "{d:?} vs {base}");
         }
     }
+
+    /// Property (tear-pbt): for any policy and attempt, the delay never panics and never exceeds
+    /// `max_delay` (the #94 class of bug: multiply-then-cap past `Duration`'s range).
+    mod props {
+        use super::*;
+        use tear_pbt::prelude::*;
+        use tear_pbt::property;
+
+        #[test]
+        fn base_delay_is_total_and_capped() {
+            let millis = gens::u64_range(0..=u64::MAX).map(Duration::from_millis);
+            let multiplier = gens::one_of(vec![gens::f64(), gens::f64_range(0.0..=10.0)]);
+            property(
+                (millis.clone(), millis, multiplier, gens::u32_range(0..=u32::MAX)),
+                |_cx, (initial, max_delay, multiplier, retry): (Duration, Duration, f64, u32)| {
+                    let p = Policy { max_attempts: 3, initial, max_delay, multiplier, jitter: 0.2 };
+                    prop_assert!(p.base_delay(retry) <= max_delay);
+                },
+            )
+            .check();
+        }
+    }
 }

@@ -13,6 +13,9 @@ publish.workspace = true
 [lib]
 doctest = false
 
+[dev-dependencies]
+tear-pbt.workspace = true
+
 [lints]
 workspace = true
 

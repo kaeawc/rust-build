@@ -8,6 +8,10 @@ release's heading.
 
 ### Added
 
+- Property and model tests with tear (`tear-pbt`): tunnel path codec, pagination cursors and page
+  walks, allowlist rules against a reference, retry delays, token tampering, and models of the
+  circuit breaker and rate limiter under a fake clock. PR CI runs them at a fixed seed; a nightly
+  workflow and `make props` at a random seed with 50,000 cases.
 - Lint baseline: clippy `pedantic` with named, reasoned allows; `#[allow]` without a reason is
   denied (use `#[expect(.., reason = "..")]`); rustdoc lints, and CI builds the docs with
   `-D warnings`; `clippy.toml` disallows `std::thread::sleep` and `Command::new` without a
@@ -58,6 +62,11 @@ release's heading.
 
 ### Fixed
 
+- Circuit breaker: a half-open probe whose call was cancelled (a timeout, a dropped request) kept
+  the probe slot forever, so the breaker rejected every later call.
+- Rate limiter: a negative rate drained the bucket below zero; it now never refills.
+- Tunnel allowlist: an exact IPv4 rule now allows its IPv4-mapped IPv6 form (`::ffff:a.b.c.d`), as
+  the equivalent `/32` rule already did.
 - Retry backoff, rate-limit waits and `parse_duration` no longer panic on delays past
   `Duration`'s range (a job with many attempts, a tiny or NaN rate); they cap at `max_delay`,
   saturate, or return `None`.

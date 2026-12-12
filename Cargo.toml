@@ -77,6 +77,10 @@ webpki-roots = "1"
 # Web UI: `web/dist` embedded in the binary (feature `web`). include_dir depends only on
 # proc-macro2/quote; rust-embed would pull sha2 0.11 and duplicate digest.
 include_dir = { version = "0.7", default-features = false }
+# Property and model tests (dev-dependency only): tear's engine, with shrinking and `tpbt2_`
+# replay tokens (docs/development.md#property-and-model-tests). Not on crates.io: pinned to a
+# commit, and Dependabot bumps the rev. Dev-dependencies without a version are dropped on publish.
+tear-pbt = { git = "https://github.com/anomalyco/tear", rev = "74fd1de97271b8ad097bddf847905281b6650e6b" }
 # Rust → TypeScript types for web/src/api/gen (feature `ts`, only for `make types`).
 ts-rs = { version = "12", default-features = false, features = ["serde-compat"] }
 

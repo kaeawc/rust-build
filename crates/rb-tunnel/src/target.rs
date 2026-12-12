@@ -108,4 +108,39 @@ mod tests {
         assert_eq!(split_target("db:0"), None);
         assert_eq!(split_target(":80"), None);
     }
+
+    /// Property tests (tear-pbt). A failure prints a `PBT_REPLAY=tpbt2_...` line that replays it.
+    mod props {
+        use super::*;
+        use tear_pbt::prelude::*;
+        use tear_pbt::property;
+
+        /// Any host (any Unicode, `%`, `/`, spaces) and any non-zero port survive the round trip.
+        #[test]
+        fn path_round_trips() {
+            let host = gens::string().min_len(1).max_len(40).filter(|h: &String| !h.starts_with('[') && !h.ends_with(']'));
+            property((host, gens::u16_range(1..=u16::MAX)), |_cx, (host, port): (String, u16)| {
+                prop_assert_eq!(parse_path(&path(&host, port)), Some((host.clone(), port)));
+            })
+            .check();
+        }
+
+        /// Arbitrary input never panics, and whatever parses re-encodes to something that parses
+        /// to the same target.
+        #[test]
+        fn parse_path_is_total_and_canonical() {
+            let input = gens::one_of(vec![
+                gens::string().max_len(60),
+                gens::string().max_len(40).map(|s| format!("/tcp/{s}")),
+                gens::tuple((gens::string().max_len(20), gens::u32_range(0..=70_000))).map(|(h, p)| format!("/tcp/{h}/{p}")),
+            ]);
+            property(input, |cx, input: String| {
+                if let Some((host, port)) = parse_path(&input) {
+                    cx.collect("parsed");
+                    prop_assert_eq!(parse_path(&path(&host, port)), Some((host.clone(), port)), "from {input:?}");
+                }
+            })
+            .check();
+        }
+    }
 }

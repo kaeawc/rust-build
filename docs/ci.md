@@ -61,3 +61,10 @@ installing the latest. Bump by editing the line.
 above (offline: the online audits can't read private action repositories), and the scripts' own
 `*.test.sh`. Locally a missing tool is skipped; CI passes `--require`.
 
+
+## Running the dependency tools locally
+
+- `cargo hack --no-dev-deps` rewrites every `Cargo.toml` while it runs and restores the copies it
+  took at start when it exits: don't edit manifests while it runs, or the edits are lost.
+- `cargo shear --fix` has removed dev-dependencies that tests do use. Run `cargo shear` (report
+  only) and fix by hand; run the tests after any manifest change.

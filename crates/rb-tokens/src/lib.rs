@@ -194,4 +194,34 @@ mod tests {
         assert_eq!(s.verify::<StandardClaims>(&none), Err(Error::Algorithm));
         assert_eq!(s.verify::<StandardClaims>("a.b"), Err(Error::Malformed));
     }
+
+    /// Property tests (tear-pbt). A failure prints a `PBT_REPLAY=tpbt2_...` line that replays it.
+    mod props {
+        use super::*;
+        use tear_pbt::prelude::*;
+        use tear_pbt::property;
+
+        /// What `sign` produced verifies, and changing any one byte of it is rejected.
+        #[test]
+        fn verify_accepts_signed_tokens_and_rejects_any_one_byte_change() {
+            let secret = gens::bytes().min_len(1).max_len(64);
+            let sub = gens::string().max_len(24);
+            property(
+                (secret, sub, gens::usize_range(0..=10_000), gens::u8_range(1..=255)),
+                |_cx, (secret, sub, at, delta): (Vec<u8>, String, usize, u8)| {
+                    let h = Hmac256::new(&secret);
+                    let claims = StandardClaims { sub: Some(sub), ..StandardClaims::default() };
+                    let token = h.sign(&claims).expect("sign");
+                    prop_assert_eq!(h.verify::<StandardClaims>(&token).map(|c| c.sub), Ok(claims.sub.clone()));
+                    let mut bytes = token.into_bytes();
+                    let i = at % bytes.len();
+                    bytes[i] = bytes[i].wrapping_add(delta);
+                    if let Ok(tampered) = String::from_utf8(bytes) {
+                        prop_assert!(h.verify::<StandardClaims>(&tampered).is_err(), "byte {i} changed: {tampered}");
+                    }
+                },
+            )
+            .check();
+        }
+    }
 }

@@ -249,8 +249,13 @@ jobs:
         uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
         with:
           tool: ${{ steps.tools.outputs.list }}
+      # Property and model tests (tear-pbt) run at a fixed seed here, so a PR's result is
+      # reproducible; the nightly Properties workflow searches with random seeds.
       - if: steps.changes.outputs.rust == 'true'
         run: cargo nextest run --locked --cargo-profile ci --profile ci
+        env:
+          PBT_SEED: "20261212"
+          PBT_FAILURE_DIR: none
       # A test that passed only on retry: a warning on the PR and a line in the summary.
       - if: always() && steps.changes.outputs.rust == 'true'
         run: scripts/ci/flaky.sh

@@ -129,13 +129,32 @@ impl Breaker {
         Fut: Future<Output = Result<T, E>>,
     {
         let probe = self.admit().ok_or(Error::Open)?;
+        // A half-open probe whose future is dropped (a timeout, a cancelled request) or whose
+        // operation panics never reaches `record`; without this the breaker would keep its one
+        // probe slot taken and reject every call from then on.
+        let mut slot = ProbeSlot { breaker: self, held: probe };
         let result = op().await;
+        slot.held = false;
         let ok = match &result {
             Ok(_) => true,
             Err(e) => !is_failure(e),
         };
         self.record(probe, ok);
         result.map_err(Error::Inner)
+    }
+}
+
+/// Frees the half-open probe slot if the probe ends without a result.
+struct ProbeSlot<'a> {
+    breaker: &'a Breaker,
+    held: bool,
+}
+
+impl Drop for ProbeSlot<'_> {
+    fn drop(&mut self) {
+        if self.held {
+            lock(&self.breaker.inner).probing = false;
+        }
     }
 }
 
@@ -192,5 +211,125 @@ mod tests {
         let _ = succeed(&b);
         let _ = fail(&b);
         assert_eq!(b.state(), State::Closed, "streak reset by the success");
+    }
+
+    /// Found by the model test below: a cancelled probe used to hold the probe slot forever.
+    #[test]
+    fn a_cancelled_probe_frees_the_slot() {
+        let clock = Fake::default();
+        let b = Breaker::new(1, Duration::from_secs(10), Arc::new(clock.clone()));
+        let _ = fail(&b);
+        clock.advance(Duration::from_secs(10));
+        {
+            let probe = b.call(std::future::pending::<Result<(), &str>>, |_| true);
+            let mut probe = std::pin::pin!(probe);
+            let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+            assert!(probe.as_mut().poll(&mut cx).is_pending(), "the probe is admitted");
+        }
+        assert_eq!(succeed(&b), Ok(()), "the next call is the new probe");
+        assert_eq!(b.state(), State::Closed);
+    }
+
+    /// Model test (tear-pbt): any sequence of successes, counted and uncounted failures, calls
+    /// cancelled mid-flight and clock jumps, under a fake clock. A call is rejected exactly when
+    /// the breaker last reported opening less than `cooldown` ago; otherwise it is admitted.
+    /// Replay a failure with the `PBT_REPLAY=tpbt2_...` line it prints.
+    mod model {
+        use super::*;
+        use tear_pbt::prelude::*;
+        use tear_pbt::property;
+
+        #[derive(Clone, Debug)]
+        enum Act {
+            Succeed,
+            Fail,
+            /// An error that `is_failure` doesn't count.
+            Ignored,
+            /// The caller drops the call's future while the operation is still running.
+            Cancel,
+            AdvanceMs(u64),
+        }
+
+        const COOLDOWN_MS: u64 = 10_000;
+
+        fn acts() -> Gen<Vec<Act>> {
+            let act = gens::frequency([
+                (3, gens::constant(Act::Succeed)),
+                (4, gens::constant(Act::Fail)),
+                (1, gens::constant(Act::Ignored)),
+                (2, gens::constant(Act::Cancel)),
+                (3, gens::u64_range(0..=3 * COOLDOWN_MS).map(Act::AdvanceMs)),
+                // Exactly the cooldown, and one short of it: the boundary.
+                (1, gens::constant(Act::AdvanceMs(COOLDOWN_MS))),
+                (1, gens::constant(Act::AdvanceMs(COOLDOWN_MS - 1))),
+            ]);
+            gens::vec(act, 0..=60)
+        }
+
+        /// Starts a call whose operation never finishes, polls it once, then drops it.
+        fn cancel(b: &Breaker, ran: &mut bool) {
+            let fut = b.call(
+                || {
+                    *ran = true;
+                    std::future::pending::<Result<(), &str>>()
+                },
+                |_| true,
+            );
+            let mut fut = std::pin::pin!(fut);
+            let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+            // Pending if admitted (the operation never finishes), Ready(Err(Open)) if rejected.
+            let _ = fut.as_mut().poll(&mut cx);
+        }
+
+        #[test]
+        fn rejects_exactly_within_the_cooldown_after_opening() {
+            property((gens::u32_range(1..=5), acts()), |cx, (threshold, acts): (u32, Vec<Act>)| {
+                let clock = Fake::default();
+                let now_ms = Arc::new(Mutex::new(0u64));
+                let opened_at = Arc::new(Mutex::new(None::<u64>));
+                let (now, opened) = (now_ms.clone(), opened_at.clone());
+                let b =
+                    Breaker::new(threshold, Duration::from_millis(COOLDOWN_MS), Arc::new(clock.clone())).on_state_change(move |_, to| {
+                        let t = *lock(&now);
+                        match to {
+                            State::Open => *lock(&opened) = Some(t),
+                            State::Closed => *lock(&opened) = None,
+                            State::HalfOpen => {}
+                        }
+                    });
+                for (step, act) in acts.iter().enumerate() {
+                    if let Act::AdvanceMs(ms) = act {
+                        clock.advance(Duration::from_millis(*ms));
+                        *lock(&now_ms) += ms;
+                        continue;
+                    }
+                    let t = *lock(&now_ms);
+                    let should_reject = lock(&opened_at).is_some_and(|o| t < o + COOLDOWN_MS);
+                    let mut ran = false;
+                    match act {
+                        Act::Succeed | Act::Fail | Act::Ignored => {
+                            let ok = matches!(act, Act::Succeed);
+                            let counted = matches!(act, Act::Fail);
+                            let _ = block_on(b.call(
+                                || {
+                                    ran = true;
+                                    async move { if ok { Ok(()) } else { Err("boom") } }
+                                },
+                                move |_| counted,
+                            ));
+                        }
+                        Act::Cancel => cancel(&b, &mut ran),
+                        Act::AdvanceMs(_) => unreachable!(),
+                    }
+                    if matches!(act, Act::Cancel) && ran && lock(&opened_at).is_some() {
+                        cx.collect("cancelled a half-open probe");
+                    }
+                    prop_assert_eq!(!ran, should_reject, "step {step} {act:?} at {t} ms: ran={ran}, opened_at={:?}", *lock(&opened_at));
+                }
+            })
+            // The generator must reach the interesting case, not just pass.
+            .cover("cancelled a half-open probe", 1.0)
+            .check();
+        }
     }
 }
