@@ -1,4 +1,4 @@
-//! TLS tunnelling, stunnel/ghostunnel style, with optional HTTP/2 multiplexing.
+//! TLS tunneling, stunnel/ghostunnel style, with optional HTTP/2 multiplexing.
 //!
 //! ```text
 //!  app ──tcp──▶ [client: listen 127.0.0.1:5432] ══tls══▶ [server: listen :8443] ──tcp──▶ upstream
@@ -41,7 +41,7 @@ use tokio::sync::watch;
 use tokio::task::JoinSet;
 
 /// Counters for one side of a tunnel. With [`Stats::with_metrics`], every update also goes to the
-/// `rb_tunnel_*` families, labelled with the side.
+/// `rb_tunnel_*` families, labeled with the side.
 #[derive(Default)]
 pub struct Stats {
     /// Connections accepted: local TCP on the client, TLS on the server.

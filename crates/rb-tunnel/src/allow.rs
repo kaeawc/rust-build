@@ -3,7 +3,7 @@
 //! Rules are `HOST:PORTS`, where `HOST` is an exact name or IP (`db.internal`, `10.0.0.5`,
 //! `[::1]`) or a CIDR (`10.0.0.0/8`, `[fd00::/8]`), and `PORTS` is a port, a range `lo-hi`, or
 //! `*`. Names match case-insensitively without resolving. CIDR rules are checked against the
-//! *resolved* addresses, and only those addresses are dialled, so a hostname can't smuggle a
+//! *resolved* addresses, and only those addresses are dialed, so a hostname can't smuggle a
 //! target past an IP rule.
 
 use std::fmt;
@@ -193,7 +193,7 @@ impl Allowlist {
         if allowed.is_empty() { Err(Denied::NotAllowed) } else { Ok(allowed) }
     }
 
-    /// Resolves `host:port` and returns the addresses that may be dialled.
+    /// Resolves `host:port` and returns the addresses that may be dialed.
     pub async fn resolve(&self, host: &str, port: u16) -> Result<Vec<SocketAddr>, Denied> {
         // Cheap refusal before touching DNS: nothing could match.
         if self.rules.iter().all(|r| !r.port_ok(port)) {

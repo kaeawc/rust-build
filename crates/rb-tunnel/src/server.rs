@@ -102,7 +102,7 @@ fn endpoint(tls: &Arc<ServerConfig>, upstream: Option<String>, allow: &Allowlist
 }
 
 /// Accepts TLS on `listener`. Raw connections go to the route's or default upstream; h2
-/// connections carry one CONNECT stream per tunnelled TCP connection, checked against the
+/// connections carry one CONNECT stream per tunneled TCP connection, checked against the
 /// allowlist.
 pub async fn run_server(
     listener: tokio::net::TcpListener,

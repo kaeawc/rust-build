@@ -14,7 +14,7 @@ on:
   workflow_dispatch:
     inputs:
       jobs:
-        description: "Comma-separated job ids (fmt,lint,deny,test,coverage,build) or all"
+        description: "Comma-separated job ids (fmt,scripts,lint,deny,test,coverage,build) or all"
         required: false
         default: all
         type: string
@@ -60,6 +60,24 @@ jobs:
       # `unsafe` only in the boundary crates AGENTS.md lists (docs/unsafe-boundaries.md).
       - run: scripts/check-unsafe.sh
 
+  # Workflows (actionlint + shellcheck over run: blocks), shell scripts, spelling, workflow
+  # security (zizmor) and the scripts' own tests: no Rust build, seconds (scripts/lint.sh).
+  scripts:
+    if: contains(format(',{0},', inputs.jobs || github.event.client_payload.jobs || 'all'), ',scripts,') || (inputs.jobs || github.event.client_payload.jobs || 'all') == 'all'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.ref || github.event.client_payload.ref }}
+      - id: tools
+        run: echo "list=$(scripts/ci/tools.sh install-action actionlint shellcheck typos zizmor)" >> "$GITHUB_OUTPUT"
+      - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
+        with:
+          tool: ${{ steps.tools.outputs.list }}
+      - run: scripts/lint.sh --require
+
   # Clippy runs in check mode (metadata only, no codegen or linking) with its own cache.
   lint:
     if: contains(format(',{0},', inputs.jobs || github.event.client_payload.jobs || 'all'), ',lint,') || (inputs.jobs || github.event.client_payload.jobs || 'all') == 'all'
@@ -100,9 +118,13 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ inputs.ref || github.event.client_payload.ref }}
+      - id: tools
+        shell: bash
+        # Pinned in ci/tools.txt (one version for CI and `make tools`).
+        run: echo "list=$(scripts/ci/tools.sh install-action cargo-deny)" >> "$GITHUB_OUTPUT"
       - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
         with:
-          tool: cargo-deny
+          tool: ${{ steps.tools.outputs.list }}
       - run: cargo deny --locked check
 
   # crates.io semver: a PR must not break the public API of a crate that is already published
@@ -138,10 +160,15 @@ jobs:
           echo "check=$check" >> "$GITHUB_OUTPUT"
       - if: steps.released.outputs.check == 'true'
         run: rustup show active-toolchain || rustup toolchain install
+      - id: tools
+        if: steps.released.outputs.check == 'true'
+        shell: bash
+        # Pinned in ci/tools.txt (one version for CI and `make tools`).
+        run: echo "list=$(scripts/ci/tools.sh install-action cargo-semver-checks)" >> "$GITHUB_OUTPUT"
       - if: steps.released.outputs.check == 'true'
         uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
         with:
-          tool: cargo-semver-checks
+          tool: ${{ steps.tools.outputs.list }}
       - name: No accidental breaking change
         if: steps.released.outputs.check == 'true'
         run: bash scripts/release/publish.sh api
@@ -169,10 +196,15 @@ jobs:
         with:
           shared-key: test
           save-if: ${{ github.event_name == 'push' }}
+      - id: tools
+        if: steps.changes.outputs.rust == 'true'
+        shell: bash
+        # Pinned in ci/tools.txt (one version for CI and `make tools`).
+        run: echo "list=$(scripts/ci/tools.sh install-action cargo-nextest)" >> "$GITHUB_OUTPUT"
       - if: steps.changes.outputs.rust == 'true'
         uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
         with:
-          tool: cargo-nextest
+          tool: ${{ steps.tools.outputs.list }}
       - if: steps.changes.outputs.rust == 'true'
         run: cargo nextest run --locked --cargo-profile ci --profile ci
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -208,10 +240,15 @@ jobs:
         with:
           shared-key: coverage
           save-if: ${{ github.event_name == 'push' }}
+      - id: tools
+        if: steps.changes.outputs.rust == 'true'
+        shell: bash
+        # Pinned in ci/tools.txt (one version for CI and `make tools`).
+        run: echo "list=$(scripts/ci/tools.sh install-action cargo-llvm-cov cargo-nextest)" >> "$GITHUB_OUTPUT"
       - if: steps.changes.outputs.rust == 'true'
         uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
         with:
-          tool: cargo-llvm-cov,cargo-nextest
+          tool: ${{ steps.tools.outputs.list }}
       - if: steps.changes.outputs.rust == 'true'
         run: make coverage
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -256,7 +293,7 @@ jobs:
   # passed or were skipped. On main it also lists the merges this run covers.
   ci:
     if: always()
-    needs: [fmt, lint, deny, semver, test, coverage, build]
+    needs: [fmt, scripts, lint, deny, semver, test, coverage, build]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

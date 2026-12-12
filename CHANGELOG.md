@@ -8,6 +8,8 @@ release's heading.
 
 ### Added
 
+- `scripts/lint.sh` (`make lint-scripts`, CI job `scripts`): actionlint, shellcheck, typos
+  (US English) and zizmor over workflows, scripts and docs.
 - `rb mcp`: an MCP server over stdio with one tool per capability-table method. Tool annotations
   come from each method's safety class, and results carry the full JSON as text (plus
   `structuredContent` on protocol revision 2025-06-18).
@@ -22,6 +24,8 @@ release's heading.
 
 - License: `MIT OR Apache-2.0` (was MIT), with `LICENSE-MIT` and `LICENSE-APACHE` in every crate
   and release archive.
+- Every CI tool is pinned in `ci/tools.txt`, read by CI, `make tools` and `scripts/lint.sh`;
+  `make tools` no longer pipes a script from cargo-binstall's `main` branch into bash.
 - CI: main's runs are coalesced instead of cancelled (one run covers every merge since the last
   finished run, and its summary lists them); any job of `ci`, `web` or `miri` runs alone at any
   commit through "Run workflow" or `scripts/ci/dispatch.sh` (docs/ci.md). Docs- and web-only PRs

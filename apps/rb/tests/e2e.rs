@@ -767,7 +767,7 @@ async fn http_through_a_tls_tunnel_in_raw_and_multiplexed_modes_with_mtls() {
             assert_eq!(resp.expect("through tunnel").status, 200, "{mode:?}");
         }
         let mut ws = rb_client::ws::connect(&format!("ws://{local}/ws"), rb_tls::ClientOptions::default()).await.expect("ws via tunnel");
-        assert_eq!(rb_client::ws::round_trip(&mut ws, "tunnelled").await.expect("echo").0, "tunnelled");
+        assert_eq!(rb_client::ws::round_trip(&mut ws, "tunneled").await.expect("echo").0, "tunneled");
         let _ = ws.close(None).await;
         drop(ws);
         tc.settle().await;
@@ -1419,7 +1419,7 @@ fn version_decides_release_skip_or_dry_run() {
     let (code, _, _) = version(&[("EVENT", "push"), ("REF_TYPE", "tag"), ("REF_NAME", "vnext")]);
     assert_eq!(code, Some(1));
 
-    // Dispatch is a dry run, labelled as a dev build.
+    // Dispatch is a dry run, labeled as a dev build.
     let (_, out, _) = version(&[("EVENT", "workflow_dispatch"), ("REF_TYPE", "branch"), ("REF_NAME", "x")]);
     assert_eq!(mode(&out), "dry-run");
     assert!(out.lines().any(|l| l.starts_with("label=0.9.0-dev.")), "{out}");

@@ -50,7 +50,7 @@ impl Default for Config {
     }
 }
 
-/// Shared, cheaply clonable application state.
+/// Shared, cheaply cloneable application state.
 #[derive(Clone)]
 pub struct AppState(pub(crate) Arc<Inner>);
 

@@ -1,5 +1,5 @@
 # Fast paths for the inner loop. Everything is plain cargo underneath.
-.PHONY: check test coverage lint fmt deny unsafe ci watch worktree run serve serve-tls desktop desktop-test desktop-snap dist docker docker-dev tools web web-dev web-test web-e2e serve-web types release
+.PHONY: check test coverage lint lint-scripts fmt deny unsafe ci watch worktree run serve serve-tls desktop desktop-test desktop-snap dist docker docker-dev tools web web-dev web-test web-e2e serve-web types release
 
 check:            ## type-check everything (no codegen, no link): the inner loop
 	cargo check --all-targets
@@ -27,7 +27,7 @@ deny:             ## dependency policy: duplicates, banned crates, advisories, l
 unsafe:           ## unsafe only in the boundary crates AGENTS.md lists
 	scripts/check-unsafe.sh
 
-ci: fmt lint deny unsafe test ## what CI runs, locally
+ci: fmt lint-scripts lint deny unsafe test ## what CI runs, locally
 
 watch:            ## re-check on save (bacon); `bacon test`, `bacon clippy` for other jobs
 	bacon
@@ -84,6 +84,10 @@ docker:           ## shipping image (thin LTO)
 docker-dev:       ## quick local image (release profile, incremental)
 	docker build -f ci/Dockerfile --build-arg PROFILE=release -t rust-build:dev .
 
-tools:            ## optional dev tools, as prebuilt binaries
-	@command -v cargo-binstall >/dev/null || curl -L --proto '=https' --tlsv1.2 -sSf https://raw.githubusercontent.com/cargo-bins/cargo-binstall/main/install-from-binstall-release.sh | bash
-	cargo binstall -y cargo-nextest bacon sccache cargo-deny cargo-llvm-cov
+tools:            ## dev tools as prebuilt binaries, at CI's versions (ci/tools.txt)
+	@command -v cargo-binstall >/dev/null || cargo install --locked $$(scripts/ci/tools.sh binstall cargo-binstall)
+	cargo binstall -y --locked $$(scripts/ci/tools.sh binstall cargo-nextest bacon sccache cargo-deny cargo-llvm-cov typos zizmor)
+	@echo "actionlint $$(scripts/ci/tools.sh version actionlint) and shellcheck $$(scripts/ci/tools.sh version shellcheck): install from their releases or your package manager"
+
+lint-scripts:     ## workflows, shell scripts, spelling, workflow security (scripts/lint.sh)
+	scripts/lint.sh

@@ -38,7 +38,7 @@ How CI is laid out, what a red main means and how to forward-fix it.
    concurrency group, so they never delay or displace main's run, and they don't save caches.
 3. Fix forward on a branch; its PR runs the same job.
 
-Job ids: `ci`: `fmt`, `lint`, `deny`, `test`, `coverage`, `build`. `web`: `web`, `e2e`.
+Job ids: `ci`: `fmt`, `scripts`, `lint`, `deny`, `test`, `coverage`, `build`. `web`: `web`, `e2e`.
 `miri`: `miri`. Several at once: `fmt,lint`; everything: `all`.
 
 ## Caches
@@ -46,3 +46,18 @@ Job ids: `ci`: `fmt`, `lint`, `deny`, `test`, `coverage`, `build`. `web`: `web`,
 `Swatinem/rust-cache` saves only from pushes to main (never from PRs, dispatches or the merge
 queue) and never on failure: a cancelled or failed run would otherwise save a half-built entry that
 every later run restores. Each job has its own `shared-key`.
+
+## Tool versions
+
+Every tool CI installs is pinned in `ci/tools.txt`; `scripts/ci/tools.sh` turns it into
+`taiki-e/install-action` and `cargo binstall` arguments, so CI, `make tools` and
+`scripts/lint.sh` run the same versions. A tool missing from the file fails the step instead of
+installing the latest. Bump by editing the line.
+
+## Non-Rust lint
+
+`scripts/lint.sh` (`make lint-scripts`, CI job `scripts`): actionlint (with shellcheck over every
+`run:` block), shellcheck over `*.sh`, typos in US English (`_typos.toml`), zizmor at medium and
+above (offline: the online audits can't read private action repositories), and the scripts' own
+`*.test.sh`. Locally a missing tool is skipped; CI passes `--require`.
+

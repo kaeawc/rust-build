@@ -35,7 +35,7 @@ Rust port of golang-build: API server, CLI clients, TLS tunnel, and a Rune deskt
 - Web: schedule through `Timer` (`web/src/lib/timer.ts`), never bare `setTimeout`; pages take the
   `ApiClient` interface, and tests use `test/fakes` instead of mocking libraries. After changing a
   serialized DTO, run `make types` and commit `web/src/api/gen`. Add shadcn components with
-  `bunx shadcn add <name>` (the project is initialised with `-b radix`).
+  `bunx shadcn add <name>` (the project is initialized with `-b radix`).
 - `desktop/` is a separate workspace. Bump the Rune `rev` and every `[patch.crates-io]` entry
   together. After changing root dependencies, run `cd desktop && cargo check` and commit
   `desktop/Cargo.lock`.
@@ -47,7 +47,7 @@ Rust port of golang-build: API server, CLI clients, TLS tunnel, and a Rune deskt
   and other docs only quote rows from it, linking the row id.
 - Compare like with like: same host, same day, both cold or both warm, median of at least 3
   runs. Name the tool (`hyperfine`, `rb loadgen`, a script). A number from a shared or CI machine
-  is labelled so.
+  is labeled so.
 - A change that moves a published number updates its row in the same PR. A performance PR with no
   row adds one, or says why the win isn't user-visible.
 - Never publish an estimate or a number from memory: an unmeasured claim goes under "Not yet
