@@ -3,7 +3,8 @@ resolver = "3"
 members = ["crates/*", "apps/rb"]
 # The Rune desktop app is its own workspace: it pulls a ~170 MB git dependency and a GPU stack.
 # Keeping it out means `cargo check`/`test` here never fetch, resolve or feature-unify it.
-exclude = ["desktop"]
+# fuzz/ is its own workspace too: it builds on nightly with libFuzzer (docs/fuzzing.md).
+exclude = ["desktop", "fuzz"]
 
 [workspace.package]
 version = "0.1.0"
