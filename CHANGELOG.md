@@ -28,3 +28,9 @@ release's heading.
 - The release PR runs the whole release build as a dry run (every target built, packaged and
   smoke-tested from its archive), so a broken target fails before the merge, not after the tag.
   Other PRs that touch only `Cargo.toml` skip the release workflow in seconds.
+
+### Fixed
+
+- Retry backoff, rate-limit waits and `parse_duration` no longer panic on delays past
+  `Duration`'s range (a job with many attempts, a tiny or NaN rate); they cap at `max_delay`,
+  saturate, or return `None`.

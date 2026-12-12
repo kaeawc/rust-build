@@ -46,7 +46,12 @@ impl Bucket {
         let mut s = lock(&self.state);
         self.refill(&mut s);
         let missing = f64::from(n) - s.0;
-        if missing <= 0.0 || self.rate_per_sec <= 0.0 { Duration::ZERO } else { Duration::from_secs_f64(missing / self.rate_per_sec) }
+        // NaN fails both `>` tests. A tiny rate saturates at Duration::MAX instead of panicking.
+        let positive = |x: f64| x > 0.0;
+        if !positive(missing) || !positive(self.rate_per_sec) {
+            return Duration::ZERO;
+        }
+        Duration::try_from_secs_f64(missing / self.rate_per_sec).unwrap_or(Duration::MAX)
     }
 
     pub fn available(&self) -> f64 {
@@ -74,5 +79,18 @@ mod tests {
         clock.advance(Duration::from_secs(60));
         assert!((b.available() - 3.0).abs() < 1e-9, "capped at burst");
         assert!(!b.allow_n(4));
+    }
+
+    #[test]
+    fn wait_time_never_panics_on_extreme_rates() {
+        for rate in [f64::MIN_POSITIVE, f64::NAN, 0.0, -1.0, f64::INFINITY] {
+            let b = Bucket::new(rate, 1, Arc::new(Fake::default()));
+            assert!(b.allow());
+            let _ = b.wait_time(u32::MAX);
+        }
+        let b = Bucket::new(f64::MIN_POSITIVE, 0, Arc::new(Fake::default()));
+        assert_eq!(b.wait_time(1), Duration::MAX);
+        let b = Bucket::new(f64::NAN, 0, Arc::new(Fake::default()));
+        assert_eq!(b.wait_time(1), Duration::ZERO);
     }
 }
