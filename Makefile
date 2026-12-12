@@ -10,7 +10,8 @@ test:             ## run tests with nextest (falls back to cargo test)
 stress:           ## tests on an overloaded host on purpose: libtest + nextest under a CPU/fork burner (ARGS="-p crate")
 	scripts/stress.sh $(ARGS)
 
-# Line-coverage floor: a ratchet. Raise it when coverage rises, never lower it.
+# Line-coverage floor: a ratchet. Raise it when coverage rises, never lower it. `make coverage`
+# needs cargo-llvm-cov (`make tools`) and `rustup component add llvm-tools-preview`.
 COVERAGE_FLOOR := 79
 
 coverage:         ## line coverage under nextest; fails below COVERAGE_FLOOR, writes lcov.info
@@ -95,6 +96,7 @@ tools:            ## dev tools as prebuilt binaries, at CI's versions (ci/tools.
 
 props:            ## property and model tests (tear) at 20x the runs, random seed (docs/development.md)
 	PBT_MAX_RUNS=$${PBT_MAX_RUNS:-50000} cargo test --workspace --lib -- props model
+	PBT_MAX_RUNS=$${PBT_SOCKET_RUNS:-1000} cargo test --workspace --lib -- sockets
 
 lint-scripts:     ## workflows, shell scripts, spelling, workflow security (scripts/lint.sh)
 	scripts/lint.sh

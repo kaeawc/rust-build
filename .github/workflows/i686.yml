@@ -33,7 +33,7 @@ jobs:
       - run: rustup show active-toolchain || rustup toolchain install
       - run: rustup target add i686-unknown-linux-gnu
       # 32-bit libc and the gcc -m32 runtime: the test binaries link, and ring's C compiles.
-      - run: sudo apt-get update -qq && sudo apt-get install -y -qq gcc-multilib
+      - run: scripts/ci/apt-install.sh gcc-multilib
       - run: >-
           cargo test --locked --profile ci --target i686-unknown-linux-gnu
           -p rb-core -p rb-tokens -p rb-tunnel -p rb-boundary-example
