@@ -31,8 +31,8 @@ How CI is laid out, what a red main means and how to forward-fix it.
    scripts/ci/dispatch.sh ci test <sha>
    ```
 
-   `scripts/ci/dispatch.sh <workflow> <jobs> [ref]` runs any job of `ci`, `web`, `miri`, `hosts` or `template` alone,
-   at any branch, tag or commit, without a push. It sends a `repository_dispatch` event, which
+   `scripts/ci/dispatch.sh <workflow> <jobs> [ref]` runs any job of `ci`, `web`, `miri`, `hosts`, `template` or
+   `strip` alone, at any branch, tag or commit, without a push. It sends a `repository_dispatch` event, which
    needs only Contents write (what a cloud agent session has); the same inputs (`jobs`, `ref`) are
    on each workflow's "Run workflow" button for `workflow_dispatch`. Dispatched runs get their own
    concurrency group, so they never delay or displace main's run, and they don't save caches.
@@ -40,12 +40,17 @@ How CI is laid out, what a red main means and how to forward-fix it.
 
 Job ids: `ci`: `fmt`, `scripts`, `lint`, `features`, `deny`, `semver`, `test`, `integration`,
 `coverage`, `build`. `web`: `web`, `e2e`. `miri`: `miri`. `hosts`: `macos`, `windows`. `template`:
-`template`. Several at once: `fmt,lint`; everything: `all`.
+`template`. `strip`: `strip`. Several at once: `fmt,lint`; everything: `all`.
 
 The `Hosts` workflow runs the tests on macOS and Windows (CI runs them on Linux and only lints the
 other hosts' `cfg` arms). It isn't part of the `ci` check: a host-only failure is fixed forward.
 The `Template` workflow checks that `scripts/template/init.py` still renames the whole tree
 ([docs/template.md](template.md)); also outside `ci`, also fixed forward.
+
+The `Strip` workflow strips throwaway copies of the template to fewer components
+([strip.md](strip.md)): on main, every preset builds, tests and passes `cargo deny`; on a PR, only
+the strip and its leftover check run, unless the PR changes the strip tool. Not part of the `ci`
+check either.
 
 ## Caches
 

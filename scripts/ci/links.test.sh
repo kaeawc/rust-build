@@ -19,7 +19,7 @@ cat >docs/guide.md <<'MD'
 
 <a id="row-b1"></a>
 
-## Frontend (`web/`)
+## Setup (`docs/`)
 
 Usage notes
 -----------
@@ -33,7 +33,7 @@ cat >README.md <<'MD'
 
 Good: [guide](docs/guide.md), [anchor](docs/guide.md#build-loop), [second](docs/guide.md#build-loop-1),
 [explicit](docs/guide.md#row-b1), [dir](docs/), [self](#readme), [root](/docs/guide.md),
-[code](docs/guide.md#frontend-web) [setext](docs/guide.md#usage-notes) [sharp](docs/guide.md#c) [closed](docs/guide.md#closed),
+[code](docs/guide.md#setup-docs) [setext](docs/guide.md#usage-notes) [sharp](docs/guide.md#c) [closed](docs/guide.md#closed),
 [site](https://example.com/missing), ![img](docs/guide.md "title"), `[code](missing.md)`.
 
 ```
