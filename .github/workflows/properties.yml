@@ -43,7 +43,7 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ inputs.ref }}
-      - run: rustup show active-toolchain || rustup toolchain install
+      - uses: ./.github/actions/toolchain
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: properties
@@ -74,7 +74,7 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ inputs.ref }}
-      - run: rustup show active-toolchain || rustup toolchain install
+      - uses: ./.github/actions/toolchain
       # No rust-cache: the loom build is small, and Kani builds with its own toolchain.
       - name: TLA+ (every config)
         run: scripts/verify.sh --require tla-all
