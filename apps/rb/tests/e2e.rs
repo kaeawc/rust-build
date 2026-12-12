@@ -656,6 +656,99 @@ async fn loadgen_against_a_live_server() {
     srv.shutdown().await;
 }
 
+/// Runs the `rb` binary off the async runtime so the in-process server keeps serving.
+async fn rb_cli(args: Vec<String>) -> std::process::Output {
+    tokio::task::spawn_blocking(move || {
+        std::process::Command::new(env!("CARGO_BIN_EXE_rb"))
+            .args(&args)
+            .env_remove("DATABASE_URL")
+            .env_remove("VALKEY_URL")
+            .env_remove("RB_URL")
+            .output()
+            .expect("run rb")
+    })
+    .await
+    .expect("join")
+}
+
+fn stdout_ok(out: &std::process::Output, what: &str) -> String {
+    let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
+    assert!(out.status.success(), "{what}: {:?}\nstdout: {stdout}\nstderr: {}", out.status, String::from_utf8_lossy(&out.stderr));
+    stdout
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn admin_commands_against_a_live_server() {
+    let srv = Server::start(None).await;
+    let h1 = client(ClientOptions::default());
+    // 5 seeded + 100 created: `rb admin users` has to follow the cursor past one 100-row page.
+    for i in 0..100 {
+        let _: User =
+            h1.post_json(&srv.url("http", "/api/users"), &serde_json::json!({"name": format!("user-{i}")})).await.expect("create");
+    }
+    let url = srv.url("http", "");
+    let admin = |rest: &[&str]| {
+        let mut args: Vec<String> = ["admin", "--url", &url].map(String::from).to_vec();
+        args.extend(rest.iter().map(ToString::to_string));
+        rb_cli(args)
+    };
+
+    let users: Vec<Value> = serde_json::from_str(&stdout_ok(&admin(&["users", "--json"]).await, "users --json")).expect("users json");
+    assert_eq!(users.len(), 105);
+    assert_eq!(users.last().map(|u| u["name"].clone()), Some(Value::from("user-99")));
+    let table = stdout_ok(&admin(&["users"]).await, "users");
+    assert!(table.starts_with("      ID  NAME\n"), "{table}");
+    assert!(table.ends_with("105 users\n"), "{table}");
+
+    let probes: Vec<Value> = serde_json::from_str(&stdout_ok(&admin(&["health", "--json"]).await, "health --json")).expect("health json");
+    assert!(!probes.is_empty() && probes.iter().all(|p| p["healthy"] == true), "{probes:?}");
+    let health = stdout_ok(&admin(&["health"]).await, "health");
+    assert!(health.lines().all(|l| l.starts_with("ok  ")), "{health}");
+
+    let traffic: Vec<Value> =
+        serde_json::from_str(&stdout_ok(&admin(&["traffic", "--json"]).await, "traffic --json")).expect("traffic json");
+    let posts = traffic.iter().find(|t| t["path"] == "/api/users" && t["method"] == "POST").expect("POST /api/users row");
+    assert_eq!(posts["count"], 100);
+    let table = stdout_ok(&admin(&["traffic"]).await, "traffic");
+    assert!(table.lines().next().is_some_and(|h| h.starts_with("METHOD")), "{table}");
+    assert!(table.lines().any(|l| l.starts_with("POST") && l.contains("/api/users")), "{table}");
+
+    let status = stdout_ok(&admin(&["status"]).await, "status");
+    assert!(status.contains("liveness   200") && status.contains("readiness  200"), "{status}");
+    assert!(status.contains("protocol   HTTP/1.1"), "{status}");
+
+    // Readiness flips while the server drains.
+    srv.state.set_shutting_down();
+    let status = stdout_ok(&admin(&["status"]).await, "status while draining");
+    assert!(status.contains("readiness  503"), "{status}");
+    srv.shutdown().await;
+
+    let down = admin(&["status"]).await;
+    assert!(!down.status.success(), "no server: status fails");
+}
+
+/// `rb migrate --fake` needs no database: the CI smoke for the migrate command.
+#[tokio::test]
+async fn migrate_fake_runs_without_a_database() {
+    let migrate = |rest: &[&str]| rb_cli(["migrate", "--fake"].iter().chain(rest).map(ToString::to_string).collect());
+    let embedded = rb_db::migrate::MIGRATIONS;
+    let last = embedded.last().expect("migrations").version;
+
+    let list = stdout_ok(&migrate(&["list"]).await, "list");
+    assert_eq!(list.lines().count(), embedded.len(), "{list}");
+    let status = stdout_ok(&migrate(&["status"]).await, "status");
+    assert!(status.contains(&format!("version: none  dirty: false  pending: {}", embedded.len())), "{status}");
+    let up = stdout_ok(&migrate(&["up"]).await, "up");
+    assert!(up.contains(&format!("version: {last}  dirty: false  pending: 0")), "{up}");
+    let one = stdout_ok(&migrate(&["up-one"]).await, "up-one");
+    assert!(one.contains("version: 1  dirty: false"), "{one}");
+    let forced = stdout_ok(&migrate(&["force", "none"]).await, "force none");
+    assert!(forced.contains("forced to None"), "{forced}");
+
+    let bad = migrate(&["force", "abc"]).await;
+    assert!(!bad.status.success(), "a non-numeric version is rejected");
+}
+
 /// A tunnel end running on an ephemeral port until `stop`.
 struct Running {
     addr: SocketAddr,
@@ -1170,6 +1263,35 @@ fn baked_manifest_dir_is_found() {
     let src = concat!("let a = 1;\nlet p = env!(", "\"CARGO_MANIFEST_DIR\");\n");
     assert_eq!(baked_manifest_dirs(src), vec![2]);
     assert_eq!(baked_manifest_dirs("std::env::var_os(\"CARGO_MANIFEST_DIR\")"), [] as [usize; 0]);
+}
+
+/// `rb devup` drives the repo's `docker-compose.yml`; `rb devup env` must point at what it
+/// publishes (same user, password, database and host ports).
+#[test]
+fn devup_env_matches_the_compose_file() {
+    let compose = repo_file("docker-compose.yml");
+    for service in ["postgres:", "valkey:", "otel-collector:", "api:"] {
+        assert!(compose.contains(&format!("\n  {service}\n")), "compose file defines {service}");
+    }
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_rb")).args(["devup", "env"]).output().expect("rb devup env");
+    let env = String::from_utf8(out.stdout).expect("utf8");
+    assert!(out.status.success());
+    let mut checked = 0;
+    for line in env.lines() {
+        let (_, url) = line.split_once('=').expect("KEY=value");
+        let (_, rest) = url.split_once("://").expect("scheme");
+        let (auth, host) = rest.split_once('@').unwrap_or(("", rest));
+        let port = host.split(['/', '?']).next().and_then(|h| h.rsplit_once(':')).map(|(_, p)| p).expect("port");
+        assert!(compose.contains(&format!("\"127.0.0.1:{port}:{port}\"")), "{line}: compose publishes {port}");
+        if let Some((user, pass)) = auth.split_once(':') {
+            let db = host.split_once('/').and_then(|(_, d)| d.split('?').next()).expect("database");
+            for want in [format!("POSTGRES_USER: {user}"), format!("POSTGRES_PASSWORD: {pass}"), format!("POSTGRES_DB: {db}")] {
+                assert!(compose.contains(&want), "{line}: compose sets {want}");
+            }
+        }
+        checked += 1;
+    }
+    assert_eq!(checked, 3, "{env}");
 }
 
 fn cells(line: &str) -> Option<Vec<&str>> {
