@@ -88,10 +88,20 @@ def timed(addr, op, users, n):
 def loop(addr, op, users, secs):
     conn = Conn(addr)
     end = time.monotonic() + secs
-    i = max(users // 4, 1000)  # past the cursors `time` used, so users-deep keeps missing
+    start = i = max(users // 4, 1000)  # past the cursors `time` used, so users-deep keeps missing
+    # users-deep has users // 2 distinct cursors; once i passes them they repeat, and a repeat
+    # within 30 s is a cache hit, not a store walk.
+    wraps = max(users // 2, 1) if op == "users-deep" else None
     while time.monotonic() < end:
         conn.call(*request(op, users, i))
         i += 1
+        # The next call repeats the cursor of the first: `wraps` calls after start, not at the next
+        # multiple of wraps (the two differ when start isn't one).
+        if wraps is not None and i - start == wraps:
+            print(f"warning: users-deep reuses its cursors after {wraps} calls ({wraps} distinct with "
+                  f"{users} users): later samples include page-cache hits. Use a larger -u or a "
+                  f"shorter -s.", file=sys.stderr)
+            wraps = None
 
 
 if __name__ == "__main__":
