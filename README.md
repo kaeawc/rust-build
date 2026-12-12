@@ -12,7 +12,7 @@ from a dated row in [docs/benchmarks.md](docs/benchmarks.md).
 
 | Path | What |
 | --- | --- |
-| `crates/rb-core` | Dependency-light building blocks: `Clock` (+ `Fake`), id generators, PCG random, retry with backoff + jitter, circuit breaker, token-bucket rate limiter, sharded TTL kv store, sync/async event bus, cursor pagination, latency stats. |
+| `crates/rb-core` | Dependency-light building blocks: `Clock` (+ `Fake`), id generators, PCG random, retry with backoff + jitter, circuit breaker, token-bucket rate limiter, sharded TTL kv store, sync/async event bus, cursor pagination, latency stats, waits with a clock deadline. |
 | `crates/rb-tokens` | HS256 JWT-compatible tokens on `ring` (alg pinned, exp/nbf with leeway, clock-injected). |
 | `crates/rb-tls` | rustls configs on the `ring` provider: server (optional mTLS), client (webpki roots / custom CA / insecure), self-signed dev certs. |
 | `crates/rb-server` | axum app + hyper-util serve loop: HTTP/1.1 and HTTP/2 (ALPN under TLS, h2c in plaintext), WebSockets (incl. RFC 8441 over h2), request ids, traffic stats, health/readiness probes, graceful drain. |
@@ -79,6 +79,9 @@ cargo run -p rb -- devup up postgres valkey && eval "$(cargo run -q -p rb -- dev
 cargo run -p rb --features full -- serve --migrate --jobs
 cargo run -p rb -- admin status                           # liveness, readiness, protocol, uptime
 ```
+
+The [devup workflow](.github/workflows/devup.yml) starts the whole stack on a CI runner whenever
+it changes, then checks the API with `rb admin status|health|users|traffic`.
 
 ### Tunnel
 
@@ -151,9 +154,12 @@ cargo run -p rb --features full -- serve --migrate      # apply pending migratio
 - `--migrate` (`RB_MIGRATE_ON_BOOT`) applies pending migrations at boot. Migrations share
   golang-migrate's `schema_migrations` table and advisory lock, so the Go and Rust tools can
   migrate the same database.
-- Integration tests run against real servers when `RB_TEST_DATABASE_URL`,
-  `RB_TEST_DATABASE_TLS_URL` (+ `RB_PG_CA`) and `RB_TEST_VALKEY_URL` are set, and skip otherwise:
-  `cargo nextest run -p rb --features postgres,valkey --test e2e -E 'test(/postgres|valkey/)'`.
+- Data-layer tests (`*_on_test_backend`) run on the in-memory fakes by default; with
+  `RB_TEST_DATABASE_URL` set each gets a throwaway database (`rb_test_<pid>_<n>`, dropped
+  `WITH (FORCE)` when it ends; the role needs `CREATEDB`). The other integration tests run when
+  `RB_TEST_DATABASE_URL`, `RB_TEST_DATABASE_TLS_URL` (+ `RB_PG_CA`) and `RB_TEST_VALKEY_URL` are
+  set, and skip otherwise:
+  `cargo nextest run -p rb --features postgres,valkey --test e2e -E 'test(/postgres|valkey|on_test_backend/)'`.
 
 ### Background jobs
 
@@ -250,11 +256,13 @@ CI (`.github/workflows/ci.yml`): `fmt` (no compile, no cache) · `lint` (clippy,
 plus macOS and Windows targets from Linux via `scripts/cross-clippy.sh`)
 · `test` (nextest, JUnit) · `coverage` (`cargo llvm-cov nextest`, fails below the line-coverage
 floor `COVERAGE_FLOOR` in the `Makefile`, which only ever rises; `lcov.info` artifact) ·
-`integration` (Postgres 17 + Valkey 8 services, TLS to Postgres) · `build` (release `rb` artifact),
+`integration` (matrix over Postgres 15–18, each with Valkey 8, TLS to Postgres) · `build` (release `rb` artifact),
 each with its own
 [rust-cache](https://github.com/Swatinem/rust-cache) key saved only from `main`, `--locked`,
-`CARGO_INCREMENTAL=0`, debuginfo-free `ci` profile, prebuilt tools via `taiki-e/install-action`,
-and superseded runs cancelled. The desktop workflow builds nightly on macOS, Linux and Windows, and only
+`CARGO_INCREMENTAL=0`, debuginfo-free `ci` profile, prebuilt tools via `taiki-e/install-action`.
+A PR's superseded runs are cancelled and docs- or web-only PRs skip the Rust steps; main's runs are
+coalesced (never cancelled; one run covers every merge since the last), and any job can be re-run
+alone at any commit to bisect a red main ([docs/ci.md](docs/ci.md)). The desktop workflow builds nightly on macOS, Linux and Windows, and only
 when something it depends on changed since the last successful nightly (or on demand). CI wall
 time and per-job times: [B4, B5](docs/benchmarks.md#build-loop).
 
@@ -361,7 +369,7 @@ deleting its `publish.workspace = true` line. From then on each release run:
 
 Internal dependencies are pinned exactly in root `[workspace.dependencies]`
 (`rb-core = { path = "crates/rb-core", version = "=0.1.0" }`); `make release` rewrites the pins
-with the version. Every crate already has a `README.md`, a `LICENSE` link and docs.rs settings.
+with the version. Every crate already has a `README.md`, `LICENSE-MIT` and `LICENSE-APACHE` links and docs.rs settings.
 What a crate needs before it can opt in:
 
 - Every internal crate it depends on is publishable too (crates.io needs them all).
@@ -391,3 +399,10 @@ What a crate needs before it can opt in:
   checkout doesn't persist credentials; outside contributors' workflow runs need approval.
 - Secret scanning with push protection, Dependabot alerts and security updates, private
   vulnerability reporting ([SECURITY.md](SECURITY.md)).
+
+## License
+
+Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or [MIT license](LICENSE-MIT)
+at your option, the Rust ecosystem's usual dual license. Unless you explicitly state otherwise, any
+contribution intentionally submitted for inclusion in this project by you, as defined in the
+Apache-2.0 license, shall be dual licensed as above, without any additional terms or conditions.

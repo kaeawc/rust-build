@@ -35,6 +35,7 @@ impl Latencies {
             self.samples.sort_unstable();
             self.sorted = true;
         }
+        #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "saturating cast, clamped below")]
         let rank = ((p / 100.0) * self.samples.len() as f64).ceil() as usize;
         self.samples[rank.clamp(1, self.samples.len()) - 1]
     }
@@ -43,7 +44,7 @@ impl Latencies {
         if self.samples.is_empty() {
             return Duration::ZERO;
         }
-        self.samples.iter().sum::<Duration>() / self.samples.len() as u32
+        self.samples.iter().sum::<Duration>() / u32::try_from(self.samples.len()).unwrap_or(u32::MAX)
     }
 
     pub fn merge(&mut self, other: &Latencies) {
@@ -70,7 +71,7 @@ pub fn parse_duration(s: &str) -> Option<Duration> {
         "h" => n * 3600.0,
         _ => return None,
     };
-    (secs.is_finite() && secs >= 0.0).then(|| Duration::from_secs_f64(secs))
+    Duration::try_from_secs_f64(secs).ok()
 }
 
 #[cfg(test)]
@@ -101,5 +102,7 @@ mod tests {
         assert_eq!(parse_duration("1.5s"), Some(Duration::from_millis(1500)));
         assert_eq!(parse_duration("abc"), None);
         assert_eq!(parse_duration("5x"), None);
+        // Past Duration::MAX: None instead of a panic.
+        assert_eq!(parse_duration(&format!("{}h", "9".repeat(30))), None);
     }
 }

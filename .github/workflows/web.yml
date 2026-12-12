@@ -18,11 +18,27 @@ on:
       - ".github/workflows/web.yml"
   pull_request:
     paths: *paths
+  # Run one job at one commit (docs/ci.md): "Run workflow", or
+  # `scripts/ci/dispatch.sh web <jobs> <ref>` (repository_dispatch).
   workflow_dispatch:
+    inputs:
+      jobs:
+        description: "Comma-separated job ids (web,e2e) or all"
+        required: false
+        default: all
+        type: string
+      ref:
+        description: "Branch, tag or full commit SHA to check out (default: the workflow's ref)"
+        required: false
+        type: string
+  repository_dispatch:
+    types: [web]
 
+# Main coalesces (never cancels; the newest push waits), PRs cancel superseded runs, dispatched
+# runs get their own group. See ci.yml.
 concurrency:
-  group: web-${{ github.ref }}
-  cancel-in-progress: true
+  group: web-${{ contains(fromJSON('["workflow_dispatch","repository_dispatch"]'), github.event_name) && github.run_id || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -38,6 +54,7 @@ env:
 jobs:
   # Lint, types, unit/component tests with the coverage gate, dead code, production build.
   web:
+    if: contains(format(',{0},', inputs.jobs || github.event.client_payload.jobs || 'all'), ',web,') || (inputs.jobs || github.event.client_payload.jobs || 'all') == 'all'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     defaults:
@@ -47,6 +64,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          ref: ${{ inputs.ref || github.event.client_payload.ref }}
       # Only GitHub-owned actions are allowed, so no oven-sh/setup-bun: npm (preinstalled, with
       # registry integrity checks) installs the pinned version.
       - name: Install bun
@@ -71,18 +89,19 @@ jobs:
   # Rust side: ts-rs bindings match the DTOs, then Playwright + axe against the real binary
   # (`rb serve` built with --features web, so the embedded assets and headers are what ships).
   e2e:
+    if: contains(format(',{0},', inputs.jobs || github.event.client_payload.jobs || 'all'), ',e2e,') || (inputs.jobs || github.event.client_payload.jobs || 'all') == 'all'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          ref: ${{ inputs.ref || github.event.client_payload.ref }}
       - run: rustup show active-toolchain || rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: web
-          cache-on-failure: true
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: ${{ github.event_name == 'push' }}
       - name: TypeScript bindings match the Rust DTOs
         run: |
           make types

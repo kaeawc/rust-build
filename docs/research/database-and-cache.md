@@ -98,7 +98,7 @@ golang-migrate's semantics, to reproduce exactly:
 
 - **Before each file:** write `version = N, dirty = true`.
 - **Run the file:** run the whole file with `batch_execute`, using the simple-query protocol. That
-  gives the same implicit-transaction behaviour as pgx `Exec`.
+  gives the same implicit-transaction behavior as pgx `Exec`.
 - **After each file:** write `dirty = false`.
 - **Dirty databases:** refuse to run while dirty until `force`.
 - **Lock:** take the lock with `pg_advisory_lock(id)`.

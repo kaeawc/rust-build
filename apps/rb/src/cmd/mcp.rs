@@ -8,7 +8,7 @@ use crate::backend::DbArgs;
 use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader};
 
 #[derive(clap::Args)]
-pub struct Args {
+pub(crate) struct Args {
     #[command(flatten)]
     db: DbArgs,
     /// Token secret for the `token.*` tools.
@@ -16,7 +16,7 @@ pub struct Args {
     secret: String,
 }
 
-pub async fn run(a: Args) -> anyhow::Result<()> {
+pub(crate) async fn run(a: Args) -> anyhow::Result<()> {
     let mut server = rb_server::mcp::McpServer::new(super::call::local_state(&a.db, a.secret).await?);
     let mut lines = BufReader::new(tokio::io::stdin()).lines();
     let mut out = tokio::io::stdout();

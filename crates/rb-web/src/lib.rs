@@ -10,7 +10,7 @@
 //! | `Accept-Encoding: br` / `gzip` and a `.br` / `.gz` sibling exists | that variant, with `Content-Encoding` and `Vary: Accept-Encoding` |
 //! | UI not built when the binary was | 503 `web UI not built` |
 //!
-//! ETags are SHA-256 (ring) of each representation. HTML gets [`CSP`]. `/api/*` never reaches
+//! `ETags` are SHA-256 (ring) of each representation. HTML gets [`CSP`]. `/api/*` never reaches
 //! this: `rb_server::router_with_fallback` keeps JSON 404s there.
 
 use axum::Router;
@@ -20,6 +20,7 @@ use axum::response::{IntoResponse, Response};
 use http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use include_dir::{Dir, include_dir};
 use std::collections::HashMap;
+use std::path::Path;
 use std::sync::Arc;
 
 static DIST: Dir<'static> = include_dir!("$RB_WEB_DIST");
@@ -125,7 +126,7 @@ impl Spa {
         let files: HashMap<String, &'static [u8]> = files.into_iter().collect();
         let mut assets = HashMap::new();
         for (path, body) in &files {
-            if path.ends_with(".br") || path.ends_with(".gz") {
+            if Path::new(path).extension().is_some_and(|e| e.eq_ignore_ascii_case("br") || e.eq_ignore_ascii_case("gz")) {
                 continue;
             }
             let variant =
@@ -292,7 +293,7 @@ mod tests {
         let tag = hv(&h, header::ETAG).to_string();
         let (status, h, body) = get(&spa, Method::GET, "/users", &[("if-none-match", &format!("\"nope\", W/{tag}"))]).await;
         assert_eq!(status, StatusCode::NOT_MODIFIED);
-        assert!(body.is_empty());
+        assert_eq!(body, [] as [u8; 0]);
         assert_eq!(hv(&h, header::ETAG), tag);
         let (status, _, _) = get(&spa, Method::GET, "/", &[("if-none-match", "\"other\"")]).await;
         assert_eq!(status, StatusCode::OK);
@@ -333,7 +334,7 @@ mod tests {
             .await
             .expect("response");
         assert_eq!(resp.status(), StatusCode::OK);
-        assert_eq!(resp.headers().get(header::CACHE_CONTROL).map(|v| v.as_bytes()), Some(&b"no-cache"[..]));
+        assert_eq!(resp.headers().get(header::CACHE_CONTROL).map(http::HeaderValue::as_bytes), Some(&b"no-cache"[..]));
     }
 
     #[test]

@@ -14,7 +14,7 @@ enum Preset {
 }
 
 #[derive(clap::Args)]
-pub struct Args {
+pub(crate) struct Args {
     #[arg(long, value_enum, default_value = "standard")]
     preset: Preset,
     #[arg(long, default_value = ".env")]
@@ -39,7 +39,7 @@ fn render(p: Preset, secret: &str) -> String {
     s
 }
 
-pub fn run(a: Args) -> anyhow::Result<()> {
+pub(crate) fn run(a: Args) -> anyhow::Result<()> {
     anyhow::ensure!(a.force || !a.out.exists(), "{} exists (pass --force to overwrite)", a.out.display());
     let secret = match a.preset {
         Preset::Production => {

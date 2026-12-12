@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 #[derive(clap::Args)]
-pub struct Args {
+pub(crate) struct Args {
     /// Address to listen on.
     #[arg(long, env = "RB_ADDR", default_value = "127.0.0.1:8080")]
     addr: String,
@@ -26,7 +26,7 @@ pub struct Args {
     tls: ServerTls,
 }
 
-pub async fn run(a: Args) -> anyhow::Result<()> {
+pub(crate) async fn run(a: Args) -> anyhow::Result<()> {
     let clock: rb_core::clock::SharedClock = Arc::new(rb_core::clock::System);
     let tls = a.tls.config(&[rb_tls::ALPN_H2, rb_tls::ALPN_HTTP11])?;
 
