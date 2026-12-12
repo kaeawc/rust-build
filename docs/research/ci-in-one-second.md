@@ -4,11 +4,13 @@ Research date: 2026-12-12. Toolchain: Rust 1.99.1. Status: exploration with meas
 tool built. Every number links a row in [benchmarks.md](../benchmarks.md); arithmetic on those rows
 is marked "derived".
 
-It builds on the coalesced main CI and per-job dispatch in draft PR #97 (`docs/ci.md`,
-`scripts/ci/dispatch.sh`, `scripts/ci/result.sh`, `scripts/ci/changes.sh`, `ci/tools.txt`, tear).
-**That PR isn't merged yet.** On main today a newer push cancels the running main run
-(`cancel-in-progress: true`), so a merge can go unchecked until a later run finishes. The backstop
-argument below assumes #97 lands first.
+It builds on the coalesced main CI and per-job dispatch from #97 (`docs/ci.md`,
+`scripts/ci/dispatch.sh`, `scripts/ci/result.sh`, `scripts/ci/changes.sh`, `ci/tools.txt`, tear),
+merged on 2026-12-12. A running main run is no longer cancelled by a newer push (`cancel-in-progress`
+is PR-only). Pushes that land while a run is going wait, and the next run covers all of them
+together (coalesced), so every merge is checked within at most two runs. That's the backstop the
+argument below relies on.
+The baseline rows (C1–C9) were measured before #97 merged.
 
 ## The short answer
 
@@ -281,7 +283,7 @@ would be missed.
 
 ## 5. A path to one second
 
-1. Land #97 (the backstop) and the PR-path trims (tool 0). PRs get faster with no trust change.
+1. #97 (the backstop) has landed; next, the PR-path trims (tool 0). PRs get faster with no trust change.
 2. Tool 4's run-time read audit on main, starting as a report. Then tool 2 keyed on it, read by an
    Actions `verify` job. Unchanged inputs answer in one Actions job (at least 5 s, C3).
 3. Tool 1 in the #78 gate. Attested PRs answer through the same `verify` job (at least 5 s, C3).
