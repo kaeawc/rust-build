@@ -97,6 +97,10 @@ await_holding_lock = "deny"
 [profile.dev]
 # Line tables keep backtraces useful at a fraction of full debuginfo's codegen + link time.
 debug = "line-tables-only"
+# Incremental builds default to 256 codegen units; 16 rebuilds faster after an edit and builds
+# faster from clean (docs/benchmarks.md B8, B9; scripts/bench-variants.sh). Non-incremental profiles
+# (`ci`, `release`) already use 16.
+codegen-units = 16
 
 [profile.dev.package."*"]
 # Dependencies: no debuginfo at all (they're built once and cached; smaller objects link faster).
