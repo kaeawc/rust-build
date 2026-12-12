@@ -1,7 +1,7 @@
 //! Builds storage backends from flags/env. Each backend needs its cargo feature; asking for one
 //! the binary wasn't built with is an error that says which feature to enable.
 
-#[cfg_attr(not(any(feature = "postgres", feature = "valkey")), allow(unused_imports))]
+#[cfg_attr(not(any(feature = "postgres", feature = "valkey")), expect(unused_imports, reason = "used by the backend features"))]
 use anyhow::{Context as _, bail};
 use rb_core::cache::Cache;
 use rb_core::clock::SharedClock;
@@ -10,11 +10,11 @@ use rb_jobs::{MemStore, Store};
 use std::sync::Arc;
 
 #[derive(clap::Args, Clone, Debug, Default)]
-pub struct DbArgs {
-    /// Postgres URL, e.g. postgres://user:pass@localhost:5432/app?sslmode=disable (feature `postgres`).
+pub(crate) struct DbArgs {
+    /// Postgres URL, e.g. <postgres://user:pass@localhost:5432/app?sslmode=disable> (feature `postgres`).
     #[arg(long, env = "DATABASE_URL", hide_env_values = true)]
     pub database_url: Option<String>,
-    /// Valkey URL, e.g. redis://localhost:6379 or rediss://… (feature `valkey`).
+    /// Valkey URL, e.g. <redis://localhost:6379> or rediss://… (feature `valkey`).
     #[arg(long, env = "VALKEY_URL", hide_env_values = true)]
     pub valkey_url: Option<String>,
     /// Postgres pool size.
@@ -23,7 +23,7 @@ pub struct DbArgs {
 }
 
 #[cfg(feature = "postgres")]
-pub fn pool(a: &DbArgs) -> anyhow::Result<Option<rb_db::pg::Pool>> {
+pub(crate) fn pool(a: &DbArgs) -> anyhow::Result<Option<rb_db::pg::Pool>> {
     a.database_url.as_deref().map(|url| rb_db::pg::pool(url, a.db_pool_size).context("postgres pool")).transpose()
 }
 
@@ -34,7 +34,8 @@ fn require_postgres(a: &DbArgs) -> anyhow::Result<()> {
     Ok(())
 }
 
-pub async fn cache(a: &DbArgs) -> anyhow::Result<Option<Arc<dyn Cache>>> {
+#[cfg_attr(not(feature = "valkey"), expect(clippy::unused_async, reason = "awaits only with `valkey`"))]
+pub(crate) async fn cache(a: &DbArgs) -> anyhow::Result<Option<Arc<dyn Cache>>> {
     let Some(url) = a.valkey_url.as_deref() else { return Ok(None) };
     #[cfg(feature = "valkey")]
     {
@@ -49,7 +50,7 @@ pub async fn cache(a: &DbArgs) -> anyhow::Result<Option<Arc<dyn Cache>>> {
 }
 
 /// The user store: Postgres when `DATABASE_URL` is set, otherwise the seeded in-memory store.
-pub fn user_store(a: &DbArgs) -> anyhow::Result<Arc<dyn rb_server::UserStore>> {
+pub(crate) fn user_store(a: &DbArgs) -> anyhow::Result<Arc<dyn rb_server::UserStore>> {
     require_postgres(a)?;
     #[cfg(feature = "postgres")]
     if let Some(p) = pool(a)? {
@@ -59,7 +60,8 @@ pub fn user_store(a: &DbArgs) -> anyhow::Result<Arc<dyn rb_server::UserStore>> {
 }
 
 /// The job store: Postgres (with LISTEN) when `DATABASE_URL` is set, otherwise in-memory.
-pub async fn job_store(a: &DbArgs, clock: SharedClock) -> anyhow::Result<Arc<dyn Store>> {
+#[cfg_attr(not(feature = "postgres"), expect(clippy::unused_async, reason = "awaits only with `postgres`"))]
+pub(crate) async fn job_store(a: &DbArgs, clock: SharedClock) -> anyhow::Result<Arc<dyn Store>> {
     require_postgres(a)?;
     #[cfg(feature = "postgres")]
     if let (Some(p), Some(url)) = (pool(a)?, a.database_url.as_deref()) {
@@ -68,7 +70,7 @@ pub async fn job_store(a: &DbArgs, clock: SharedClock) -> anyhow::Result<Arc<dyn
     Ok(Arc::new(MemStore::new(clock)))
 }
 
-pub fn migrator(a: &DbArgs, fake: bool) -> anyhow::Result<Box<dyn Migrator>> {
+pub(crate) fn migrator(a: &DbArgs, fake: bool) -> anyhow::Result<Box<dyn Migrator>> {
     if fake {
         return Ok(Box::new(FakeMigrator::new(MIGRATIONS)));
     }

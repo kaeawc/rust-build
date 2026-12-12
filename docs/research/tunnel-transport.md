@@ -28,7 +28,7 @@ The new crates would be `quinn-proto`, `quinn-udp`, `socket2`, `rustc-hash`, `we
 **What it would buy:**
 
 - No head-of-line blocking between streams. With HTTP/2 over one TCP connection, one lost packet
-  stalls every tunnelled connection. QUIC streams are independent. This is the main gain on lossy
+  stalls every tunneled connection. QUIC streams are independent. This is the main gain on lossy
   or long-haul links.
 - Connection migration when the client's IP changes (laptops, mobile), and 0-RTT/1-RTT setup.
 - One QUIC stream per TCP connection maps directly to what the h2 mode does now: open a
@@ -46,7 +46,7 @@ The new crates would be `quinn-proto`, `quinn-udp`, `socket2`, `rustc-hash`, `we
 
 **Recommendation:** don't add QUIC yet. HTTP/2 multiplexing covers the connection-count and
 handshake-cost problems that motivated #9. Revisit when (a) a user needs the tunnel over lossy
-links where HOL blocking shows up in measurements, or (b) connect-tcp and `h3` stabilise, so the
+links where HOL blocking shows up in measurements, or (b) connect-tcp and `h3` stabilize, so the
 QUIC mode can follow a standard instead of a private framing. The shape would then be: a `quic`
 cargo feature on `rb-tunnel` (off by default, like `otel`), `rb tunnel server --quic-listen`, and
 a client `--mode quic` that falls back to `h2`, then `raw`.

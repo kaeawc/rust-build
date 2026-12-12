@@ -3,6 +3,25 @@
 fail-fast = true
 slow-timeout = { period = "10s", terminate-after = 3 }
 
+# Groups cap how many of a kind of test run at once. A heavy test joins a group with a reason;
+# a slow test gets its own override with a reason, never a global timeout bump.
+[test-groups]
+# Tests that run the built `rb` binary and its clients over every front (HTTP, MCP over stdio,
+# the CLI): each spawns processes and a server, so one per CPU keeps a loaded runner from timing
+# them out.
+fronts = { max-threads = "num-cpus" }
+# Release-script tests: each builds a throwaway git repository and runs the release scripts
+# (git, bash, a fake cargo and gh), which are process-heavy and touch the filesystem a lot.
+release-scripts = { max-threads = 2 }
+
+[[profile.default.overrides]]
+filter = "binary(e2e) & test(/^table_walk/)"
+test-group = "fronts"
+
+[[profile.default.overrides]]
+filter = "binary(e2e) & test(/^release_/)"
+test-group = "release-scripts"
+
 [profile.ci]
 fail-fast = false
 # No retries: a retry hides a test that fails under load, which is often a real bug in time-based

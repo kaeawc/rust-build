@@ -22,7 +22,7 @@ pub(crate) mod testutil {
     use std::task::{Context, Poll, Waker};
 
     /// Polls a future that never really waits (fake sleepers, ready futures) to completion.
-    pub fn block_on<F: Future>(f: F) -> F::Output {
+    pub(crate) fn block_on<F: Future>(f: F) -> F::Output {
         let mut f = std::pin::pin!(f);
         let mut cx = Context::from_waker(Waker::noop());
         loop {

@@ -1610,6 +1610,7 @@ dependencies = [
  "base64 0.23.1",
  "serde",
  "serde_json",
+ "tear-pbt",
  "ts-rs",
 ]
 
@@ -1705,6 +1706,7 @@ dependencies = [
  "ring",
  "serde",
  "serde_json",
+ "tear-pbt",
  "thiserror",
  "ts-rs",
 ]
@@ -1721,6 +1723,7 @@ dependencies = [
  "rb-core",
  "rb-telemetry",
  "rb-tls",
+ "tear-pbt",
  "tokio",
  "tokio-rustls",
  "tracing",
@@ -2143,6 +2146,35 @@ name = "synstructure"
 version = "0.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "901704edd0dfe137f1987838ee4f259e4e063c31371bdb423f7ae38ec6f77f02"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
+]
+
+[[package]]
+name = "tear-pbt"
+version = "0.1.0"
+source = "git+https://github.com/anomalyco/tear?rev=74fd1de97271b8ad097bddf847905281b6650e6b#74fd1de97271b8ad097bddf847905281b6650e6b"
+dependencies = [
+ "serde_json",
+ "tear-pbt-core",
+ "tear-pbt-macros",
+]
+
+[[package]]
+name = "tear-pbt-core"
+version = "0.1.0"
+source = "git+https://github.com/anomalyco/tear?rev=74fd1de97271b8ad097bddf847905281b6650e6b#74fd1de97271b8ad097bddf847905281b6650e6b"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "tear-pbt-macros"
+version = "0.1.0"
+source = "git+https://github.com/anomalyco/tear?rev=74fd1de97271b8ad097bddf847905281b6650e6b#74fd1de97271b8ad097bddf847905281b6650e6b"
 dependencies = [
  "proc-macro2",
  "quote",

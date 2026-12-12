@@ -259,8 +259,10 @@ floor `COVERAGE_FLOOR` in the `Makefile`, which only ever rises; `lcov.info` art
 `integration` (matrix over Postgres 15–18, each with Valkey 8, TLS to Postgres) · `build` (release `rb` artifact),
 each with its own
 [rust-cache](https://github.com/Swatinem/rust-cache) key saved only from `main`, `--locked`,
-`CARGO_INCREMENTAL=0`, debuginfo-free `ci` profile, prebuilt tools via `taiki-e/install-action`,
-and superseded runs cancelled. The desktop workflow builds nightly on macOS, Linux and Windows, and only
+`CARGO_INCREMENTAL=0`, debuginfo-free `ci` profile, prebuilt tools via `taiki-e/install-action`.
+A PR's superseded runs are cancelled and docs- or web-only PRs skip the Rust steps; main's runs are
+coalesced (never cancelled; one run covers every merge since the last), and any job can be re-run
+alone at any commit to bisect a red main ([docs/ci.md](docs/ci.md)). The desktop workflow builds nightly on macOS, Linux and Windows, and only
 when something it depends on changed since the last successful nightly (or on demand). CI wall
 time and per-job times: [B4, B5](docs/benchmarks.md#build-loop).
 
@@ -367,7 +369,7 @@ deleting its `publish.workspace = true` line. From then on each release run:
 
 Internal dependencies are pinned exactly in root `[workspace.dependencies]`
 (`rb-core = { path = "crates/rb-core", version = "=0.1.0" }`); `make release` rewrites the pins
-with the version. Every crate already has a `README.md`, a `LICENSE` link and docs.rs settings.
+with the version. Every crate already has a `README.md`, `LICENSE-MIT` and `LICENSE-APACHE` links and docs.rs settings.
 What a crate needs before it can opt in:
 
 - Every internal crate it depends on is publishable too (crates.io needs them all).
@@ -397,3 +399,10 @@ What a crate needs before it can opt in:
   checkout doesn't persist credentials; outside contributors' workflow runs need approval.
 - Secret scanning with push protection, Dependabot alerts and security updates, private
   vulnerability reporting ([SECURITY.md](SECURITY.md)).
+
+## License
+
+Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or [MIT license](LICENSE-MIT)
+at your option, the Rust ecosystem's usual dual license. Unless you explicitly state otherwise, any
+contribution intentionally submitted for inclusion in this project by you, as defined in the
+Apache-2.0 license, shall be dual licensed as above, without any additional terms or conditions.

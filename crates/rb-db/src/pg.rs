@@ -159,7 +159,7 @@ pub async fn ping(pool: &Pool) -> Result<(), PgError> {
 const LOCK_SALT: u32 = 1_486_364_155;
 
 /// golang-migrate's advisory-lock id for `schema_migrations` in `schema` of `database`
-/// (`database/util.go` GenerateAdvisoryLockId, as called by the pgx/v5 driver).
+/// (`database/util.go` `GenerateAdvisoryLockId`, as called by the pgx/v5 driver).
 pub fn advisory_lock_id(database: &str, schema: &str) -> i64 {
     let key = format!("{schema}\0schema_migrations\0{database}");
     i64::from(crc32fast::hash(key.as_bytes()).wrapping_mul(LOCK_SALT))
@@ -208,7 +208,7 @@ impl PgMigrator {
         })
     }
 
-    /// golang-migrate's SetVersion: truncate, then record `(version, dirty)` (a missing version is
+    /// golang-migrate's `SetVersion`: truncate, then record `(version, dirty)` (a missing version is
     /// stored as -1 only while dirty).
     async fn write(c: &mut PooledClient, version: Option<i64>, dirty: bool) -> Result<(), MigrateError> {
         let tx = c.transaction().await.map_err(db)?;

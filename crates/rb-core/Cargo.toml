@@ -24,6 +24,9 @@ serde.workspace = true
 serde_json.workspace = true
 ts-rs = { workspace = true, optional = true }
 
+[dev-dependencies]
+tear-pbt.workspace = true
+
 [lints]
 workspace = true
 

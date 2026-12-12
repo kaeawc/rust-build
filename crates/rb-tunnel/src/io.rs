@@ -14,7 +14,7 @@ impl<T: AsyncRead + AsyncWrite + Send + Unpin> Stream for T {}
 
 pub type BoxStream = Box<dyn Stream>;
 
-/// Tracks the last time bytes moved, against a [`Clock`], so the idle rule is testable without
+/// Tracks the last time bytes moved, against a [`Clock`](rb_core::clock::Clock), so the idle rule is testable without
 /// waiting.
 #[derive(Clone)]
 pub struct IdleTracker {

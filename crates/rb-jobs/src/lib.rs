@@ -196,6 +196,7 @@ impl Client {
     }
 
     /// Counts inserts in `metrics` (`jobs_enqueued_total`).
+    #[must_use]
     pub fn with_metrics(mut self, metrics: JobMetrics) -> Self {
         self.metrics = Some(metrics);
         self
@@ -253,7 +254,7 @@ mod tests {
 
     #[test]
     fn unique_keys_depend_on_args_and_window() {
-        let t0 = UNIX_EPOCH + Duration::from_secs(1_700_000_000 / 60 * 60);
+        let t0 = UNIX_EPOCH + Duration::from_mins(28_333_333);
         let a = NewJob::from_args(&PingArgs { message: "hi".into() }, t0).expect("job");
         let b = NewJob::from_args(&PingArgs { message: "hi".into() }, t0 + Duration::from_secs(30)).expect("job");
         let c = NewJob::from_args(&PingArgs { message: "yo".into() }, t0).expect("job");
