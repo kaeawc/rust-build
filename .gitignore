@@ -3,6 +3,7 @@
 /certs
 .env
 junit.xml
+lcov.info
 *.png
 !docs/**/*.png
 # scripts/release output

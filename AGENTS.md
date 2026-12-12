@@ -31,6 +31,10 @@ Rust port of golang-build: API server, CLI clients, TLS tunnel, and a Rune deskt
   platform-only crate gates itself with `#![cfg(target_os = "…")]` and callers depend on it under
   `[target.'cfg(target_os = "…")'.dependencies]`. CI lints macOS and Windows from Linux with
   `scripts/cross-clippy.sh <target>`; run it when you touch `cfg`-gated code.
+- Rust line coverage has a floor (`COVERAGE_FLOOR` in the `Makefile`, enforced by the CI
+  `coverage` job): raise the floor with coverage, never lower it. Locally: `make coverage`, or
+  `cargo llvm-cov nextest --workspace --summary-only` (needs `cargo-llvm-cov` and the
+  `llvm-tools-preview` component).
 - No `unsafe` outside the crates in "Unsafe boundaries" below; the workspace forbids it. A new
   boundary crate follows `docs/unsafe-boundaries.md` and is listed there in the same PR
   (`scripts/check-unsafe.sh`, CI `fmt` job, enforces both).
@@ -63,6 +67,7 @@ Rust port of golang-build: API server, CLI clients, TLS tunnel, and a Rune deskt
 ```bash
 cargo c                      # check --all-targets
 cargo t                      # nextest run (or: cargo test)
+make coverage                # line coverage; fails below the floor
 cargo lint                   # clippy --all-targets -D warnings
 cargo fmt --all
 cargo deny check             # dependency policy (cargo binstall cargo-deny)
@@ -71,6 +76,9 @@ scripts/check-unsafe.sh      # unsafe only in listed boundary crates, with SAFET
 cd desktop && cargo test     # Rune headless view tests
 make web-test                # web: lint, types, unit tests + coverage gate, knip, build (bun)
 make web-e2e                 # web: Playwright + axe against rb serve --features web
+# Postgres/Valkey integration (skips unless RB_TEST_DATABASE_URL, RB_TEST_DATABASE_TLS_URL + RB_PG_CA,
+# RB_TEST_VALKEY_URL are set; CI's `integration` job sets them):
+cargo nextest run -p rb --features postgres,valkey --test e2e -E 'test(/postgres|valkey/)'
 ```
 
 After any change: `cargo c && cargo lint && cargo t`.
@@ -89,6 +97,7 @@ safe crates.
 - `crates/rb-tokens` — HS256 tokens.
 - `crates/rb-tls` — rustls (ring) server/client configs, self-signed certs, key file permissions (`keyfile`: the `cfg`-gating example).
 - `crates/rb-server` — axum router (`api.rs`), capability table (`methods.rs`) and its MCP front (`mcp.rs`), serve loop (`serve.rs`), state/probes, traffic recorder, `UserStore`.
+- `crates/rb-db` — Postgres pool + TLS (`pg.rs`, feature `postgres`), golang-migrate-compatible migrations (`migrate.rs`, files in `sql/migrations`), `ValkeyCache` (`valkey.rs`, feature `valkey`). Features on `apps/rb`: `postgres`, `valkey`, `full`.
 - `crates/rb-client` — `HttpClient` (custom TCP+TLS connector, ALPN h2), `ws`, `loadgen`.
 - `crates/rb-tunnel` — TLS tunnel server/client: raw 1:1 and HTTP/2-multiplexed modes (`server.rs`, `client.rs`), target allowlist (`allow.rs`), stream path codec (`target.rs`), relay + idle timeout (`io.rs`).
 - `apps/rb` — CLI; one module per subcommand under `src/cmd/`.

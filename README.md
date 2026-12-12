@@ -16,12 +16,29 @@ from a dated row in [docs/benchmarks.md](docs/benchmarks.md).
 | `crates/rb-tokens` | HS256 JWT-compatible tokens on `ring` (alg pinned, exp/nbf with leeway, clock-injected). |
 | `crates/rb-tls` | rustls configs on the `ring` provider: server (optional mTLS), client (webpki roots / custom CA / insecure), self-signed dev certs. |
 | `crates/rb-server` | axum app + hyper-util serve loop: HTTP/1.1 and HTTP/2 (ALPN under TLS, h2c in plaintext), WebSockets (incl. RFC 8441 over h2), request ids, traffic stats, health/readiness probes, graceful drain. |
+| `crates/rb-db` | Storage backends behind features: Postgres (`postgres`: tokio-postgres + deadpool, TLS through rustls/ring) with golang-migrate-compatible migrations from `sql/migrations`, and a Valkey cache (`valkey`). |
 | `crates/rb-client` | Pooled HTTP/1.1 + HTTP/2 client whose connector does TCP + rustls itself, WebSocket client (`ws://`/`wss://`), load-generation engine with live snapshots. |
 | `crates/rb-tunnel` | stunnel-style TLS tunnel: server terminates TLS → TCP upstream; client accepts TCP → TLS to the server. HTTP/2 multiplexing (one TLS connection, an extended-CONNECT stream per TCP connection) with fallback to 1:1, per-stream targets checked against an allowlist, SNI routing, idle timeouts/keepalives, mTLS in every mode, `rb_tunnel_*` metrics. |
 | `crates/rb-web` | Serves the web UI from inside the binary (feature `web`): precompressed `.br`/`.gz`, SHA-256 ETags, immutable hashed assets, SPA fallback, CSP. |
 | `web/` | The web UI: TypeScript SPA (bun, Vite 8, React 19, TanStack Router + Query, Tailwind 4, shadcn/ui on Radix). Types come from the Rust DTOs via ts-rs. |
 | `apps/rb` | The `rb` CLI: `serve`, `get`, `ws`, `loadgen`, `tunnel server|client`, `cert`, `token issue|verify`, `env`. |
 | `desktop/` | Rune desktop control panel (its own workspace): health + HTTP version, per-route traffic, 5 s load test, WebSocket ping, embedded server. |
+
+## Install
+
+Each release attaches a prebuilt `rb` for Linux (glibc and static musl, x86_64 and aarch64), macOS
+(Apple silicon and Intel) and Windows (x86_64). [cargo-binstall](https://github.com/cargo-bins/cargo-binstall)
+downloads the one for your machine instead of compiling:
+
+```bash
+cargo binstall --git https://github.com/kaeawc/rust-build rb   # reads the metadata from this repo
+cargo binstall rb                                               # once `rb` is on crates.io
+```
+
+The `[package.metadata.binstall]` block in `apps/rb/Cargo.toml` points at the release archives,
+and every release run checks it against them (`scripts/release/check-binstall.sh`). No release has
+been published yet, so these commands work from the first release on. Until then, build from
+source with `cargo install --path apps/rb`.
 
 ## Quick start
 
@@ -91,6 +108,28 @@ make types        # regenerate web/src/api/gen from the Rust DTOs (CI fails on d
   Makefile targets and `rb-web` in the root `Cargo.toml`. The `ts` features and
   `cfg_attr(feature = "ts", …)` lines are inert; `rg 'feature = "ts"'` finds them.
 
+### Postgres and Valkey
+
+Off by default. Build with `--features postgres`, `valkey`, or `full` (everything: `otel`,
+`postgres`, `valkey`, `web`; what releases and the Docker image ship).
+
+```bash
+export DATABASE_URL='postgres://user:pass@localhost:5432/app?sslmode=disable'
+export VALKEY_URL='redis://localhost:6379'
+cargo run -p rb --features postgres -- migrate status   # also: up, up-one, down, force <v|none>
+cargo run -p rb --features full -- serve --migrate      # apply pending migrations, then serve
+```
+
+- `DATABASE_URL` (`--database-url`) moves users and jobs into Postgres; `sslmode` is `disable`,
+  `prefer` (default) or `require`, verified against webpki roots plus the PEM file in `RB_PG_CA`.
+- `VALKEY_URL` (`--valkey-url`) moves the response cache into Valkey (`rediss://` for TLS).
+- `--migrate` (`RB_MIGRATE_ON_BOOT`) applies pending migrations at boot. Migrations share
+  golang-migrate's `schema_migrations` table and advisory lock, so the Go and Rust tools can
+  migrate the same database.
+- Integration tests run against real servers when `RB_TEST_DATABASE_URL`,
+  `RB_TEST_DATABASE_TLS_URL` (+ `RB_PG_CA`) and `RB_TEST_VALKEY_URL` are set, and skip otherwise:
+  `cargo nextest run -p rb --features postgres,valkey --test e2e -E 'test(/postgres|valkey/)'`.
+
 ### API
 
 | Route | |
@@ -159,7 +198,10 @@ What makes it fast, and why:
 
 CI (`.github/workflows/ci.yml`): `fmt` (no compile, no cache) · `lint` (clippy, check-mode cache,
 plus macOS and Windows targets from Linux via `scripts/cross-clippy.sh`)
-· `test` (nextest, JUnit) · `build` (release `rb` artifact), each with its own
+· `test` (nextest, JUnit) · `coverage` (`cargo llvm-cov nextest`, fails below the line-coverage
+floor `COVERAGE_FLOOR` in the `Makefile`, which only ever rises; `lcov.info` artifact) ·
+`integration` (Postgres 17 + Valkey 8 services, TLS to Postgres) · `build` (release `rb` artifact),
+each with its own
 [rust-cache](https://github.com/Swatinem/rust-cache) key saved only from `main`, `--locked`,
 `CARGO_INCREMENTAL=0`, debuginfo-free `ci` profile, prebuilt tools via `taiki-e/install-action`,
 and superseded runs cancelled. The desktop workflow builds nightly on macOS, Linux and Windows, and only
@@ -180,8 +222,7 @@ time and per-job times: [B4, B5](docs/benchmarks.md#build-loop).
 | `internal/clock`, `idgen`, `random`, `retry`, `circuitbreaker`, `ratelimit`, `kv`, `eventbus`, `paginator`, `tokens` | `rb-core` modules, `rb-tokens` |
 | — | `rb-tls`, `rb-tunnel`, HTTP/2, `wss://`, mTLS |
 
-Not ported (yet): Postgres/Valkey backends, migrations, River jobs, the web SPA. The server's
-`UserStore` trait is the seam for a real database.
+Not ported (yet): River jobs, the web SPA.
 
 ## Releases
 
