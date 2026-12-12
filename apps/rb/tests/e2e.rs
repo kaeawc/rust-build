@@ -991,6 +991,85 @@ async fn postgres_over_tls_trusts_rb_pg_ca_only() {
     assert!(r.is_err(), "a self-signed server certificate is rejected without RB_PG_CA");
 }
 
+/// `PgStore` against the same `Store` contract suite `MemStore` runs in-module (claims under
+/// contention, uniqueness, retries, rescue, periodic exactly-once, clean, LISTEN wakeups), plus
+/// transactional enqueue. Runs in its own schema: the migrations test drops the public tables.
+#[cfg(feature = "postgres")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn postgres_job_store_meets_the_store_contract() {
+    use rb_core::cache::BoxFut;
+    use rb_db::migrate::Migrator;
+    use rb_jobs::conformance::{Harness, run_all};
+    use rb_jobs::{NewJob, PgStore, PingArgs, Store};
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    struct Pg {
+        pool: rb_db::pg::Pool,
+        store: Arc<dyn Store>,
+    }
+    impl Harness for Pg {
+        fn fresh(&self) -> BoxFut<'_, Arc<dyn Store>> {
+            Box::pin(async {
+                let c = self.pool.get().await.expect("conn");
+                c.batch_execute("TRUNCATE rb_job, rb_periodic").await.expect("truncate");
+                self.store.clone()
+            })
+        }
+        fn now(&self) -> SystemTime {
+            UNIX_EPOCH + rb_core::clock::Clock::unix(&rb_core::clock::System)
+        }
+        // Moving every stored time back is moving the database's clock forward.
+        fn advance(&self, d: Duration) -> BoxFut<'_, ()> {
+            Box::pin(async move {
+                let c = self.pool.get().await.expect("conn");
+                let back = d.as_secs_f64();
+                c.execute(
+                    "UPDATE rb_job SET scheduled_at = scheduled_at - make_interval(secs => $1),
+                         attempted_at = attempted_at - make_interval(secs => $1),
+                         finalized_at = finalized_at - make_interval(secs => $1),
+                         created_at = created_at - make_interval(secs => $1)",
+                    &[&back],
+                )
+                .await
+                .expect("shift jobs");
+                c.execute("UPDATE rb_periodic SET next_run_at = next_run_at - make_interval(secs => $1)", &[&back])
+                    .await
+                    .expect("shift periodic");
+            })
+        }
+    }
+
+    let Some(url) = test_env("RB_TEST_DATABASE_URL") else { return };
+    let schema = format!("rb_jobs_e2e_{}", std::process::id());
+    let admin = rb_db::pg::pool(&url, 1).expect("pool");
+    admin.get().await.expect("conn").batch_execute(&format!("CREATE SCHEMA {schema}")).await.expect("create schema");
+    let sep = if url.contains('?') { '&' } else { '?' };
+    let url = format!("{url}{sep}options=-c%20search_path%3D{schema}");
+    let pool = rb_db::pg::pool(&url, 16).expect("pool");
+    rb_db::pg::PgMigrator::new(pool.clone()).up_all().await.expect("migrate");
+
+    let store: Arc<dyn Store> = Arc::new(PgStore::new(pool.clone(), Some(&url)).await.expect("store with LISTEN"));
+    let h = Pg { pool: pool.clone(), store: store.clone() };
+    run_all(&h).await;
+
+    // insert_in: the job (and its wakeup) exist only if the caller's transaction commits.
+    h.fresh().await;
+    let job = || NewJob::from_args(&PingArgs { message: "tx".into() }, h.now()).expect("job");
+    let mut c = pool.get().await.expect("conn");
+    let tx = c.transaction().await.expect("begin");
+    assert!(PgStore::insert_in(&*tx, &job()).await.expect("insert_in").is_some());
+    tx.rollback().await.expect("rollback");
+    assert_eq!(store.counts().await.expect("counts").available, 0, "rolled back: no job");
+    let tx = c.transaction().await.expect("begin");
+    let id = PgStore::insert_in(&*tx, &job()).await.expect("insert_in");
+    tx.commit().await.expect("commit");
+    assert!(id.is_some());
+    assert_eq!(store.counts().await.expect("counts").available, 1, "committed: one job");
+    drop(c);
+
+    admin.get().await.expect("conn").batch_execute(&format!("DROP SCHEMA {schema} CASCADE")).await.expect("drop schema");
+}
+
 #[cfg(feature = "valkey")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn valkey_cache_get_set_incr() {
