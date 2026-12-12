@@ -47,7 +47,7 @@ check kani=rb-tunnel crates/rb-tunnel/src/target.rs crates/rb-tunnel/src/allow.r
 check kani= crates/rb-core/src/retry.rs crates/rb-tunnel/Cargo.toml docs/verification/JobLease.tla # strip:tunnel
 check kani=rb-tunnel ci/tools.txt # strip:tunnel
 check kani=rb-tunnel scripts/verify.sh # strip:tunnel
-check loom=false crates/rb-boundary-example/Cargo.toml
+check loom=false crates/rb-boundary-example/Cargo.toml # strip:boundary-example
 check loom=true crates/rb-core/Cargo.toml
 check kani=
 [[ $fail == 0 ]] && echo "changes.sh: ok"
