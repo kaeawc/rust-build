@@ -96,6 +96,7 @@ tools:            ## dev tools as prebuilt binaries, at CI's versions (ci/tools.
 
 props:            ## property and model tests (tear) at 20x the runs, random seed (docs/development.md)
 	PBT_MAX_RUNS=$${PBT_MAX_RUNS:-50000} cargo test --workspace --lib -- props model
+	PBT_MAX_RUNS=$${PBT_SOCKET_RUNS:-1000} cargo test --workspace --lib -- sockets
 
 lint-scripts:     ## workflows, shell scripts, spelling, workflow security (scripts/lint.sh)
 	scripts/lint.sh

@@ -148,7 +148,9 @@ PBT_REPLAY=tpbt2_... cargo test -p rb-core circuitbreaker::tests::model
 ```
 
 PR CI runs them at a fixed seed (`PBT_SEED` in `ci.yml`). The nightly `Properties` workflow and
-`make props` run 50,000 cases per property at a random seed. A bug they find gets a named minimal
+`make props` run 50,000 cases per property at a random seed. A model over real sockets (the tunnel's
+`sockets` module: an HTTP/2 tunnel and a counting echo upstream) costs tens of milliseconds a case,
+so it is named outside the `props`/`model` filter and runs at 1,000. A bug they find gets a named minimal
 regression test beside the fix (see `a_cancelled_probe_frees_the_slot`). Local failures are saved
 in `.tear-failures/` (ignored by git) and replayed first on the next run.
 
