@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# shellcheck disable=SC2086 # $T (the timed command) and $WS (the workspace -p flags) split into words on purpose.
 # Records which repository files each test reads at run time (strace), then replays a crate-graph
 # impact classifier over history with that map (rows K5–K7 in docs/benchmarks.md).
 #

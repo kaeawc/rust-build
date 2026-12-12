@@ -60,7 +60,7 @@ The PR `test` job takes 32 s ([C4](../benchmarks.md#ci-wall-time)). By stage, wa
 
 | Stage | Median | Share of the 32 s | Waste? |
 | --- | --- | --- | --- |
-| Queueing (job created → started) | 2 s | 6% | floor |
+| Queuing (job created → started) | 2 s | 6% | floor |
 | Runner start ("Set up job") | 1.5 s | 5% | floor |
 | Checkout | 1 s | 3% | floor |
 | Toolchain install (`rustup` fetches 1.99.1; the image has only stable) | 8.6 s | 27% | **yes** |
@@ -97,11 +97,11 @@ By crate ([L7](../benchmarks.md#ci-work-locally), [L8](../benchmarks.md#ci-work-
 ### Where the seconds go once the waste is gone
 
 Remove the toolchain install, the recompile of unchanged crates and the release build from the PR
-path. What's left in a GitHub-hosted job is about 3.5 s of queueing and runner start, 1 s of
+path. What's left in a GitHub-hosted job is about 3.5 s of queuing and runner start, 1 s of
 checkout, 1–2 s of tests and about 1 s of teardown (derived from C5). Five seconds is the floor
 anyone has observed ([C3](../benchmarks.md#ci-wall-time)). After that:
 
-1. **The runner itself:** queueing plus setup, 3.5 s median, p90 about 8 s (C3, C5). Only leaving
+1. **The runner itself:** queuing plus setup, 3.5 s median, p90 about 8 s (C3, C5). Only leaving
    Actions removes it.
 2. **The slowest test:** 1.18 s ([L5](../benchmarks.md#ci-work-locally)), the release-script e2e
    test that builds scratch git repositories and shells out to bash, git and python. No amount of
@@ -145,7 +145,7 @@ tree the agent sent it before pushing. Then it is A with the machine as the trus
 | **The green claims** | "A trusted run passed on an input set with this key" | "The key holder says these checks passed on this tree" | "The machine ran the checks on this tree" |
 | **Who can forge a green** | Anyone who can write the store: a workflow running on main with cache write, a maintainer. A key collision is infeasible (SHA-256). | The author: holding the key, they can sign without running anything. Also anyone who steals the key. | Whoever controls the machine or its credentials |
 | **Honest-but-wrong greens** | **An incomplete key**: an input the key leaves out changes, and an old pass is served. This is the real risk. K7 shows a crate-graph key misses run-time reads in 17 of 40 changes. A flaky pass is cached too. | A dirty working tree (uncommitted or ignored files read by tests), a different local toolchain or tool versions, or local state (a `target/` reused across worktrees: [baked paths](../development.md#baked-paths)) | Incremental-build bugs and state left over from earlier builds (baked paths again). A different OS image than CI. |
-| **Mitigation** | Only executed runs record, never cache hits. A later failure on the same key poisons it (modelled: `tools/ci-spikes/src/cache.rs`). Main runs with an audit of undeclared reads (§3, tool 4). The image version is in the key. | Sign the tree id, not the working copy. Run the gate in a clean worktree of the commit. Put the tool versions (`ci/tools.txt` hash) and the toolchain in the statement. Keep an allowlist of signer keys in the repository, with reviewed changes. | The machine signs like B, and main rebuilds from scratch |
+| **Mitigation** | Only executed runs record, never cache hits. A later failure on the same key poisons it (modeled: `tools/ci-spikes/src/cache.rs`). Main runs with an audit of undeclared reads (§3, tool 4). The image version is in the key. | Sign the tree id, not the working copy. Run the gate in a clean worktree of the commit. Put the tool versions (`ci/tools.txt` hash) and the toolchain in the statement. Keep an allowlist of signer keys in the repository, with reviewed changes. | The machine signs like B, and main rebuilds from scratch |
 | **What main's coalesced CI catches, and when** | Everything: it runs every job with no cache and no attestation, on the merged tree. It does so within one run of the merge (C9: 52 s median), or two if a run was already going. | Same | Same |
 
 The repository already limits interaction to collaborators, and AGENTS.md lets them push to main
