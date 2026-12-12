@@ -50,6 +50,10 @@ enum Command {
     Jobs(cmd::jobs::Command),
     /// Inspect a running deployment: users, health, traffic, status.
     Admin(cmd::admin::Args),
+    /// Call an operation from the capability table (no method: list them).
+    Call(cmd::call::Args),
+    /// Serve the capability table as an MCP server over stdio (one tool per method).
+    Mcp(cmd::mcp::Args),
     /// Local stack via docker compose: up, down, ps, logs, env.
     Devup(cmd::devup::Args),
     /// Generate a crate, an `rb` subcommand, or a server handler.
@@ -93,6 +97,8 @@ fn main() -> anyhow::Result<()> {
             Command::Migrate(a) => cmd::migrate::run(a).await,
             Command::Jobs(c) => cmd::jobs::run(c).await,
             Command::Admin(a) => cmd::admin::run(a).await,
+            Command::Call(a) => cmd::call::run(a).await,
+            Command::Mcp(a) => cmd::mcp::run(a).await,
             Command::Inspect(a) => cmd::inspect::run(a).await,
             Command::Cert(_) | Command::Token(_) | Command::Env(_) | Command::Devup(_) | Command::Scaffold(_) => {
                 unreachable!("handled above")

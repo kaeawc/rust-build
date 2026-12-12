@@ -1,29 +1,43 @@
 name: Release
 
-# A tag push (vX.Y.Z[-pre], made by scripts/release/bump.sh) builds, smoke-tests and publishes:
-# a GitHub release with attestations, a multi-arch GHCR image, and the Homebrew formula (stable
-# tags only). workflow_dispatch, and pull requests that touch the release machinery, run the same
-# build + package + smoke pipeline as a dry run: nothing is pushed, attested or published, and the
-# artifacts are kept for 14 days. Design: docs/research/release-pipeline.md.
+# Merging a release PR (scripts/release/release.sh X.Y.Z) to main, or pushing a vX.Y.Z[-pre] tag
+# (scripts/release/bump.sh), builds, smoke-tests and publishes: a GitHub release with
+# attestations, a multi-arch GHCR image, and the Homebrew formula (stable versions only). The
+# `verify` job decides the mode (scripts/release/version.sh): release, skip (a main push that
+# didn't move the version to an untagged one, or a PR that isn't the release PR and doesn't edit
+# the release build) or dry-run. workflow_dispatch, the release PR itself (branch release/*), and
+# PRs that edit the release machinery run the same build + package + smoke pipeline as a dry run:
+# nothing is pushed, attested or published, and the artifacts are kept for 14 days. Merge the
+# release PR once its dry run passes: a broken target then fails before the tag, not after.
+# The tag is made last, when the draft release is published, so it only exists for a published
+# release. Every publishing step is safe to rerun: "Re-run failed jobs" finishes a broken release.
+# Design: docs/research/release-pipeline.md.
 #
-# One-time setup before the first tag (see README "Releases"):
-#   - environment `release` (Settings → Environments), deployment rule: tags `v*`
+# One-time setup before the first release (see README "Releases"):
+#   - environment `release` (Settings → Environments), deployment rules: branch `main`, tags `v*`
 #   - secret HOMEBREW_TAP_TOKEN in that environment (fine-grained PAT, Contents: read/write on
 #     kaeawc/homebrew-tap). GHCR and attestations use GITHUB_TOKEN.
 #   - optional repo variables: RELEASE_DESKTOP=false (skip desktop), HOMEBREW_TAP=false
+#   - crates.io (only once a crate opts in, see README "Releases → crates.io"): environment
+#     `crates-io`, and a trusted publisher per crate: this repo, `release.yml`, `crates-io`.
 on:
   push:
+    branches: [main]
+    paths: [Cargo.toml]
     tags: ["v*"]
   workflow_dispatch:
   pull_request:
     paths:
+      - "Cargo.toml"
       - ".github/workflows/release.yml"
       - "scripts/release/**"
       - "ci/Dockerfile"
       - ".dockerignore"
 
 concurrency:
-  group: release-${{ github.ref }}
+  # Main pushes group by commit: a queued run is replaced by a newer one in its group, and a
+  # pending release must not be replaced by the next (skip) push to main.
+  group: release-${{ github.ref_type == 'branch' && github.event_name == 'push' && github.sha || github.ref }}
   # Never cancel a release; a newer PR push supersedes its dry run.
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
@@ -50,6 +64,7 @@ jobs:
       contents: read
       actions: read # gh run list: CI status of the tagged commit
     outputs:
+      mode: ${{ steps.v.outputs.mode }}
       version: ${{ steps.v.outputs.version }}
       label: ${{ steps.v.outputs.label }}
       tag: ${{ steps.v.outputs.tag }}
@@ -69,42 +84,14 @@ jobs:
           EVENT: ${{ github.event_name }}
           REF_TYPE: ${{ github.ref_type }}
           REF_NAME: ${{ github.ref_name }}
+          BEFORE: ${{ github.event.before }}
+          HEAD_REF: ${{ github.head_ref }}
+          BASE: ${{ github.event.pull_request.base.sha }}
         run: |
           set -euo pipefail
-          version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml","rb"))["workspace"]["package"]["version"])')
-          desktop=$(python3 -c 'import tomllib; print(tomllib.load(open("desktop/Cargo.toml","rb"))["package"]["version"])')
-          if [[ "$desktop" != "$version" ]]; then
-            echo "::error::desktop/Cargo.toml version $desktop != workspace.package.version $version (run scripts/release/bump.sh)"
-            exit 1
-          fi
-          sha=$(git rev-parse HEAD)
-          if [[ "$EVENT" == "push" && "$REF_TYPE" == "tag" ]]; then
-            tag="$REF_NAME"
-            if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z][0-9A-Za-z.-]*)?$ ]]; then
-              echo "::error::tag must be vX.Y.Z or vX.Y.Z-<pre>, got $tag"; exit 1
-            fi
-            if [[ "${tag#v}" != "$version" ]]; then
-              echo "::error::tag $tag does not match workspace.package.version $version"; exit 1
-            fi
-            publish=true; label="$version"; retention=7
-          else
-            tag="v$version"; publish=false; retention=14
-            label="${version}-dev.$(date -u +%Y%m%d).${sha:0:7}"
-          fi
-          prerelease=false
-          [[ "$version" == *-* ]] && prerelease=true
-          {
-            echo "version=$version"
-            echo "label=$label"
-            echo "tag=$tag"
-            echo "sha=$sha"
-            echo "epoch=$(git log -1 --format=%ct)"
-            echo "publish=$publish"
-            echo "prerelease=$prerelease"
-            echo "retention=$retention"
-          } >> "$GITHUB_OUTPUT"
-          echo "version $version, label $label, publish $publish, prerelease $prerelease" >> "$GITHUB_STEP_SUMMARY"
-      - name: Tagged commit is on main
+          bash scripts/release/version.sh | tee -a "$GITHUB_OUTPUT"
+          sed -n 's/^\(mode\|why\|version\|label\|publish\|prerelease\)=/- \1: /p' "$GITHUB_OUTPUT" >> "$GITHUB_STEP_SUMMARY"
+      - name: Released commit is on main
         if: steps.v.outputs.publish == 'true'
         run: |
           set -euo pipefail
@@ -118,8 +105,8 @@ jobs:
           SHA: ${{ steps.v.outputs.sha }}
         run: |
           set -euo pipefail
-          # The tag usually lands with its commit (git push --atomic origin main vX.Y.Z), so CI may
-          # still be running: wait up to 20 minutes for it.
+          # The release starts with its commit (a merged release PR, or git push --atomic origin
+          # main vX.Y.Z), so CI may still be running: wait up to 20 minutes for it.
           for _ in $(seq 1 60); do
             result=$(gh run list -R "$GITHUB_REPOSITORY" --workflow ci.yml --commit "$SHA" \
               --json status,conclusion \
@@ -135,6 +122,7 @@ jobs:
   # The web UI, built once and embedded by every rb build (--features full includes web).
   web:
     needs: verify
+    if: needs.verify.outputs.mode != 'skip'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     defaults:
@@ -199,6 +187,11 @@ jobs:
           CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: -C target-feature=+crt-static
           MACOSX_DEPLOYMENT_TARGET: "11.0"
         run: cargo build --locked --profile dist -p rb --features full --target "$TARGET"
+      # install-action unpacks the Windows build with unzip, which windows-2025 images stopped
+      # shipping (image 20261207); Chocolatey is on the image.
+      - name: unzip for install-action
+        if: runner.os == 'Windows'
+        run: command -v unzip || choco install unzip --no-progress -y
       - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
         with:
           tool: cargo-cyclonedx
@@ -220,7 +213,7 @@ jobs:
   build-desktop:
     name: build desktop (${{ matrix.target }})
     needs: verify
-    if: vars.RELEASE_DESKTOP != 'false'
+    if: needs.verify.outputs.mode != 'skip' && vars.RELEASE_DESKTOP != 'false'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 75
     strategy:
@@ -265,7 +258,7 @@ jobs:
   checksums:
     needs: [verify, build-cli, build-desktop]
     # build-desktop may be skipped (RELEASE_DESKTOP=false); a skipped need must not skip this.
-    if: ${{ !cancelled() && !failure() }}
+    if: ${{ !cancelled() && !failure() && needs.verify.outputs.mode != 'skip' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
@@ -395,6 +388,7 @@ jobs:
   docker:
     name: image (${{ matrix.arch }})
     needs: verify
+    if: needs.verify.outputs.mode != 'skip'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     permissions:
@@ -476,10 +470,36 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  # crates.io, opt-in: every publishable crate (no `publish = false`) is packaged and built from
+  # its .crate, the way users get it, on every run including dry runs. With none, a no-op.
+  crates:
+    needs: verify
+    if: needs.verify.outputs.mode != 'skip'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    outputs:
+      publishable: ${{ steps.list.outputs.publishable }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup show active-toolchain || rustup toolchain install
+      - name: Publishable crates
+        id: list
+        run: |
+          set -euo pipefail
+          crates=$(bash scripts/release/publish.sh list)
+          echo "${crates:-none}"
+          if [[ -n "$crates" ]]; then publishable=true; else publishable=false; fi
+          echo "publishable=$publishable" >> "$GITHUB_OUTPUT"
+      - name: Package
+        run: bash scripts/release/publish.sh package
+
   # Draft → upload → attest → verify → publish. Re-runs are idempotent: an existing draft gets
   # `upload --clobber`, an already-published release is left alone (GitHub releases are immutable).
+  # A draft has no tag: publishing it creates vX.Y.Z at the released commit (a pushed tag is kept).
   release:
-    needs: [verify, checksums, smoke-cli, smoke-desktop, docker]
+    needs: [verify, checksums, smoke-cli, smoke-desktop, docker, crates]
     if: ${{ !cancelled() && !failure() && needs.verify.outputs.publish == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -494,6 +514,7 @@ jobs:
       GH_REPO: ${{ github.repository }}
       TAG: ${{ needs.verify.outputs.tag }}
       VERSION: ${{ needs.verify.outputs.version }}
+      SHA: ${{ needs.verify.outputs.sha }}
       PRERELEASE: ${{ needs.verify.outputs.prerelease }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -509,7 +530,7 @@ jobs:
         with:
           subject-checksums: dist/SHA256SUMS
       - name: Release notes
-        run: bash scripts/release/notes.sh "$TAG" > "$RUNNER_TEMP/notes.md"
+        run: bash scripts/release/notes.sh "$TAG" "$SHA" > "$RUNNER_TEMP/notes.md"
       - name: Draft, upload, verify, publish
         run: |
           set -euo pipefail
@@ -517,7 +538,7 @@ jobs:
             if [[ "$is_draft" == "false" ]]; then echo "$TAG is already published"; exit 0; fi
             gh release upload "$TAG" dist/* --clobber
           else
-            args=(--draft --verify-tag --title "rust-build $TAG" --notes-file "$RUNNER_TEMP/notes.md")
+            args=(--draft --target "$SHA" --title "rust-build $TAG" --notes-file "$RUNNER_TEMP/notes.md")
             [[ "$PRERELEASE" == "true" ]] && args+=(--prerelease)
             gh release create "$TAG" "${args[@]}" dist/*
           fi
@@ -525,6 +546,8 @@ jobs:
           latest=--latest
           [[ "$PRERELEASE" == "true" ]] && latest=--latest=false
           gh release edit "$TAG" --draft=false "$latest"
+          tagged=$(gh api "repos/$GH_REPO/commits/$TAG" --jq .sha)
+          [[ "$tagged" == "$SHA" ]] || { echo "::error::$TAG points at $tagged, not the released commit $SHA"; exit 1; }
 
   attest-sbom:
     name: SBOM attestation (${{ matrix.target }})
@@ -630,3 +653,52 @@ jobs:
           REPO: ${{ github.repository }}
           REQUIRE_TOKEN: "1"
         run: bash scripts/release/update-brew-formula.sh
+
+  # Trusted publishing: the job's OIDC token is exchanged for a crates.io token that lives 30
+  # minutes and is revoked at the end, so no registry secret is stored. Resumable: crates already
+  # on the index are skipped, so a rerun carries on, and a rerun of a finished release is a no-op.
+  crates-io:
+    needs: [verify, crates, release]
+    if: ${{ !cancelled() && needs.release.result == 'success' && needs.crates.outputs.publishable == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    environment: crates-io
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      CRATES_API: https://crates.io/api/v1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup show active-toolchain || rustup toolchain install
+      - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
+        with:
+          tool: cargo-semver-checks
+      # Against each crate's last release; a crate's first release has no baseline and is skipped.
+      - name: No accidental breaking change
+        run: bash scripts/release/publish.sh semver
+      - name: Publish
+        run: |
+          set -euo pipefail
+          pending=$(bash scripts/release/publish.sh pending)
+          if [[ -z "$pending" ]]; then echo "nothing to publish: every crate is on the index"; exit 0; fi
+          echo "$pending"
+          ua="rust-build-release (github.com/${GITHUB_REPOSITORY})"
+          jwt=$(curl -fsS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=crates.io" | jq -r .value)
+          echo "::add-mask::$jwt"
+          token=$(JWT="$jwt" jq -n '{jwt: env.JWT}' | curl -sS --fail-with-body -A "$ua" \
+            -H 'Content-Type: application/json' --data @- "$CRATES_API/trusted_publishing/tokens" | jq -r .token)
+          if [[ -z "$token" || "$token" == null ]]; then
+            echo "::error::crates.io issued no token: is a trusted publisher (this repo, release.yml, crates-io) set on every crate?"
+            exit 1
+          fi
+          echo "::add-mask::$token"
+          revoke() {
+            curl -fsS -A "$ua" -X DELETE -H "Authorization: Bearer $token" "$CRATES_API/trusted_publishing/tokens" >/dev/null ||
+              echo "::warning::could not revoke the crates.io token; it expires on its own within 30 minutes"
+          }
+          trap revoke EXIT
+          CARGO_REGISTRY_TOKEN="$token" bash scripts/release/publish.sh publish
