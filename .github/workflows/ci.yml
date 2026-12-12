@@ -53,7 +53,9 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ inputs.ref || github.event.client_payload.ref }}
-      - run: rustup show active-toolchain || rustup toolchain install
+      - uses: ./.github/actions/toolchain
+        with:
+          save: "true"
       - run: cargo fmt --all --check
       # strip:desktop begin
       # rustfmt directly (not `cargo fmt`) so the desktop workspace's Rune git dep isn't fetched.
@@ -110,7 +112,7 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
       - if: steps.changes.outputs.rust == 'true'
-        run: rustup show active-toolchain || rustup toolchain install
+        uses: ./.github/actions/toolchain
       - if: steps.changes.outputs.rust == 'true'
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
@@ -162,7 +164,7 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
       - if: steps.changes.outputs.rust == 'true'
-        run: rustup show active-toolchain || rustup toolchain install
+        uses: ./.github/actions/toolchain
       - if: steps.changes.outputs.rust == 'true'
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
@@ -236,7 +238,7 @@ jobs:
           elif [[ -n "$crates" ]]; then check=true; else check=false; fi
           echo "check=$check" >> "$GITHUB_OUTPUT"
       - if: steps.released.outputs.check == 'true'
-        run: rustup show active-toolchain || rustup toolchain install
+        uses: ./.github/actions/toolchain
       - id: tools
         if: steps.released.outputs.check == 'true'
         shell: bash
@@ -267,7 +269,7 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
       - if: steps.changes.outputs.rust == 'true'
-        run: rustup show active-toolchain || rustup toolchain install
+        uses: ./.github/actions/toolchain
       - if: steps.changes.outputs.rust == 'true'
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
@@ -353,7 +355,7 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
       - if: steps.changes.outputs.rust == 'true'
-        run: rustup show active-toolchain || rustup toolchain install
+        uses: ./.github/actions/toolchain
       - if: steps.changes.outputs.rust == 'true'
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
@@ -415,7 +417,7 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
       - if: steps.changes.outputs.rust == 'true'
-        run: rustup show active-toolchain || rustup toolchain install
+        uses: ./.github/actions/toolchain
       - if: steps.changes.outputs.rust == 'true'
         run: rustup component add llvm-tools-preview
       - if: steps.changes.outputs.rust == 'true'
@@ -458,7 +460,7 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
       - if: steps.changes.outputs.rust == 'true'
-        run: rustup show active-toolchain || rustup toolchain install
+        uses: ./.github/actions/toolchain
       - if: steps.changes.outputs.rust == 'true'
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:

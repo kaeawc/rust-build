@@ -97,7 +97,7 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ inputs.ref || github.event.client_payload.ref }}
-      - run: rustup show active-toolchain || rustup toolchain install
+      - uses: ./.github/actions/toolchain
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: web
@@ -119,9 +119,29 @@ jobs:
       - run: bun run build
         working-directory: web
       - run: cargo build --locked --profile ci -p rb --features web
+      # The browser download is cached by Playwright version (it changes only when bun.lock moves
+      # Playwright); the system packages it needs come from apt on every run, so a runner image
+      # change can't leave them missing behind a cache hit.
+      - name: Playwright version
+        id: playwright
+        working-directory: web
+        run: echo "version=$(jq -r .version node_modules/playwright-core/package.json)" >> "$GITHUB_OUTPUT"
+      - id: browser
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright.outputs.version }}
+      - name: Playwright system packages
+        working-directory: web
+        run: bunx playwright install-deps chromium
       - name: Playwright browser
         working-directory: web
-        run: bunx playwright install --with-deps chromium
+        run: bunx playwright install chromium
+      - if: steps.browser.outputs.cache-hit != 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ steps.browser.outputs.cache-primary-key }}
       - name: E2E + accessibility
         working-directory: web
         env:
