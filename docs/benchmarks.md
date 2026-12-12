@@ -147,6 +147,19 @@ the same host. Load average was 1.1–1.7. See [CLI cold start](development.md#c
 | P3 | `rb call` with no method (builds the capability table, lists it) | 2.71 ms | 600 (2.09–7.55 ms) | 2026-12-12 | `cloud-4b` | `scripts/cli-start.sh` |
 | P4 | clap's share of P2: the first `Cli::try_parse_from` in a fresh process | 0.25 ms (repeated in one process: 80 µs, 5 runs of 2,000, 78–102 µs) | 200 (0.21–0.82 ms) | 2026-12-12 | `cloud-4b` | the `RB_CLAP_BENCH` snippet in [development.md](development.md#cli-cold-start), release build, then `for i in $(seq 200); do RB_CLAP_BENCH=1 target/release/rb; done` |
 
+## Formal checks
+
+The examples in [verification.md](verification.md), through `scripts/verify.sh`, timed with bash
+`time` (real), 3 runs each, after Kani 0.68.0 and the pinned tla2tools.jar were installed. Load
+average 1.1–2.7 during the runs.
+
+| Row | Measure | Value | Runs (range) | Date | Machine | Command |
+| --- | --- | --- | --- | --- | --- | --- |
+| V1 | TLC, `JobLease.cfg` (safety, 9,894 distinct states), JVM start included | 1.22 s | 3 (1.19–1.22 s) | 2026-12-12 | `cloud-4` | `time scripts/verify.sh tla` |
+| V2 | TLC, all three `JobLease` configs, liveness included | 3.39 s | 3 (3.28–3.42 s) | 2026-12-12 | `cloud-4` | `time scripts/verify.sh tla-all` |
+| V3 | loom, `rb_core::quota`'s 3 model tests: built · from an empty `target/loom` (crates downloaded) | 0.65 · 9.69 s | 3 each (0.63–1.04 · 9.56–9.78 s) | 2026-12-12 | `cloud-4` | `time scripts/verify.sh loom`; cold with `rm -rf target/loom` first |
+| V4 | Kani, `rb-tunnel`'s harness: built · from an empty `target/kani` | 1.57 · 16.9 s | 3 each (1.51–1.69 · 16.6–17.2 s) | 2026-12-12 | `cloud-4` | `time scripts/verify.sh kani rb-tunnel`; cold with `rm -rf target/kani` first |
+
 ## Not yet measured
 
 Claims with no number yet are listed in [benchmarks-pending.md](benchmarks-pending.md), a file of

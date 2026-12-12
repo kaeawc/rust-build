@@ -29,6 +29,10 @@ ts-rs = { workspace = true, optional = true } # strip:web
 [dev-dependencies]
 tear-pbt.workspace = true
 
+# `quota`'s model tests: RUSTFLAGS="--cfg loom" cargo test -p rb-core --lib quota::
+[target.'cfg(loom)'.dev-dependencies]
+loom.workspace = true
+
 [lints]
 workspace = true
 

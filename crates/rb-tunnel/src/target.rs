@@ -64,18 +64,44 @@ fn percent_decode(s: &str) -> Option<String> {
     let mut out = Vec::with_capacity(s.len());
     while let Some(b) = bytes.next() {
         match b {
-            b'%' => {
-                let hex = [bytes.next()?, bytes.next()?];
-                if !hex.iter().all(u8::is_ascii_hexdigit) {
-                    return None;
-                }
-                out.push(u8::from_str_radix(std::str::from_utf8(&hex).ok()?, 16).ok()?);
-            }
+            b'%' => out.push(unhex(bytes.next()?, bytes.next()?)?),
             b'/' => return None,
             b => out.push(b),
         }
     }
     String::from_utf8(out).ok()
+}
+
+/// The byte a `%XY` escape names, from its two hex digits (either case); `None` if one isn't.
+fn unhex(hi: u8, lo: u8) -> Option<u8> {
+    fn digit(b: u8) -> Option<u8> {
+        match b {
+            b'0'..=b'9' => b.checked_sub(b'0'),
+            b'a'..=b'f' => b.checked_sub(b'a')?.checked_add(10),
+            b'A'..=b'F' => b.checked_sub(b'A')?.checked_add(10),
+            _ => None,
+        }
+    }
+    digit(hi)?.checked_mul(16)?.checked_add(digit(lo)?)
+}
+
+/// Kani proofs (docs/verification.md): the arithmetic on network input, for every value of the
+/// bytes under test. A harness feeds only the bytes it is about to a small function; the whole
+/// parser over a symbolic buffer (UTF-8 checks, allocation, `format!`) would not finish. Run with
+/// `scripts/verify.sh kani rb-tunnel`.
+#[cfg(kani)]
+mod proofs {
+    use super::*;
+
+    /// Every pair of bytes after a `%`: two hex digits decode to the byte they spell (the
+    /// checked math never refuses a valid escape), anything else is refused, nothing panics.
+    #[kani::proof]
+    fn unhex_decodes_exactly_the_hex_pairs() {
+        let (hi, lo): (u8, u8) = (kani::any(), kani::any());
+        let value = |b: u8| char::from(b).to_digit(16);
+        let want = value(hi).zip(value(lo)).map(|(h, l)| u8::try_from(h * 16 + l).expect("two hex digits fit a byte"));
+        assert_eq!(unhex(hi, lo), want);
+    }
 }
 
 #[cfg(test)]

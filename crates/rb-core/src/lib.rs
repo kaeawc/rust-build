@@ -10,6 +10,7 @@ pub mod eventbus;
 pub mod idgen;
 pub mod kv;
 pub mod paginator;
+pub mod quota;
 pub mod random;
 pub mod ratelimit;
 pub mod retry;
