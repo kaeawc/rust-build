@@ -82,13 +82,13 @@ jobs:
           persist-credentials: false
       - name: Linux build dependencies (Rune README, "Linux")
         if: runner.os == 'Linux'
-        run: sudo apt-get update -q && sudo apt-get install -y -q libxkbcommon-dev libwayland-dev
+        run: scripts/ci/apt-install.sh libxkbcommon-dev libwayland-dev
       - run: rustup show active-toolchain || rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: desktop
           shared-key: desktop-${{ matrix.name }}
-          cache-on-failure: true
+          save-if: ${{ github.event_name == 'schedule' }}
       # No --locked: root dependency bumps (Dependabot) change what the shared path crates need,
       # and desktop/Cargo.lock can't be updated by those PRs. Rune itself stays pinned by rev.
       - run: cargo clippy --all-targets --profile ci -- -D warnings

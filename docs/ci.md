@@ -31,21 +31,35 @@ How CI is laid out, what a red main means and how to forward-fix it.
    scripts/ci/dispatch.sh ci test <sha>
    ```
 
-   `scripts/ci/dispatch.sh <workflow> <jobs> [ref]` runs any job of `ci`, `web` or `miri` alone,
+   `scripts/ci/dispatch.sh <workflow> <jobs> [ref]` runs any job of `ci`, `web`, `miri`, `hosts` or `template` alone,
    at any branch, tag or commit, without a push. It sends a `repository_dispatch` event, which
    needs only Contents write (what a cloud agent session has); the same inputs (`jobs`, `ref`) are
    on each workflow's "Run workflow" button for `workflow_dispatch`. Dispatched runs get their own
    concurrency group, so they never delay or displace main's run, and they don't save caches.
 3. Fix forward on a branch; its PR runs the same job.
 
-Job ids: `ci`: `fmt`, `scripts`, `lint`, `features`, `deny`, `test`, `coverage`, `build`. `web`: `web`, `e2e`.
-`miri`: `miri`. Several at once: `fmt,lint`; everything: `all`.
+Job ids: `ci`: `fmt`, `scripts`, `lint`, `features`, `deny`, `semver`, `test`, `integration`,
+`coverage`, `build`. `web`: `web`, `e2e`. `miri`: `miri`. `hosts`: `macos`, `windows`. `template`:
+`template`. Several at once: `fmt,lint`; everything: `all`.
+
+The `Hosts` workflow runs the tests on macOS and Windows (CI runs them on Linux and only lints the
+other hosts' `cfg` arms). It isn't part of the `ci` check: a host-only failure is fixed forward.
+The `Template` workflow checks that `scripts/template/init.py` still renames the whole tree
+([docs/template.md](template.md)); also outside `ci`, also fixed forward.
 
 ## Caches
 
-`Swatinem/rust-cache` saves only from pushes to main (never from PRs, dispatches or the merge
-queue) and never on failure: a cancelled or failed run would otherwise save a half-built entry that
-every later run restores. Each job has its own `shared-key`.
+`Swatinem/rust-cache` saves only from main's own runs (pushes, or the schedule for scheduled
+workflows; never PRs, dispatches or the merge queue) and never on failure (no
+`cache-on-failure`): a cancelled or failed run would otherwise save a half-built entry that every
+later run restores. Each job has its own `shared-key`; matrix legs that share one (`integration`)
+build with the same `CARGO_*`/`RUST*` environment, so one entry serves them all.
+
+Budget: 8 GB of GitHub's 10 GB per repository (past 10 GB it evicts the least recently used
+entries, CI's own included). The daily `Audit` workflow's `cache` job deletes superseded entries,
+older copies of a key whose lockfile hash moved on, then fails above the budget with a table of
+groups by size (`scripts/ci/cache-budget.sh`). Over budget: drop or narrow the biggest group's
+`shared-key` sharing, or save it from fewer jobs.
 
 ## Tool versions
 
@@ -54,12 +68,21 @@ Every tool CI installs is pinned in `ci/tools.txt`; `scripts/ci/tools.sh` turns 
 `scripts/lint.sh` run the same versions. A tool missing from the file fails the step instead of
 installing the latest. Bump by editing the line.
 
+System packages go through `scripts/ci/apt-install.sh <package>...`, never a bare
+`apt-get install`: no recommends, no fsync per file, no man-db index rebuild, and a timing line
+in the log. On simee the same flags took apt steps from 40–48 s to 7–14 s per job (kaeawc/simee#2647,
+a shared CI runner). A large tool with a deep dependency tree is better as a pinned static download
+with a SHA-256 check, its version in `ci/tools.txt`.
+
 ## Non-Rust lint
 
 `scripts/lint.sh` (`make lint-scripts`, CI job `scripts`): actionlint (with shellcheck over every
 `run:` block), shellcheck over `*.sh`, typos in US English (`_typos.toml`), zizmor at medium and
-above (offline: the online audits can't read private action repositories), and the scripts' own
-`*.test.sh`. Locally a missing tool is skipped; CI passes `--require`.
+above (offline: the online audits can't read private action repositories), relative links in every
+tracked `*.md` (`scripts/ci/links.py`: the file exists and the `#anchor` is a heading there; no
+fetching, so a flaky site can't fail a PR), and the scripts' own `*.test.sh`. Locally a missing
+tool is skipped; CI passes `--require`. Not adopted: shfmt (a style-only rewrite of every script)
+and yamllint (actionlint already parses every workflow).
 
 
 ## Running the dependency tools locally

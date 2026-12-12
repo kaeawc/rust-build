@@ -13,6 +13,9 @@
 #             the published one, as a minor release (any breaking change fails); once bumped, as the
 #             bump says
 #   publish   one cargo publish --locked -p a -p b ... for the pending crates
+#   unpublished  names of publishable crates with no version on the index at all: trusted
+#             publishing can't create a crate, so these need a first publish by hand
+#             (scripts/release/first-publish.sh)
 #
 # `publish` is resumable: crates already on the index are skipped, so rerunning a release after a
 # rate limit or network failure carries on where it stopped, and a rerun of a finished release
@@ -23,10 +26,15 @@
 #                    default https://index.crates.io
 #      CARGO         cargo binary (default cargo); CARGO_REGISTRY_TOKEN for `publish`.
 set -euo pipefail
+# Needs bash 4.4+ (inherit_errexit, mapfile); macOS ships 3.2: `brew install bash`.
+if ((BASH_VERSINFO[0] < 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] < 4))); then
+  echo "$(basename "$0") needs bash 4.4 or newer, not $BASH_VERSION (macOS: brew install bash)" >&2
+  exit 2
+fi
 # Errors inside $(...) must stop the run too (an index error must never read as "unpublished").
 shopt -s inherit_errexit
 
-cmd="${1:?usage: publish.sh list|pending|package|semver|released|api|publish}"
+cmd="${1:?usage: publish.sh list|pending|package|semver|released|api|publish|unpublished}"
 index="${CRATES_INDEX:-https://index.crates.io}"
 cargo="${CARGO:-cargo}"
 
@@ -117,6 +125,21 @@ released() {
   done <<<"$crates"
 }
 
+# Prints --allow-dirty when the git tree is clean. A file a crate lists in `include` but git
+# ignores (rb-web's dist/, the release's copy of web/dist) is generated, and cargo counts it as an
+# uncommitted change, so check the tree here instead: anything modified or untracked still stops
+# the run. Outside a git work tree, prints nothing and cargo decides.
+dirty_flag() {
+  git rev-parse --is-inside-work-tree >/dev/null 2>&1 || return 0
+  local changes
+  changes=$(git status --porcelain --untracked-files=all)
+  if [[ -n "$changes" ]]; then
+    printf 'uncommitted changes; commit or remove them first:\n%s\n' "$changes" >&2
+    return 1
+  fi
+  echo --allow-dirty
+}
+
 # -p a -p b ... from the first column of $1 (tab-separated lines). Capture the list in a variable
 # first: a failure inside <(...) would be ignored, and an index error must stop the run.
 pkg_args() {
@@ -138,7 +161,8 @@ case "$cmd" in
     crates=$(list)
     mapfile -t args < <(pkg_args "$crates")
     if ((${#args[@]} == 0)); then echo "no publishable crates; nothing to package"; exit 0; fi
-    "$cargo" package --locked "${args[@]}"
+    flag=$(dirty_flag)
+    "$cargo" package --locked ${flag:+"$flag"} "${args[@]}"
     ;;
   semver)
     # A crate's first release has no baseline to compare against, so it is skipped.
@@ -148,6 +172,10 @@ case "$cmd" in
     for ((i = 1; i < ${#args[@]}; i += 2)); do
       "$cargo" semver-checks check-release -p "${args[i]}"
     done
+    ;;
+  unpublished)
+    todo=$(pending)
+    [[ -z "$todo" ]] || awk -F'\t' '$3 == "no" {print $1}' <<<"$todo"
     ;;
   released)
     done_=$(released)
@@ -171,7 +199,8 @@ case "$cmd" in
     todo=$(pending)
     mapfile -t args < <(pkg_args "$todo")
     if ((${#args[@]} == 0)); then echo "nothing to publish: every publishable crate is on the index"; exit 0; fi
-    "$cargo" publish --locked "${args[@]}"
+    flag=$(dirty_flag)
+    "$cargo" publish --locked ${flag:+"$flag"} "${args[@]}"
     ;;
   *)
     echo "unknown command: $cmd (list|pending|package|semver|released|api|publish)" >&2

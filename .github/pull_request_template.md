@@ -9,5 +9,6 @@
 ## Checklist
 
 - [ ] The linked issue's "Done when" holds
-- [ ] User-visible change: an entry under `## [Unreleased]` in CHANGELOG.md
+- [ ] User-visible change: a `changelog.d/<slug>.<kind>.md` fragment (or the `no-changelog` label, or a
+      `No changelog: <reason>` line here)
 - [ ] A number in the docs moved: its row in docs/benchmarks.md is updated

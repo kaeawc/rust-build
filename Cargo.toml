@@ -3,7 +3,8 @@ resolver = "3"
 members = ["crates/*", "apps/rb"]
 # The Rune desktop app is its own workspace: it pulls a ~170 MB git dependency and a GPU stack.
 # Keeping it out means `cargo check`/`test` here never fetch, resolve or feature-unify it.
-exclude = ["desktop"]
+# fuzz/ is its own workspace too: it builds on nightly with libFuzzer (docs/fuzzing.md).
+exclude = ["desktop", "fuzz"]
 
 [workspace.package]
 version = "0.1.0"
@@ -25,6 +26,7 @@ publish = false
 [workspace.dependencies]
 rb-core = { path = "crates/rb-core", version = "=0.1.0" }
 rb-tokens = { path = "crates/rb-tokens", version = "=0.1.0" }
+rb-testkit = { path = "crates/rb-testkit", version = "=0.1.0" }
 rb-tls = { path = "crates/rb-tls", version = "=0.1.0" }
 rb-server = { path = "crates/rb-server", version = "=0.1.0" }
 rb-client = { path = "crates/rb-client", version = "=0.1.0" }
@@ -137,6 +139,10 @@ format_collect = "allow"
 [profile.dev]
 # Line tables keep backtraces useful at a fraction of full debuginfo's codegen + link time.
 debug = "line-tables-only"
+# Incremental builds default to 256 codegen units; 16 rebuilds faster after an edit
+# (docs/benchmarks.md B8; scripts/bench-variants.sh). Dependencies and the `ci` profile aren't
+# incremental, so they get 16 by default, and `release` sets 16 too.
+codegen-units = 16
 
 [profile.dev.package."*"]
 # Dependencies: no debuginfo at all (they're built once and cached; smaller objects link faster).

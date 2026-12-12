@@ -3,6 +3,7 @@ name: Audit
 # Advisories published after a push: a daily check of main's lockfiles, so a new RustSec or npm
 # advisory shows up as an issue within a day instead of failing some unrelated PR. Covers the root
 # workspace, desktop/ (its own Cargo.lock, which the `deny` job doesn't check) and web/.
+# The `cache` job also keeps the Actions cache in budget (docs/ci.md "Caches").
 on:
   schedule:
     - cron: "23 5 * * *"
@@ -35,7 +36,7 @@ jobs:
           persist-credentials: false
       - id: tools
         run: echo "list=$(scripts/ci/tools.sh install-action cargo-deny)" >> "$GITHUB_OUTPUT"
-      - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
+      - uses: taiki-e/install-action@ddbdb3c12fbe943b2930a6348dda5ca57d70454f # v2.90.18
         with:
           tool: ${{ steps.tools.outputs.list }}
       - id: root
@@ -97,3 +98,40 @@ jobs:
             gh api -X POST "repos/$REPO/issues" -f title="$title" -f body="$body" >/dev/null
           fi
           exit 1
+
+  # Superseded cache entries go (the newest per group and ref stays), then the total is checked
+  # against the budget: past 10 GB GitHub evicts least-recently-used entries, CI's own included.
+  cache:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/ci
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          list() {
+            local page=1 rows
+            while :; do
+              # An API error fails the job: a short list would pass the budget check.
+              rows=$(gh api "repos/$REPO/actions/caches?per_page=100&page=$page" \
+                --jq '.actions_caches[] | [.id, .key, .size_in_bytes, .ref, .last_accessed_at] | @tsv') || exit 1
+              [[ -n "$rows" ]] || break
+              echo "$rows"
+              page=$((page + 1))
+            done
+          }
+          all=$(list)
+          for id in $(scripts/ci/cache-budget.sh --stale <<<"$all"); do
+            gh api -X DELETE "repos/$REPO/actions/caches/$id" --silent
+            echo "deleted superseded cache $id"
+          done
+          list >"$RUNNER_TEMP/caches.tsv"
+          scripts/ci/cache-budget.sh <"$RUNNER_TEMP/caches.tsv"

@@ -12,7 +12,9 @@ CI machine says so in its machine column.
 | Id | Machine |
 | --- | --- |
 | `cloud-4` | Claude Code cloud VM: 4 vCPU Intel Xeon @ 2.10 GHz, 15 GiB RAM, Linux 6.18, rustc 1.99.1. A shared host, not a quiet one: load average was 1.7–4.9 during these runs, and server and load generator share its 4 cores. |
-| `gha` | GitHub-hosted `ubuntu-latest` runners, as `.github/workflows/ci.yml` uses them: warm `rust-cache`, `ci` profile. |
+| `gha` | GitHub-hosted `ubuntu-latest` runners (shared machines), as `.github/workflows/ci.yml` uses them: warm `rust-cache`, `ci` profile. |
+| `cloud-4b` | Claude Code cloud VM: 4 vCPU Intel Xeon @ 2.30 GHz, 15 GiB RAM, Linux 6.18, rustc 1.99.1 (default linker: rust-lld). A shared host, not a quiet one: load average 0.5–4.0 during these runs. GitHub API calls from it go through an HTTPS proxy. |
+| `m3max-busy` | Apple M3 Max (16 CPUs), 128 GiB RAM, macOS 26.6.2, rustc 1.99.1. A busy machine, not a quiet one: self-hosted CI runners were building on it, so compare the variants in a row with each other, not with other machines. |
 
 ## Build loop
 
@@ -25,6 +27,10 @@ What you wait for between saving a file and seeing the result.
 | B3 | `cargo t` (every test, nextest) after a one-line edit in `rb-core` | 2.73 s | 5 (2.45–2.83 s) | 2026-12-10 | `cloud-4` | as B2, timing `'cargo t --no-fail-fast'` |
 | B4 | CI wall time, push to `main` (jobs run in parallel) | 52 s | 3 (44–99 s) | 2026-12-10 | `gha` | `gh api "repos/kaeawc/rust-build/actions/runs/<id>"`: `updated_at − run_started_at` for the last 3 green `main` runs of `ci.yml` |
 | B5 | CI job times: `fmt` · `deny` · `lint` · `test` · `build` | 14 · 15 · 22 · 32 · 47 s | 3 (fmt 13–16, deny 14–16, lint 20–31, test 24–94, build 42–52 s) | 2026-12-10 | `gha` | `gh api "repos/kaeawc/rust-build/actions/runs/<id>/jobs"`: `completed_at − started_at` per job, same 3 runs as B4 |
+| B6 | Desktop: clean `cargo test --no-run` (dependencies already downloaded), before → after `[profile.test.package."*"] opt-level = 0` | 264.2 s → 75.4 s wall; 966 → 245 CPU-s (user + sys) | 3 each, interleaved (before 260.2–265.6 s, 961–975 CPU-s; after 74.8–78.3 s, 230–245 CPU-s) | 2026-12-12 | `cloud-4` | in `desktop/`, with `libxkbcommon-dev libwayland-dev` installed and `CARGO_INCREMENTAL=0`, per manifest: `cargo clean -q && time cargo test --no-run -q` (bash `time`: real, user + sys) |
+| B7 | Desktop: `cargo test` after B6's build (5 headless view and backend tests), before → after | 0.27 s → 0.43 s | 3 each (before 0.26–0.28 s; after 0.42–0.45 s) | 2026-12-12 | `cloud-4` | as B6, then `time cargo test -q` |
+| B8 | `cargo test --workspace --no-run` after a one-line edit in `rb-core`: dev `codegen-units = 16` (now the default) against cargo's default (256 units for our incremental crates, 16 for dependencies) | 1.81 s (cargo's default: 4.04 s) | 15 each, 5 rounds alternated (16: 1.03–4.10 s; default: 1.99–8.78 s); 16 units had the lower median in every round; load 57–66 on 16 CPUs | 2026-12-12 | `m3max-busy` | on `2588060` (before the change): `CARGO_BUILD_JOBS=16 scripts/bench-variants.sh -r 5 -n 3 -p 'echo "// b $RANDOM" >> crates/rb-core/src/lib.rs' -c 'git checkout -q -- crates/rb-core/src/lib.rs' -- 'cargo test --workspace --no-run -q' -- RB_DEFAULT=1 CARGO_PROFILE_DEV_CODEGEN_UNITS=16` (`RB_DEFAULT=1` sets nothing) |
+| B9 | Every test binary rebuilt after touching `rb-core` (all features), by linker: rust-lld (the x86_64 Linux default) · mold 2.30 | 3.26 · 3.48 s | 5 each, interleaved (3.07–3.43 · 3.24–4.53 s) | 2026-12-12 | `cloud-4` | `touch crates/rb-core/src/lib.rs && cargo test --workspace --all-features --no-run -q`, mold with `RUSTFLAGS='-C link-arg=-fuse-ld=mold'`, each in its own warm target dir |
 
 ## Sizes
 
@@ -47,21 +53,100 @@ host, `GET /healthz`, 32 workers, 10 s per run.
 | R2 | HTTP/2, plaintext (h2c) | 45,206 req/s, p99 1.58 ms | 3 (45,157–46,017 req/s; p99 1.54–1.63 ms) | 2026-12-10 | `cloud-4` | as R1, with `--h2c` instead of `--http1` |
 | R3 | HTTP/2 over TLS (ALPN, self-signed) | 43,541 req/s, p99 1.67 ms | 3 (43,277–44,583 req/s; p99 1.59–1.72 ms) | 2026-12-10 | `cloud-4` | `rb serve --addr 127.0.0.1:18443 --self-signed` and `rb loadgen -c 32 -d 10s --json -k https://127.0.0.1:18443/healthz` |
 
+## CI wall time
+
+Where a pull request's CI time goes, from a week of this repository's runs (2026-12-05 to
+2026-12-12: 162 runs of CI, Web, Miri and Release; 843 jobs). Fetch with
+`tools/ci-spikes/scripts/fetch-ci.sh <dir> 2026-12-05`, then `stages.py`, `wall.py` and
+`logsplit.py <dir>` from the same directory. Stage times come from the job steps (whole seconds)
+and, for toolchain, cache restore, compile and test execution, from the job logs (sub-second).
+Green runs only; "warm" means `rust-cache` restored a full match. Analysis in
+[ci-in-one-second.md](research/ci-in-one-second.md).
+
+| Row | Measure | Value | Runs (range) | Date | Machine | Command |
+| --- | --- | --- | --- | --- | --- | --- |
+| C1 | PR wall time, `ci.yml`: run created to last job done | 50.5 s | 40 (34–99 s, p90 88 s) | 2026-12-12 | `gha` | `wall.py <dir>` |
+| C2 | PR wall time, `web.yml` (the slowest PR workflow) | 75 s | 41 (50–213 s, p90 160 s) | 2026-12-12 | `gha` | `wall.py <dir>` |
+| C3 | Floor of a GitHub-hosted job: fastest run-created-to-job-done of any job; job queue time | 5 s fastest; queue 2 s median | 843 jobs (queue p90 5 s) | 2026-12-12 | `gha` | `wall.py <dir>`; queue is `started_at − created_at` per job |
+| C4 | PR `test` job, whole job | 32 s | 40 (23–64 s) | 2026-12-12 | `gha` | `stages.py <dir>` |
+| C5 | PR `test` job by stage, warm: queue · set up · checkout · toolchain install · cache restore (185 MB) · compile · test execution · cache save · upload and teardown | 2 · 1.5 · 1 · 8.6 · 3.6 · 7.4 · 1.1 · 0 · 1 s | 36–40 (toolchain 6.6–10.8, restore 1.9–8.5, compile 5.3–10.3, tests 0.2–2.3 s) | 2026-12-12 | `gha` | `stages.py <dir>` and `logsplit.py <dir>` |
+| C6 | Workspace units the warm PR `test` job recompiles (dependencies come from the cache, workspace crates never do) | 12 of 12 workspace units, 0 dependencies | 36 | 2026-12-12 | `gha` | `logsplit.py <dir>`: `Compiling` lines under the checkout |
+| C7 | PR `build` job (the usual critical path): release compile of `rb` | 23.9 s of a 41.5 s job | 36 (16.2–26.4 s) | 2026-12-12 | `gha` | `logsplit.py <dir>` |
+| C8 | PR `e2e` job (Web): Playwright browser install step | 23 s of a 71 s job | 41 (up to 166 s) | 2026-12-12 | `gha` | `stages.py <dir>` step table |
+| C9 | Push to main, `ci.yml` wall time (how long main's backstop takes to judge a merge, before coalescing) | 52 s | 13 (37–107 s, p90 98 s) | 2026-12-12 | `gha` | `wall.py <dir>` |
+
+## CI work, locally
+
+The PR `test` job's commands on one machine, cold and warm (main at `36342b5`). Script:
+`OUT=<dir> tools/ci-spikes/scripts/local-bench.sh` from a clean worktree; summarize with
+`python3 -I tools/ci-spikes/scripts/hf.py <dir>/*.json`. `T` below is
+`cargo nextest run --locked --cargo-profile ci --profile ci` with `CARGO_INCREMENTAL=0`, as CI runs it.
+
+| Row | Measure | Value | Runs (range) | Date | Machine | Command |
+| --- | --- | --- | --- | --- | --- | --- |
+| L1 | `T` from an empty `target/` (dependencies downloaded) | 34.6 s | 3 (33.6–35.3 s) | 2026-12-12 | `cloud-4b` | `hyperfine --runs 3 --prepare 'cargo clean -q' T` |
+| L2 | `T` with dependencies built and workspace crates not ("CI-warm", what `rust-cache` restores) | 10.5 s | 5 (10.0–11.2 s) | 2026-12-12 | `cloud-4b` | as L1 with `--prepare 'cargo clean -q --profile ci -p <each workspace crate>'` |
+| L3 | `T` with nothing to rebuild | 3.07 s | 5 (2.99–3.45 s) | 2026-12-12 | `cloud-4b` | `hyperfine --runs 5 --warmup 1 T` |
+| L4 | Test execution alone (nextest's `Summary`) | 2.15 s | 5 (2.04–2.42 s) | 2026-12-12 | `cloud-4b` | `T`, five times, `grep 'Summary \['` |
+| L5 | Slowest single test (`e2e::version_decides_release_skip_or_dry_run`, which runs release scripts against scratch git repositories) | 1.18 s | 5 (1.06–1.21 s) | 2026-12-12 | `cloud-4b` | `T`, then the largest `time` in `target/nextest/ci/junit.xml` |
+| L6 | `T` after a one-line edit: `rb-core` · `rb-tokens` | 9.37 · 7.63 s | 5 each (9.00–10.13 · 7.51–8.86 s) | 2026-12-12 | `cloud-4b` | as B2, timing `T` |
+| L7 | CI-warm `cargo test --no-run --timings`: whole build; the `rb` app's bin, bin tests and `e2e` (in parallel, at the end) | 7.3 s; 3.8–4.0 s each | 1 (a breakdown, not a comparison) | 2026-12-12 | `cloud-4b` | `cargo test --no-run --locked --profile ci --workspace --timings` after L2's prepare; read `UNIT_DATA` in `target/cargo-timings/cargo-timing.html` |
+| L8 | Cold `cargo test --no-run --timings`: whole build; `rustls` (opt-level 2 in dev); first workspace crate starts at | 30.9 s; 15.4 s; 12.0 s | 1 (a breakdown, not a comparison) | 2026-12-12 | `cloud-4b` | as L7 after `cargo clean` |
+| L9 | CI-warm `T` by linker: bfd · lld · mold | 10.78 · 9.40 · 10.05 s | 5 each (10.35–11.41 · 8.96–10.09 · 9.05–10.91 s) | 2026-12-12 | `cloud-4b` | as L2 with `RB_LD=bfd`, `lld`, `mold` through `tools/ci-spikes/scripts/timed-cc` as the linker |
+| L10 | Time spent linking in one CI-warm build (15 links, summed): bfd · lld · mold | 6.72 · 1.50 · 1.49 s | 6 each (6.36–7.14 · 1.41–1.72 · 1.26–1.81 s) | 2026-12-12 | `cloud-4b` | L9's runs, `RB_LINKLOG` written by `timed-cc` |
+| L11 | Toolchain install from nothing (`rustup toolchain install 1.99.1 --profile minimal -c clippy,rustfmt`) | 10.0 s | 3 (9.7–13.7 s) | 2026-12-12 | `cloud-4b` | `hyperfine --runs 3 --prepare 'rm -rf <home>' 'env RUSTUP_HOME=<home> rustup toolchain install …'` |
+| L12 | `cargo fmt --all --check` · `cargo deny --locked check` (advisory DB already fetched) · CI-warm `cargo clippy --all-targets --profile ci` | 0.21 · 0.59 · 2.53 s | 5 · 5 · 3 (0.19–0.22 · 0.52–0.65 · 2.16–2.77 s) | 2026-12-12 | `cloud-4b` | `local-bench.sh` |
+| L13 | Always-warm machine (dev profile, incremental on, `cargo nextest run`) after a one-line edit: `rb-core`, all tests · `rb-tokens`, all tests · `rb-tokens`, impacted packages only | 4.58 · 3.91 · 4.08 s | 5 each (4.23–5.26 · 3.56–4.16 · 3.76–4.31 s) | 2026-12-12 | `cloud-4b` | `local-bench.sh`, last block |
+
+## Fast-check spikes
+
+Throwaway prototypes in `tools/ci-spikes` (its own workspace, not built by CI): `cargo build
+--release` there, then the commands below from a checkout of main at `36342b5`.
+
+| Row | Measure | Value | Runs (range) | Date | Machine | Command |
+| --- | --- | --- | --- | --- | --- | --- |
+| K1 | `test` job input key from git blob ids (`git ls-tree -r`, 164 inputs of 243 tracked files, SHA-256 over the list): warm · page cache dropped | 3.08 · 14.3 ms | 20 · 5 (2.95–3.50 · 13.7–16.7 ms) | 2026-12-12 | `cloud-4b` | `hyperfine -N ci-key`; cold with `--prepare 'sync; echo 3 > /proc/sys/vm/drop_caches'` |
+| K2 | The same key reading and hashing every input file instead: warm · page cache dropped | 4.39 · 24.8 ms | 20 · 5 (4.13–5.67 · 24.5–28.4 ms) | 2026-12-12 | `cloud-4b` | as K1, `ci-key --read-files` |
+| K3 | Verify an Ed25519 attestation of `(key, checks, tools, result)` in a fresh process (ring) | 1.27 ms | 50 (1.16–1.90 ms) | 2026-12-12 | `cloud-4b` | `hyperfine -N 'attest verify <pub> <sig> <key> fmt,lint,test <tools>'` |
+| K4 | GitHub REST through `gh`: recursive tree of a commit · a commit's check runs · `gh --version` (process floor) | 310 · 338 · 30 ms | 10 each (299–393 · 319–381 · 29–35 ms) | 2026-12-12 | `cloud-4b` | `hyperfine -N 'gh api repos/kaeawc/rust-build/git/trees/<tree>?recursive=1 --silent' …` |
+| K5 | Tests that read repository files at run time, and the distinct paths they read | 17 of 119 tests; 162 paths (107 under `crates/`, 32 `apps/`, 10 `scripts/`, 7 `desktop/`, 3 `sql/`, `README.md`, `docs/benchmarks.md`, `Cargo.toml`) | 1 (a census, not a timing) | 2026-12-12 | `cloud-4b` | `OUT=<dir> tools/ci-spikes/scripts/trace-reads.sh` (strace of `T`) |
+| K6 | Share of tests a classifier selects, over main's 37 commits and 3 open PRs, median: crate graph only · crate graph, anything else outside a crate = everything · crate graph plus traced run-time reads | 3% · 95% · 82% | 40 changes (a replay, not a timing) | 2026-12-12 | `cloud-4b` | as K5, with every `<parent>..<commit>` of main and `<merge-base>..<head>` of PRs 97, 78, 84 |
+| K7 | Changes where the crate-graph-only classifier skips a test that reads a changed file at run time | 17 of 40 | 40 (a replay) | 2026-12-12 | `cloud-4b` | as K6 |
+
+## Where an operation's time goes
+
+`scripts/profile-op.sh` ([how it works](development.md#where-an-operations-time-goes)): one release
+`rb serve` with line tables, seeded with `-u` users; per operation, 200 timed calls over one
+keep-alive connection from a Python client (the client's time is included, the same for every
+operation), then 2 s of `perf record` on the server while the operation runs back to back. Shares
+are of on-CPU samples, by the first categorized frame from the leaf; the four largest are listed.
+Each row is 3 runs: the value is the median of the run medians (and p90s), the range is the run
+medians'.
+
+| Row | Measure | Value | Runs (range) | Date | Machine | Command |
+| --- | --- | --- | --- | --- | --- | --- |
+| O1 | `GET /healthz`, 50,000 users | median 0.106 ms, p90 0.130 ms; kernel 63% · hyper 13% · routing and middleware 12% · async runtime 9% | 3 × 200 calls (0.086–0.108 ms); load 0.5–1.1 | 2026-12-12 | `cloud-4b` | `scripts/profile-op.sh -u 50000 healthz users-page users-deep users-create`, 3 times |
+| O2 | `GET /api/users?pageSize=20` (first page, from the users cache), 50,000 users | median 0.100 ms, p90 0.139 ms; kernel 55% · routing and middleware 17% · hyper 14% · async runtime 6% | 3 × 200 calls (0.095–0.108 ms); load 0.5–1.1 | 2026-12-12 | `cloud-4b` | as O1 |
+| O3 | A page near the end of 50,000 users (a new cursor per call, so the cache misses), before the store change | median 0.194 ms, p90 0.256 ms; kernel 33% · store 26% · routing and middleware 12% · hyper 11% | 3 × 200 calls (0.154–0.213 ms); load 0.5–1.1 | 2026-12-12 | `cloud-4b` | as O1, with `crates/rb-server/src/store.rs` from `52a4d2d` (main before this change) |
+| O4 | `POST /api/users`, 50,000 users | median 0.109 ms, p90 0.143 ms; kernel 61% · routing and middleware 12% · async runtime 11% · hyper 10% | 3 × 200 calls (0.102–0.116 ms); load 0.5–1.1 | 2026-12-12 | `cloud-4b` | as O1 |
+| O5 | As O3, 500,000 users, before the store change | median 0.922 ms, p90 1.077 ms; store 80% · kernel 9% · routing and middleware 4% · async runtime 3% | 3 × 200 calls (0.709–0.951 ms); load 1.6–2.4 | 2026-12-12 | `cloud-4b` | `scripts/profile-op.sh -u 500000 users-deep`, 3 times, with `store.rs` as in O3 |
+| O6 | As O5, after: `MemoryStore::list` binary-searches for the cursor | median 0.127 ms, p90 0.156 ms; kernel 46% · routing and middleware 16% · hyper 13% · async runtime 6%; store 3% | 3 × 200 calls (0.103–0.128 ms); load 1.4–1.6 | 2026-12-12 | `cloud-4b` | `scripts/profile-op.sh -u 500000 users-deep`, 3 times |
+| O7 | As O3, after the store change | median 0.112 ms, p90 0.143 ms; kernel 50% · routing and middleware 15% · hyper 12% · async runtime 8%; store 2% | 3 × 200 calls (0.097–0.124 ms); load 1.3–1.6 | 2026-12-12 | `cloud-4b` | `scripts/profile-op.sh -u 50000 users-deep`, 3 times |
+
+## CLI start-up
+
+One release `rb` (`cargo build --release -p rb`), each command run as a fresh process with no shell
+(hyperfine `-N`), 3 rounds of 200 runs after 20 warm-up runs. `/bin/true` is the process floor on
+the same host. Load average was 1.1–1.7. See [CLI cold start](development.md#cli-cold-start).
+
+| Row | Measure | Value | Runs (range) | Date | Machine | Command |
+| --- | --- | --- | --- | --- | --- | --- |
+| P1 | `rb --version`, against `/bin/true` | 1.97 ms (`/bin/true` 1.13 ms) | 600 (1.63–4.76 ms; `/bin/true` 0.88–7.51 ms) | 2026-12-12 | `cloud-4b` | `scripts/cli-start.sh` |
+| P2 | `rb token issue --sub bench` (a short synchronous command) | 2.06 ms | 600 (1.64–4.82 ms) | 2026-12-12 | `cloud-4b` | `scripts/cli-start.sh` |
+| P3 | `rb call` with no method (builds the capability table, lists it) | 2.71 ms | 600 (2.09–7.55 ms) | 2026-12-12 | `cloud-4b` | `scripts/cli-start.sh` |
+| P4 | clap's share of P2: the first `Cli::try_parse_from` in a fresh process | 0.25 ms (repeated in one process: 80 µs, 5 runs of 2,000, 78–102 µs) | 200 (0.21–0.82 ms) | 2026-12-12 | `cloud-4b` | the `RB_CLAP_BENCH` snippet in [development.md](development.md#cli-cold-start), release build, then `for i in $(seq 200); do RB_CLAP_BENCH=1 target/release/rb; done` |
+
 ## Not yet measured
 
-Claims here have no number until a row above backs them.
-
-- **A quiet machine.** Every timing above comes from a shared VM or CI. B1–B3 and R1–R3 on a
-  developer laptop, with nothing else running, are still to do.
-- **What each build choice buys.** The desktop workspace split, `ring` instead of aws-lc, one
-  version per crate, minimal features, the `dev` profile's debuginfo settings, the linkers,
-  doctests off and the single `e2e` binary each have a "why" in the README but no before/after
-  row.
-- **sccache across worktrees.** No cold-vs-shared measurement yet.
-- **The desktop test build per worktree.** `cd desktop && cargo test --no-run` doesn't link on
-  `cloud-4` (no `libxkbcommon`), so `desktop/target/` after tests has no row beside S5.
-- **Against golang-build.** No row compares `rb loadgen` with golang-build's `cmd/loadgen` on the
-  same host.
-- **Library hot paths.** `rb-core`'s rate limiter, kv store, id generators and stats have no
-  microbenchmarks.
-- **The tunnel.** No throughput or latency row for raw or multiplexed mode.
+Claims with no number yet are listed in [benchmarks-pending.md](benchmarks-pending.md), a file of
+independent bullets that merges without conflicts.
