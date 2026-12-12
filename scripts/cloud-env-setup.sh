@@ -44,6 +44,8 @@ if $plan; then
   exit 0
 fi
 
+# The downloads below are Linux builds; `arm64` alone would also match a Mac.
+[[ "$(uname -s)" == Linux ]] || { echo "cloud-env-setup: Linux only; on macOS use \`make tools\`" >&2; exit 1; }
 case "$(uname -m)" in
   x86_64) arch=x86_64 bun_arch=x64 ;;
   aarch64 | arm64) arch=aarch64 bun_arch=aarch64 ;;
