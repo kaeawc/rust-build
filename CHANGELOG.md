@@ -20,6 +20,11 @@ release's heading.
 
 ### Changed
 
+- CI: main's runs are coalesced instead of cancelled (one run covers every merge since the last
+  finished run, and its summary lists them); any job of `ci`, `web` or `miri` runs alone at any
+  commit through "Run workflow" or `scripts/ci/dispatch.sh` (docs/ci.md). Docs- and web-only PRs
+  skip the Rust steps with every check green; a final `ci` job is the one check to require;
+  `merge_group` is supported; caches no longer save on failure or from dispatched runs.
 - The desktop app reads the traffic table through the capability table
   (`POST /api/call/admin.traffic`) instead of its own REST route.
 - Releases go through a PR: `make release VERSION=X.Y.Z` opens it, and merging it builds,

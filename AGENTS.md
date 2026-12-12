@@ -56,6 +56,12 @@ Rust port of golang-build: API server, CLI clients, TLS tunnel, and a Rune deskt
 - `cargo t` checks that every measured row has a date, a machine and a command, and that the
   README's row links resolve.
 
+## CI
+
+PRs get fast, change-scoped feedback; main is checked after the merge, with coalesced runs.
+Require only the `ci` job. Main red: read the run summary's merge range, then bisect with
+`scripts/ci/dispatch.sh ci <job> <sha>` and fix forward (docs/ci.md).
+
 ## Build & validate
 
 ```bash
