@@ -71,13 +71,42 @@ mod module_graph {
         out
     }
 
-    /// Module names after `crate::` in `text`. Over-approximates (it also sees comments and
-    /// strings), which can only report a cycle that isn't there, never miss one.
+    /// Module names after `crate::` or `super::` in `text`, including each item of a
+    /// `crate::{a::X, b}` group. It also sees comments and strings, and `super::` inside a nested
+    /// module, so it can report a cycle that isn't there. It misses a module reached only through
+    /// a re-export in `lib.rs` (`crate::Name`).
     fn referenced_modules(text: &str) -> BTreeSet<String> {
-        text.match_indices("crate::")
-            .map(|(i, m)| text[i + m.len()..].chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '_').collect::<String>())
+        ["crate::", "super::"]
+            .iter()
+            .flat_map(|prefix| text.match_indices(prefix))
+            .flat_map(|(i, m)| first_segments(&text[i + m.len()..]))
             .filter(|name| !name.is_empty() && name != "testutil")
             .collect()
+    }
+
+    /// The first path segment of `rest`, or of each top-level item when `rest` starts a `{...}`
+    /// group.
+    fn first_segments(rest: &str) -> Vec<String> {
+        let ident = |s: &str| s.trim_start().chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '_').collect::<String>();
+        let Some(group) = rest.strip_prefix('{') else {
+            return vec![ident(rest)];
+        };
+        let (mut depth, mut start, mut out) = (0_usize, 0, Vec::new());
+        for (i, c) in group.char_indices() {
+            match c {
+                '{' => depth += 1,
+                '}' if depth > 0 => depth -= 1,
+                ',' | '}' if depth == 0 => {
+                    out.push(ident(&group[start..i]));
+                    start = i + 1;
+                    if c == '}' {
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        out
     }
 
     /// Strongly connected components with more than one module (Tarjan).
@@ -159,5 +188,10 @@ mod module_graph {
             referenced_modules("use crate::clock::{Clock, Fake};\nlet x = crate::kv::Store::new(); crate::testutil::f();"),
             ["clock", "kv"].map(String::from).into()
         );
+        let modules = |text| referenced_modules(text).into_iter().collect::<Vec<_>>();
+        assert_eq!(modules("use crate::{retry::{Policy, Sleeper}, kv};"), ["kv", "retry"]);
+        assert_eq!(modules("use crate::{\n    clock::Clock,\n    stats::{self, Summary},\n};\nfn f() {}"), ["clock", "stats"]);
+        assert_eq!(modules("use super::retry::Sleeper;"), ["retry"]);
+        assert_eq!(modules("use super::{kv, clock::Clock};"), ["clock", "kv"]);
     }
 }

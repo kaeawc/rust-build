@@ -206,8 +206,10 @@ So today the bottleneck is the app crate, not `rb-core`.
 `crate::b` and `b` names `crate::a`, neither can move to its own crate until the cycle is broken,
 and a cycle held together by a few shared types grows quickly. The unit test
 `module_graph::top_level_modules_have_no_cycles` in `crates/rb-core/src/lib.rs` fails when one
-forms. It reads any `crate::name` text, comments included, so a stale path in a comment counts too. To break a cycle, move the shared types it needs into a small leaf module (later a leaf
-crate), so both sides depend on that instead of on each other.
+forms. It reads any `crate::name` or `super::name` text (and each item of a `crate::{...}` group),
+comments included, so a stale path in a comment counts too. It misses a module used only through a
+re-export in `lib.rs`. To break a cycle, move the shared types it needs into a small leaf module
+(later a leaf crate), so both sides depend on that instead of on each other.
 
 To split a large crate:
 
