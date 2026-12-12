@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Bump the version, commit, tag. Usage: scripts/release/bump.sh X.Y.Z[-pre] [--push]
-# The two version strings: [workspace.package] in Cargo.toml and [package] in desktop/Cargo.toml.
+# The version strings (set-version.sh): [workspace.package] and the internal `=X.Y.Z` pins in
+# Cargo.toml, and [package] in desktop/Cargo.toml.
 # Pushing the tag starts .github/workflows/release.yml, which waits for CI on that commit.
 set -euo pipefail
 new="${1:?usage: bump.sh X.Y.Z[-pre] [--push]}"
@@ -12,12 +13,7 @@ git fetch -q origin main --tags
 [[ "$(git rev-parse HEAD)" == "$(git rev-parse origin/main)" ]] || { echo "main is not level with origin/main" >&2; exit 1; }
 if git rev-parse -q --verify "refs/tags/v$new" >/dev/null; then echo "v$new exists (tags are immutable)" >&2; exit 1; fi
 
-perl -0pi -e 's/(\[workspace\.package\]\nversion = )"[^"]*"/${1}"'"$new"'"/' Cargo.toml
-perl -0pi -e 's/(\[package\][^\[]*?\nversion = )"[^"]*"/${1}"'"$new"'"/' desktop/Cargo.toml
-for f in Cargo.toml desktop/Cargo.toml; do
-  got=$(python3 -c 'import sys,tomllib; d=tomllib.load(open(sys.argv[1],"rb")); print(d.get("workspace",{}).get("package",{}).get("version") or d["package"]["version"])' "$f")
-  [[ "$got" == "$new" ]] || { echo "failed to bump $f (got $got)" >&2; exit 1; }
-done
+scripts/release/set-version.sh "$new"
 # Refresh both lockfiles (workspace and path-crate versions) without upgrading anything.
 cargo metadata --format-version 1 >/dev/null
 (cd desktop && cargo metadata --format-version 1 >/dev/null)

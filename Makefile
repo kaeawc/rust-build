@@ -1,5 +1,5 @@
 # Fast paths for the inner loop. Everything is plain cargo underneath.
-.PHONY: check test coverage lint fmt deny unsafe ci watch run serve serve-tls desktop desktop-test desktop-snap dist docker docker-dev tools web web-dev web-test web-e2e serve-web types release
+.PHONY: check test coverage lint fmt deny unsafe ci watch worktree run serve serve-tls desktop desktop-test desktop-snap dist docker docker-dev tools web web-dev web-test web-e2e serve-web types release
 
 check:            ## type-check everything (no codegen, no link): the inner loop
 	cargo check --all-targets
@@ -32,6 +32,10 @@ ci: fmt lint deny unsafe test ## what CI runs, locally
 watch:            ## re-check on save (bacon); `bacon test`, `bacon clippy` for other jobs
 	bacon
 
+worktree:         ## new worktree NAME beside this checkout (REUSE=old reuses a finished one's target/)
+	@test -n "$(NAME)" || { echo "usage: make worktree NAME=branch [REUSE=finished-worktree]" >&2; exit 2; }
+	scripts/worktree.sh $(if $(REUSE),--reuse $(REUSE)) $(NAME)
+
 serve:
 	cargo run -p rb -- serve
 
@@ -58,9 +62,9 @@ types:            ## regenerate web/src/api/gen from the Rust DTOs (ts-rs); CI f
 	rm -rf web/src/api/gen
 	TS_RS_EXPORT_DIR=$(CURDIR)/web/src/api/gen TS_RS_LARGE_INT=number cargo test -q -p rb-server -p rb-core -p rb-tokens --features ts export_bindings
 
-release:          ## bump to VERSION, run the checks, commit and tag (push: git push --atomic origin main vVERSION)
+release:          ## open the release PR for VERSION; merging it publishes (manual tag: scripts/release/bump.sh)
 	@test -n "$(VERSION)" || { echo "usage: make release VERSION=x.y.z" >&2; exit 2; }
-	scripts/release/bump.sh $(VERSION)
+	scripts/release/release.sh $(VERSION)
 
 desktop:
 	cd desktop && cargo run

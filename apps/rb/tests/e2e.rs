@@ -130,6 +130,104 @@ async fn plaintext_api_h1_and_h2c() {
     srv.shutdown().await;
 }
 
+/// Every entry in the capability table is listed by `GET /api/methods` and callable at
+/// `POST /api/call/{name}`, with no per-method route code.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn capability_table_is_listed_and_callable_over_http() {
+    let srv = Server::start(None).await;
+    let h1 = client(ClientOptions::default());
+
+    let listed: Vec<Value> = h1.get_json(&srv.url("http", "/api/methods")).await.expect("methods");
+    let names: Vec<&str> = listed.iter().filter_map(|m| m["name"].as_str()).collect();
+    let table: Vec<&str> = rb_server::methods::METHODS.iter().map(|m| m.name).collect();
+    assert_eq!(names, table);
+    assert!(listed.iter().all(|m| m["safety"].is_string() && m["inputSchema"]["type"] == "object"), "{listed:?}");
+
+    for m in rb_server::methods::METHODS {
+        let params: serde_json::Map<String, Value> = m
+            .params
+            .iter()
+            .filter(|p| p.required)
+            .map(|p| (p.name.to_string(), serde_json::from_str(p.example).expect("example")))
+            .collect();
+        let resp = h1.post_json::<_, Value>(&srv.url("http", &format!("/api/call/{}", m.name)), &params).await;
+        match resp {
+            Ok(_) => {}
+            Err(rb_client::Error::Status { status, body }) => {
+                assert_ne!(status, 404, "{} not routed: {body}", m.name);
+                assert!(!body.contains("missing_param"), "{}: {body}", m.name);
+            }
+            Err(e) => panic!("{}: {e}", m.name),
+        }
+    }
+
+    let created: Value =
+        h1.post_json(&srv.url("http", "/api/call/users.create"), &serde_json::json!({"name": "Hedy"})).await.expect("call");
+    let user: User = h1
+        .get_json(&srv.url("http", "/api/users?pageSize=100"))
+        .await
+        .map(|p: Page<User>| p.items.into_iter().find(|u| u.name == "Hedy").expect("created through the table, listed by the route"))
+        .expect("users");
+    assert_eq!(Value::from(user.id), created["id"]);
+
+    let empty = h1.send(http::Method::POST, &srv.url("http", "/api/call/admin.traffic"), &[], None).await.expect("empty body");
+    assert_eq!(empty.status, 200);
+    // A cross-site page can send `text/plain` without a preflight; it must not reach a write.
+    let text = [(http::header::CONTENT_TYPE, http::HeaderValue::from_static("text/plain"))];
+    let csrf = h1
+        .send(http::Method::POST, &srv.url("http", "/api/call/users.create"), &text, Some(r#"{"name":"Eve"}"#.into()))
+        .await
+        .expect("text/plain body");
+    assert_eq!(csrf.status, 415);
+    let bare = h1.send(http::Method::POST, &srv.url("http", "/api/call/users.create"), &[], None).await.expect("bare write");
+    assert_eq!(bare.status, 415);
+    let unknown = h1.post_json::<_, Value>(&srv.url("http", "/api/call/nope"), &serde_json::json!({})).await;
+    assert!(matches!(unknown, Err(rb_client::Error::Status { status: 404, .. })), "{unknown:?}");
+    srv.shutdown().await;
+}
+
+/// `rb mcp` over real stdio: every table entry is a tool, a call goes through the table, and
+/// every stdout line is a JSON-RPC message (logs, even at `debug`, stay on stderr).
+#[test]
+fn mcp_serves_the_capability_table_over_stdio() {
+    use std::io::Write as _;
+    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_rb"))
+        .args(["mcp", "--log", "debug"])
+        .env_remove("DATABASE_URL")
+        .env_remove("VALKEY_URL")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("spawn rb mcp");
+    let input = [
+        r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"e2e","version":"0"}}}"#,
+        r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
+        r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#,
+        r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"users.create","arguments":{"name":"Hedy"}}}"#,
+        r#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"users.list","arguments":{"pageSize":100}}}"#,
+    ];
+    child.stdin.take().expect("stdin").write_all(format!("{}\n", input.join("\n")).as_bytes()).expect("write");
+    let out = child.wait_with_output().expect("rb mcp exits at EOF");
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+
+    let replies: Vec<Value> = String::from_utf8(out.stdout)
+        .expect("utf-8")
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap_or_else(|e| panic!("stdout line isn't JSON ({e}): {l}")))
+        .collect();
+    assert!(replies.iter().all(|r| r["jsonrpc"] == "2.0"), "{replies:?}");
+    let ids: Vec<&Value> = replies.iter().map(|r| &r["id"]).collect();
+    assert_eq!(ids, [1, 2, 3, 4], "the notification gets no reply");
+
+    let tools: Vec<&str> = replies[1]["result"]["tools"].as_array().expect("tools").iter().filter_map(|t| t["name"].as_str()).collect();
+    let table: Vec<&str> = rb_server::methods::METHODS.iter().map(|m| m.name).collect();
+    assert_eq!(tools, table);
+    assert_eq!(replies[2]["result"]["structuredContent"]["name"], "Hedy", "{}", replies[2]);
+    let listed = replies[3]["result"]["content"][0]["text"].as_str().expect("text");
+    assert!(listed.contains("\"Hedy\""), "the create and the list share the session's state: {listed}");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn tls_negotiates_h2_by_alpn_and_falls_back_to_h1() {
     let (server_tls, client_tls) = tls_pair();
@@ -498,8 +596,62 @@ async fn sni_routes_pick_upstream_and_certificate_and_metrics_are_served() {
 // docs"): every measured row is dated, names a known machine and a command, and the README only
 // quotes rows that exist.
 fn repo_file(path: &str) -> String {
-    let full = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").join(path);
+    let full = repo_root().join(path);
     std::fs::read_to_string(&full).unwrap_or_else(|e| panic!("{}: {e}", full.display()))
+}
+
+/// The checkout this test runs in, read at run time. A path baked in with `env!` names the
+/// checkout that compiled the binary, which a reused or seeded worktree can leave stale
+/// (docs/development.md, "Working in several worktrees").
+fn repo_root() -> std::path::PathBuf {
+    let manifest = std::env::var_os("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR");
+    std::path::Path::new(&manifest).join("../..")
+}
+
+/// Lines in Rust `source` that bake the manifest dir into a binary at compile time.
+fn baked_manifest_dirs(source: &str) -> Vec<usize> {
+    let needle = concat!("env!(", "\"CARGO_MANIFEST_DIR\")");
+    source.lines().enumerate().filter(|(_, l)| l.contains(needle)).map(|(i, _)| i + 1).collect()
+}
+
+fn rust_sources(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let name = entry.file_name();
+        if path.is_dir() {
+            if name != "target" && name != "node_modules" {
+                rust_sources(&path, out);
+            }
+        } else if path.extension().is_some_and(|e| e == "rs") && name != "build.rs" {
+            out.push(path);
+        }
+    }
+}
+
+#[test]
+fn no_compile_time_manifest_dir_outside_build_scripts() {
+    let root = repo_root();
+    let mut files = Vec::new();
+    for dir in ["apps", "crates", "desktop"] {
+        rust_sources(&root.join(dir), &mut files);
+    }
+    assert!(files.len() > 10, "found only {files:?}");
+    let hits: Vec<String> = files
+        .iter()
+        .flat_map(|f| {
+            let src = std::fs::read_to_string(f).unwrap_or_default();
+            baked_manifest_dirs(&src).into_iter().map(move |n| format!("{}:{n}", f.display()))
+        })
+        .collect();
+    assert!(hits.is_empty(), "read CARGO_MANIFEST_DIR at run time (std::env::var_os), not with env!: {hits:?}");
+}
+
+#[test]
+fn baked_manifest_dir_is_found() {
+    let src = concat!("let a = 1;\nlet p = env!(", "\"CARGO_MANIFEST_DIR\");\n");
+    assert_eq!(baked_manifest_dirs(src), vec![2]);
+    assert!(baked_manifest_dirs("std::env::var_os(\"CARGO_MANIFEST_DIR\")").is_empty());
 }
 
 fn cells(line: &str) -> Option<Vec<&str>> {
@@ -623,4 +775,495 @@ fn readme_cannot_cite_a_missing_row() {
 #[should_panic(expected = "#sizes")]
 fn readme_cannot_link_a_missing_section() {
     check_readme_links("[S1](docs/benchmarks.md#sizes)", &["S1".into()], &["build-loop".into()]);
+}
+
+// scripts/release/publish.sh and set-version.sh (crates.io publishing, README "Releases →
+// crates.io"), run against a throwaway workspace and a local sparse index: no network.
+#[cfg(unix)]
+fn scratch(name: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("rb-e2e-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("create scratch dir");
+    dir
+}
+
+#[cfg(unix)]
+fn write(path: &std::path::Path, text: &str) {
+    std::fs::create_dir_all(path.parent().expect("path has a parent")).expect("create parent dir");
+    std::fs::write(path, text).expect("write file");
+}
+
+#[cfg(unix)]
+fn script(name: &str) -> std::path::PathBuf {
+    repo_root().join("scripts/release").join(name)
+}
+
+/// Runs publish.sh `cmd` in `ws` with a local index and a cargo stand-in that records every call
+/// except `metadata`. Returns (success, stdout, recorded cargo calls).
+#[cfg(unix)]
+fn publish_sh(ws: &std::path::Path, index: &std::path::Path, cmd: &str) -> (bool, String, String) {
+    let calls = ws.join("calls");
+    let _ = std::fs::remove_file(&calls);
+    let fake = ws.join("fake-cargo");
+    write(&fake, &format!("#!/bin/sh\nif [ \"$1\" = metadata ]; then exec cargo \"$@\"; fi\necho \"$*\" >> '{}'\n", calls.display()));
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).expect("chmod fake cargo");
+    let out = std::process::Command::new("bash")
+        .arg(script("publish.sh"))
+        .arg(cmd)
+        .current_dir(ws)
+        .env("CARGO", &fake)
+        .env("CRATES_INDEX", index)
+        .output()
+        .expect("run publish.sh");
+    let recorded = std::fs::read_to_string(&calls).unwrap_or_default();
+    (out.status.success(), String::from_utf8_lossy(&out.stdout).into_owned(), recorded)
+}
+
+/// A workspace of `ab`, `abc` and `beta` at 0.2.0, plus `gamma`, which keeps `publish = false`.
+#[cfg(unix)]
+fn publish_workspace(name: &str) -> std::path::PathBuf {
+    let ws = scratch(name);
+    write(&ws.join("Cargo.toml"), "[workspace]\nresolver = \"3\"\nmembers = [\"ab\", \"abc\", \"beta\", \"gamma\"]\n");
+    for krate in ["ab", "abc", "beta", "gamma"] {
+        let publish = if krate == "gamma" { "publish = false\n" } else { "" };
+        write(
+            &ws.join(krate).join("Cargo.toml"),
+            &format!("[package]\nname = \"{krate}\"\nversion = \"0.2.0\"\nedition = \"2024\"\n{publish}"),
+        );
+        write(&ws.join(krate).join("src/lib.rs"), "");
+    }
+    ws
+}
+
+#[cfg(unix)]
+fn index_line(name: &str, vers: &str) -> String {
+    format!("{{\"name\":\"{name}\",\"vers\":\"{vers}\"}}\n")
+}
+
+#[test]
+#[cfg(unix)]
+fn publish_skips_crates_on_the_index_and_a_rerun_publishes_nothing() {
+    let ws = publish_workspace("publish");
+    let index = ws.join("index");
+    // Sparse index layout: 2/ab, 3/a/abc, be/ta/beta. `ab` is up, `abc` has only an older release.
+    write(&index.join("2/ab"), &index_line("ab", "0.2.0"));
+    write(&index.join("3/a/abc"), &index_line("abc", "0.1.0"));
+
+    let (ok, out, calls) = publish_sh(&ws, &index, "list");
+    assert!(ok && calls.is_empty());
+    assert_eq!(out, "ab 0.2.0\nabc 0.2.0\nbeta 0.2.0\n", "gamma has publish = false");
+    let (ok, _, calls) = publish_sh(&ws, &index, "package");
+    assert!(ok);
+    assert_eq!(calls, "package --locked -p ab -p abc -p beta\n", "package covers every publishable crate");
+    let (ok, out, _) = publish_sh(&ws, &index, "pending");
+    assert!(ok);
+    assert_eq!(out, "abc 0.2.0\nbeta 0.2.0\n");
+    let (ok, _, calls) = publish_sh(&ws, &index, "semver");
+    assert!(ok);
+    assert_eq!(calls, "semver-checks check-release -p abc\n", "beta has no earlier release to compare with");
+    let (ok, _, calls) = publish_sh(&ws, &index, "publish");
+    assert!(ok);
+    assert_eq!(calls, "publish --locked -p abc -p beta\n");
+
+    // Stopped after abc reached the index (a rate limit, say): the rerun carries on with beta.
+    write(&index.join("3/a/abc"), &(index_line("abc", "0.1.0") + &index_line("abc", "0.2.0")));
+    let (ok, _, calls) = publish_sh(&ws, &index, "publish");
+    assert!(ok);
+    assert_eq!(calls, "publish --locked -p beta\n");
+
+    // Everything is up: rerunning the release publishes nothing and succeeds.
+    write(&index.join("be/ta/beta"), &index_line("beta", "0.2.0"));
+    let (ok, out, calls) = publish_sh(&ws, &index, "publish");
+    assert!(ok, "{out}");
+    assert!(calls.is_empty(), "a finished release published again: {calls}");
+    let (ok, _, calls) = publish_sh(&ws, &index, "semver");
+    assert!(ok && calls.is_empty());
+    let _ = std::fs::remove_dir_all(&ws);
+}
+
+#[test]
+#[cfg(unix)]
+fn publish_api_checks_released_crates_as_a_minor_release_until_bumped() {
+    let ws = publish_workspace("publish-api");
+    let index = ws.join("index");
+    // `ab` is at its published version (a PR between releases), `abc` is bumped past its release
+    // (a release PR), `beta` has never been published: no baseline.
+    write(&index.join("2/ab"), &index_line("ab", "0.2.0"));
+    write(&index.join("3/a/abc"), &index_line("abc", "0.1.0"));
+
+    let (ok, out, calls) = publish_sh(&ws, &index, "released");
+    assert!(ok && calls.is_empty());
+    assert_eq!(out, "ab 0.2.0\nabc 0.2.0\n", "beta has no release");
+    let (ok, _, calls) = publish_sh(&ws, &index, "api");
+    assert!(ok);
+    assert_eq!(
+        calls, "semver-checks check-release -p ab --release-type minor\nsemver-checks check-release -p abc\n",
+        "an unbumped crate is checked as a minor release, a bumped one as its bump"
+    );
+    let _ = std::fs::remove_dir_all(&ws);
+}
+
+#[test]
+#[cfg(unix)]
+fn publish_is_a_no_op_when_no_crate_opts_in() {
+    let ws = scratch("publish-none");
+    write(&ws.join("Cargo.toml"), "[package]\nname = \"solo\"\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n");
+    write(&ws.join("src/lib.rs"), "");
+    let index = ws.join("index");
+    for cmd in ["list", "pending", "package", "semver", "released", "api", "publish"] {
+        let (ok, _, calls) = publish_sh(&ws, &index, cmd);
+        assert!(ok, "{cmd} failed with nothing publishable");
+        assert!(calls.is_empty(), "{cmd} ran cargo with nothing publishable: {calls}");
+    }
+    let _ = std::fs::remove_dir_all(&ws);
+}
+
+#[test]
+#[cfg(unix)]
+fn publish_stops_when_the_index_cannot_be_read() {
+    let ws = publish_workspace("publish-down");
+    // A port nothing listens on: the lookup fails, which must never read as "not published".
+    let port = std::net::TcpListener::bind("127.0.0.1:0").expect("bind").local_addr().expect("addr").port();
+    let index = std::path::PathBuf::from(format!("http://127.0.0.1:{port}"));
+    for cmd in ["pending", "semver", "released", "api", "publish"] {
+        let (ok, _, calls) = publish_sh(&ws, &index, cmd);
+        assert!(!ok, "{cmd} succeeded without the index");
+        assert!(calls.is_empty(), "{cmd} ran cargo without the index: {calls}");
+    }
+    let _ = std::fs::remove_dir_all(&ws);
+}
+
+#[test]
+#[cfg(unix)]
+fn set_version_rewrites_the_workspace_version_and_internal_pins() {
+    let dir = scratch("set-version");
+    write(&dir.join("Cargo.toml"), &repo_file("Cargo.toml"));
+    write(&dir.join("desktop/Cargo.toml"), &repo_file("desktop/Cargo.toml"));
+    let run = |v: &str| {
+        std::process::Command::new("bash").arg(script("set-version.sh")).arg(v).current_dir(&dir).output().expect("run set-version.sh")
+    };
+
+    let out = run("1.2.3-rc.1");
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let root = std::fs::read_to_string(dir.join("Cargo.toml")).expect("read Cargo.toml");
+    assert!(root.contains("[workspace.package]\nversion = \"1.2.3-rc.1\"\n"));
+    let pins: Vec<&str> = root.lines().filter(|l| l.starts_with("rb-") && l.contains("path = ")).collect();
+    assert!(pins.len() >= 5, "internal deps not found: {pins:?}");
+    for pin in pins {
+        assert!(pin.ends_with(", version = \"=1.2.3-rc.1\" }"), "pin not rewritten: {pin}");
+    }
+    let desktop = std::fs::read_to_string(dir.join("desktop/Cargo.toml")).expect("read desktop/Cargo.toml");
+    assert!(desktop.contains("\nversion = \"1.2.3-rc.1\"\n"));
+
+    assert_eq!(run("1.2").status.code(), Some(2), "a malformed version is refused");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The repository itself: internal deps carry the exact pin set-version.sh rewrites.
+#[test]
+fn internal_dependencies_are_pinned_to_the_workspace_version() {
+    let root = repo_file("Cargo.toml");
+    let version =
+        root.split("[workspace.package]\nversion = \"").nth(1).and_then(|r| r.split('"').next()).expect("workspace.package.version");
+    let pins: Vec<&str> = root.lines().filter(|l| l.starts_with("rb-") && l.contains("path = ")).collect();
+    assert!(!pins.is_empty());
+    for pin in pins {
+        assert!(pin.contains(&format!("version = \"={version}\"")), "{pin}: pin it with version = \"={version}\"");
+    }
+}
+
+// The release-PR flow (README "Releases"): changelog.sh, version.sh, release.sh and notes.sh,
+// run against throwaway git repositories with a local bare origin and stand-ins for cargo and gh.
+
+/// Runs `git args` in `dir` with a fixed identity; panics on failure. Returns stdout.
+#[cfg(unix)]
+fn git(dir: &std::path::Path, args: &[&str]) -> String {
+    let out = std::process::Command::new("git")
+        .args([
+            "-c",
+            "user.name=rb-e2e",
+            "-c",
+            "user.email=rb-e2e@example.invalid",
+            "-c",
+            "init.defaultBranch=main",
+            "-c",
+            "commit.gpgsign=false",
+            "-c",
+            "tag.gpgsign=false",
+        ])
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .expect("run git");
+    assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    String::from_utf8_lossy(&out.stdout).trim().to_owned()
+}
+
+/// Runs a release script in `dir` with `env`; returns (exit code, stdout, stderr).
+#[cfg(unix)]
+fn release_script(dir: &std::path::Path, name: &str, args: &[&str], env: &[(&str, &str)]) -> (Option<i32>, String, String) {
+    let out = std::process::Command::new("bash")
+        .arg(script(name))
+        .args(args)
+        .current_dir(dir)
+        .envs(env.iter().copied())
+        .env("GIT_AUTHOR_NAME", "rb-e2e")
+        .env("GIT_AUTHOR_EMAIL", "rb-e2e@example.invalid")
+        .env("GIT_COMMITTER_NAME", "rb-e2e")
+        .env("GIT_COMMITTER_EMAIL", "rb-e2e@example.invalid")
+        .output()
+        .unwrap_or_else(|e| panic!("run {name}: {e}"));
+    (out.status.code(), String::from_utf8_lossy(&out.stdout).into_owned(), String::from_utf8_lossy(&out.stderr).into_owned())
+}
+
+const CHANGELOG: &str = "# Changelog\n\n## [Unreleased]\n\n### Fixed\n\n- the thing\n\n## [0.1.0] - 2026-01-01\n\n- first\n";
+
+/// A repository holding this checkout's Cargo.toml and desktop/Cargo.toml plus `changelog`, with
+/// one commit on `main`.
+#[cfg(unix)]
+fn release_repo(name: &str, changelog: &str) -> std::path::PathBuf {
+    let dir = scratch(name);
+    write(&dir.join("Cargo.toml"), &repo_file("Cargo.toml"));
+    write(&dir.join("desktop/Cargo.toml"), &repo_file("desktop/Cargo.toml"));
+    write(&dir.join("CHANGELOG.md"), changelog);
+    git(&dir, &["init", "-q"]);
+    git(&dir, &["add", "-A"]);
+    git(&dir, &["commit", "-qm", "init"]);
+    dir
+}
+
+#[cfg(unix)]
+fn mode(out: &str) -> &str {
+    out.lines().find_map(|l| l.strip_prefix("mode=")).unwrap_or_else(|| panic!("no mode in {out}"))
+}
+
+#[test]
+#[cfg(unix)]
+fn changelog_cut_moves_unreleased_entries_under_the_version() {
+    let dir = scratch("changelog");
+    write(&dir.join("CHANGELOG.md"), CHANGELOG);
+    let (code, _, err) = release_script(&dir, "changelog.sh", &["cut", "0.2.0", "2026-12-11"], &[]);
+    assert_eq!(code, Some(0), "{err}");
+    let got = std::fs::read_to_string(dir.join("CHANGELOG.md")).expect("read CHANGELOG.md");
+    assert_eq!(
+        got,
+        "# Changelog\n\n## [Unreleased]\n\n## [0.2.0] - 2026-12-11\n\n### Fixed\n\n- the thing\n\n## [0.1.0] - 2026-01-01\n\n- first\n"
+    );
+    let (_, out, _) = release_script(&dir, "changelog.sh", &["section", "0.2.0"], &[]);
+    assert_eq!(out, "### Fixed\n\n- the thing\n", "section is trimmed of blank lines");
+    let (_, out, _) = release_script(&dir, "changelog.sh", &["section", "0.1.0"], &[]);
+    assert_eq!(out, "- first\n");
+
+    // Unreleased is now empty, and 0.2.0 exists: both refuse.
+    let (code, _, err) = release_script(&dir, "changelog.sh", &["cut", "0.3.0", "2026-12-12"], &[]);
+    assert_eq!(code, Some(1));
+    assert!(err.contains("nothing under"), "{err}");
+    write(&dir.join("CHANGELOG.md"), &CHANGELOG.replace("## [0.1.0]", "## [0.2.0]"));
+    let (code, _, err) = release_script(&dir, "changelog.sh", &["cut", "0.2.0", "2026-12-12"], &[]);
+    assert_eq!(code, Some(1));
+    assert!(err.contains("already has a [0.2.0]"), "{err}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+#[cfg(unix)]
+fn version_decides_release_skip_or_dry_run() {
+    let dir = release_repo("version", CHANGELOG);
+    let first = git(&dir, &["rev-parse", "HEAD"]);
+    let version = |env: &[(&str, &str)]| release_script(&dir, "version.sh", &[], env);
+    let main = |before: &str| version(&[("EVENT", "push"), ("REF_TYPE", "branch"), ("REF_NAME", "main"), ("BEFORE", before)]);
+
+    // A push to main that didn't move the version: nothing to release.
+    let (code, out, err) = main(&first);
+    assert_eq!(code, Some(0), "{err}");
+    assert_eq!(mode(&out), "skip");
+    assert!(out.contains("\npublish=false\n"));
+
+    // A merged release PR: the version moved and has no tag.
+    let (code, _, err) = release_script(&dir, "set-version.sh", &["0.9.0"], &[]);
+    assert_eq!(code, Some(0), "{err}");
+    git(&dir, &["commit", "-qam", "Release v0.9.0"]);
+    let (_, out, _) = main(&first);
+    assert_eq!(mode(&out), "release", "{out}");
+    for line in ["version=0.9.0", "tag=v0.9.0", "label=0.9.0", "publish=true", "prerelease=false"] {
+        assert!(out.lines().any(|l| l == line), "{line} missing from {out}");
+    }
+    let (_, out, _) = main("0000000000000000000000000000000000000000");
+    assert_eq!(mode(&out), "release", "an unknown previous version counts as changed");
+
+    // Once published the tag exists: rerunning that push (or a manual bump.sh push) is a skip.
+    git(&dir, &["tag", "v0.9.0"]);
+    let (_, out, _) = main(&first);
+    assert_eq!(mode(&out), "skip", "{out}");
+
+    // A pushed tag releases when it matches, and is an error when it doesn't.
+    let (code, out, _) = version(&[("EVENT", "push"), ("REF_TYPE", "tag"), ("REF_NAME", "v0.9.0")]);
+    assert_eq!((code, mode(&out)), (Some(0), "release"));
+    let (code, _, err) = version(&[("EVENT", "push"), ("REF_TYPE", "tag"), ("REF_NAME", "v0.9.1")]);
+    assert_eq!(code, Some(1));
+    assert!(err.contains("does not match"), "{err}");
+    let (code, _, _) = version(&[("EVENT", "push"), ("REF_TYPE", "tag"), ("REF_NAME", "vnext")]);
+    assert_eq!(code, Some(1));
+
+    // Dispatch is a dry run, labelled as a dev build.
+    let (_, out, _) = version(&[("EVENT", "workflow_dispatch"), ("REF_TYPE", "branch"), ("REF_NAME", "x")]);
+    assert_eq!(mode(&out), "dry-run");
+    assert!(out.lines().any(|l| l.starts_with("label=0.9.0-dev.")), "{out}");
+
+    // PRs: the release PR and PRs that edit the release build are dry runs; a PR that only
+    // touched Cargo.toml (a dependency bump) skips.
+    let base = git(&dir, &["rev-parse", "HEAD"]);
+    let pr = |head_ref: &str, base: &str| version(&[("EVENT", "pull_request"), ("HEAD_REF", head_ref), ("BASE", base)]);
+    let toml = std::fs::read_to_string(dir.join("Cargo.toml")).expect("read Cargo.toml");
+    write(&dir.join("Cargo.toml"), &format!("{toml}\n# a dependency bump\n"));
+    git(&dir, &["commit", "-qam", "bump a dependency"]);
+    let (code, out, err) = pr("dependabot/cargo/x", &base);
+    assert_eq!((code, mode(&out)), (Some(0), "skip"), "{out}{err}");
+    let (_, out, _) = pr("release/v0.9.1", &base);
+    assert_eq!(mode(&out), "dry-run", "the release PR builds everything before it merges");
+    assert!(out.lines().any(|l| l == "publish=false"), "{out}");
+    let (_, out, _) = pr("dependabot/cargo/x", "");
+    assert_eq!(mode(&out), "dry-run", "unknown changed files run the build");
+    std::fs::create_dir_all(dir.join("scripts/release")).expect("mkdir");
+    write(&dir.join("scripts/release/new.sh"), "true\n");
+    git(&dir, &["add", "-A"]);
+    git(&dir, &["commit", "-qm", "edit the release build"]);
+    let (_, out, _) = pr("feature", &base);
+    assert_eq!(mode(&out), "dry-run", "{out}");
+
+    // A prerelease version, and a desktop version that drifted.
+    release_script(&dir, "set-version.sh", &["1.0.0-rc.1"], &[]);
+    let (_, out, _) = version(&[("EVENT", "workflow_dispatch")]);
+    assert!(out.lines().any(|l| l == "prerelease=true"), "{out}");
+    let desktop = std::fs::read_to_string(dir.join("desktop/Cargo.toml")).expect("read desktop");
+    write(&dir.join("desktop/Cargo.toml"), &desktop.replace("1.0.0-rc.1", "1.0.0"));
+    let (code, _, err) = version(&[("EVENT", "workflow_dispatch")]);
+    assert_eq!(code, Some(1));
+    assert!(err.contains("desktop/Cargo.toml version 1.0.0"), "{err}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A repo (`release_repo`) pushed to a local bare origin, and stand-ins for cargo and gh that
+/// record their arguments (gh also keeps the PR body). Returns (repo, origin, env).
+#[cfg(unix)]
+fn release_pr_setup(name: &str, changelog: &str) -> (std::path::PathBuf, std::path::PathBuf, Vec<(String, String)>) {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = release_repo(name, changelog);
+    let origin = dir.with_extension("origin.git");
+    let _ = std::fs::remove_dir_all(&origin);
+    git(&dir, &["init", "-q", "--bare", origin.to_str().expect("utf-8 path")]);
+    git(&dir, &["remote", "add", "origin", origin.to_str().expect("utf-8 path")]);
+    git(&dir, &["push", "-q", "origin", "HEAD:refs/heads/main"]);
+    let calls = origin.with_extension("calls");
+    let _ = std::fs::remove_file(&calls);
+    let mut env = vec![("RELEASE_DATE".to_owned(), "2026-12-11".to_owned())];
+    for (tool, body) in [
+        ("cargo", format!("#!/bin/sh\necho \"cargo $*\" >> '{0}'\n", calls.display())),
+        (
+            "gh",
+            format!(
+                "#!/bin/sh\necho \"gh $*\" >> '{0}'\nwhile [ $# -gt 0 ]; do [ \"$1\" = --body-file ] && cat \"$2\" >> '{0}'; shift; done\n",
+                calls.display()
+            ),
+        ),
+    ] {
+        let fake = origin.with_extension(tool);
+        write(&fake, &body);
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).expect("chmod fake");
+        env.push((tool.to_uppercase(), fake.display().to_string()));
+    }
+    (dir, origin, env)
+}
+
+#[test]
+#[cfg(unix)]
+fn release_opens_a_pr_from_a_release_branch_and_never_tags() {
+    let (dir, origin, env) = release_pr_setup("release-pr", CHANGELOG);
+    let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    let (code, _, err) = release_script(&dir, "release.sh", &["0.2.0"], &env);
+    assert_eq!(code, Some(0), "{err}");
+
+    // The branch is on origin with the version, the pins and the changelog moved; no tag anywhere.
+    let branch = git(&origin, &["rev-parse", "refs/heads/release/v0.2.0"]);
+    assert_eq!(git(&origin, &["log", "-1", "--format=%s", &branch]), "Release v0.2.0");
+    let toml = git(&origin, &["show", &format!("{branch}:Cargo.toml")]);
+    assert!(toml.contains("[workspace.package]\nversion = \"0.2.0\"\n") && toml.contains("version = \"=0.2.0\""));
+    assert!(git(&origin, &["show", &format!("{branch}:desktop/Cargo.toml")]).contains("\nversion = \"0.2.0\"\n"));
+    assert!(
+        git(&origin, &["show", &format!("{branch}:CHANGELOG.md")]).contains("## [Unreleased]\n\n## [0.2.0] - 2026-12-11\n\n### Fixed\n")
+    );
+    assert_eq!(git(&origin, &["tag", "-l"]), "", "the release workflow makes the tag, not release.sh");
+    assert_eq!(git(&dir, &["tag", "-l"]), "");
+
+    let calls = std::fs::read_to_string(origin.with_extension("calls")).expect("read calls");
+    assert!(calls.contains("cargo update --workspace --offline\n"), "{calls}");
+    assert!(
+        calls.contains("gh pr create --base main --head release/v0.2.0 --title Release v0.2.0 --body-file ")
+            && calls.ends_with(
+                "### Fixed\n\n- the thing\n\n---\n\nMerge once the Release workflow's dry run on this PR passes: merging publishes v0.2.0.\n"
+            ),
+        "the PR body is the changelog section and when to merge: {calls}"
+    );
+
+    // Again: the branch is already on origin.
+    git(&dir, &["switch", "-q", "--detach", "origin/main"]);
+    let (code, _, err) = release_script(&dir, "release.sh", &["0.2.0"], &env);
+    assert_eq!(code, Some(1));
+    assert!(err.contains("already on origin"), "{err}");
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&origin);
+}
+
+#[test]
+#[cfg(unix)]
+fn release_refuses_a_dirty_tree_an_existing_tag_or_an_empty_changelog() {
+    let (dir, origin, env) = release_pr_setup("release-refuse", CHANGELOG);
+    let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    let pushed = |dir: &std::path::Path| git(dir, &["ls-remote", "--heads", "origin", "release/*"]);
+
+    write(&dir.join("stray"), "x");
+    let (code, _, err) = release_script(&dir, "release.sh", &["0.2.0"], &env);
+    assert_eq!(code, Some(1));
+    assert!(err.contains("not clean"), "{err}");
+    std::fs::remove_file(dir.join("stray")).expect("remove stray");
+
+    // The tag only on origin (made by an earlier release) still counts.
+    git(&dir, &["tag", "v0.2.0"]);
+    git(&dir, &["push", "-q", "origin", "v0.2.0"]);
+    git(&dir, &["tag", "-d", "v0.2.0"]);
+    let (code, _, err) = release_script(&dir, "release.sh", &["0.2.0"], &env);
+    assert_eq!(code, Some(1));
+    assert!(err.contains("v0.2.0 exists"), "{err}");
+
+    let (code, _, _) = release_script(&dir, "release.sh", &["0.2"], &env);
+    assert_eq!(code, Some(2), "a malformed version is refused");
+    assert_eq!(pushed(&dir), "");
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&origin);
+
+    let (dir, origin, env) = release_pr_setup("release-empty", "# Changelog\n\n## [Unreleased]\n\n## [0.1.0] - 2026-01-01\n\n- first\n");
+    let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    let (code, _, err) = release_script(&dir, "release.sh", &["0.2.0"], &env);
+    assert_eq!(code, Some(1));
+    assert!(err.contains("nothing under"), "{err}");
+    assert_eq!(pushed(&dir), "", "nothing is pushed for an empty release");
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&origin);
+}
+
+#[test]
+#[cfg(unix)]
+fn notes_cover_an_untagged_commit() {
+    // The release job writes notes before the tag exists, from the commit.
+    let dir = release_repo("notes", CHANGELOG);
+    git(&dir, &["tag", "v0.1.0"]);
+    write(&dir.join("CHANGELOG.md"), &CHANGELOG.replace("## [Unreleased]\n", "## [Unreleased]\n\n## [0.2.0] - 2026-12-11\n"));
+    git(&dir, &["commit", "-qam", "fix the thing"]);
+    let head = git(&dir, &["rev-parse", "HEAD"]);
+    let (code, out, err) = release_script(&dir, "notes.sh", &["v0.2.0", &head], &[("GITHUB_REPOSITORY", "o/r")]);
+    assert_eq!(code, Some(0), "{err}");
+    assert!(out.starts_with("### Fixed\n\n- the thing\n\n## Changes since v0.1.0\n\n- fix the thing ("), "{out}");
+    assert!(out.contains("https://github.com/o/r/releases/download/v0.2.0/"));
+    let _ = std::fs::remove_dir_all(&dir);
 }
