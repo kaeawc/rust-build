@@ -25,6 +25,8 @@ What you wait for between saving a file and seeing the result.
 | B3 | `cargo t` (every test, nextest) after a one-line edit in `rb-core` | 2.73 s | 5 (2.45–2.83 s) | 2026-12-10 | `cloud-4` | as B2, timing `'cargo t --no-fail-fast'` |
 | B4 | CI wall time, push to `main` (jobs run in parallel) | 52 s | 3 (44–99 s) | 2026-12-10 | `gha` | `gh api "repos/kaeawc/rust-build/actions/runs/<id>"`: `updated_at − run_started_at` for the last 3 green `main` runs of `ci.yml` |
 | B5 | CI job times: `fmt` · `deny` · `lint` · `test` · `build` | 14 · 15 · 22 · 32 · 47 s | 3 (fmt 13–16, deny 14–16, lint 20–31, test 24–94, build 42–52 s) | 2026-12-10 | `gha` | `gh api "repos/kaeawc/rust-build/actions/runs/<id>/jobs"`: `completed_at − started_at` per job, same 3 runs as B4 |
+| B6 | Desktop: clean `cargo test --no-run` (dependencies already downloaded), before → after `[profile.test.package."*"] opt-level = 0` | 264.2 s → 75.4 s wall; 966 → 245 CPU-s (user + sys) | 3 each, interleaved (before 260.2–265.6 s, 961–975 CPU-s; after 74.8–78.3 s, 230–245 CPU-s) | 2026-12-12 | `cloud-4` | in `desktop/`, with `libxkbcommon-dev libwayland-dev` installed and `CARGO_INCREMENTAL=0`, per manifest: `cargo clean -q && time cargo test --no-run -q` (bash `time`: real, user + sys) |
+| B7 | Desktop: `cargo test` after B6's build (5 headless view and backend tests), before → after | 0.27 s → 0.43 s | 3 each (before 0.26–0.28 s; after 0.42–0.45 s) | 2026-12-12 | `cloud-4` | as B6, then `time cargo test -q` |
 
 ## Sizes
 
