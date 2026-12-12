@@ -2333,10 +2333,16 @@ fn notes_cover_an_untagged_commit() {
 /// reach the real one and other tests' scratch dirs never count.
 #[cfg(target_os = "linux")]
 fn leak_check(tmp: &std::path::Path, script: &str) -> (Option<i32>, String) {
+    leak_check_in(tmp, tmp, script)
+}
+
+/// `leak_check` with `dirs` as the directory it searches and `tmp` as the command's `TMPDIR`.
+#[cfg(target_os = "linux")]
+fn leak_check_in(tmp: &std::path::Path, dirs: &std::path::Path, script: &str) -> (Option<i32>, String) {
     let out = std::process::Command::new(repo_root().join("scripts/leak-check.sh"))
         .args(["sh", "-c", script])
         .env("TMPDIR", tmp)
-        .env("LEAK_CHECK_DIRS", tmp)
+        .env("LEAK_CHECK_DIRS", dirs)
         .stdin(std::process::Stdio::null())
         .output()
         .expect("run leak-check.sh");
@@ -2356,6 +2362,15 @@ fn leak_check_fails_a_run_that_leaves_a_dir_or_a_process() {
     let (code, err) = leak_check(&tmp, "mkdir \"$TMPDIR/rb-test-left-behind\" \"$TMPDIR/other\"");
     assert_eq!(code, Some(3), "{err}");
     assert!(err.contains("rb-test-left-behind") && !err.contains("other"), "only `rb-test-` entries count: {err}");
+
+    // A directory given as a symlink is searched too: macOS's /tmp is one (-> private/tmp).
+    let real = tmp.join("real");
+    let link = tmp.join("link");
+    std::fs::create_dir(&real).expect("mkdir real");
+    std::os::unix::fs::symlink(&real, &link).expect("symlink");
+    let (code, err) = leak_check_in(&real, &link, "mkdir \"$TMPDIR/rb-test-behind-a-link\"");
+    assert_eq!(code, Some(3), "{err}");
+    assert!(err.contains("rb-test-behind-a-link"), "{err}");
 
     // The bug behind #69: a shell stopped by pid orphans its child, which let go of the output,
     // so nextest's leak-timeout can't see it. The sweep lists the `sleep` and kills it.

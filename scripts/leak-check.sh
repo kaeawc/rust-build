@@ -19,7 +19,8 @@ tmp=${TMPDIR:-/tmp}
 read -r -a dirs <<<"${LEAK_CHECK_DIRS:-${tmp%/} /tmp}"
 (($# > 0)) || set -- cargo nextest run --workspace
 
-list_tmp() { find "${dirs[@]}" -mindepth 1 -maxdepth 1 -name 'rb-test-*' 2>/dev/null | LC_ALL=C sort -u; }
+# -H: a directory given as a symlink (macOS's /tmp -> private/tmp) is searched, not skipped.
+list_tmp() { find -H "${dirs[@]}" -mindepth 1 -maxdepth 1 -name 'rb-test-*' 2>/dev/null | LC_ALL=C sort -u; }
 
 before=$(mktemp)
 after=$(mktemp)
