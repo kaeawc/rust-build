@@ -144,7 +144,7 @@ mod tests {
 
     #[test]
     fn returns_the_value_on_the_first_check_without_sleeping() {
-        let s = Advance { clock: Fake::default(), slept: Default::default() };
+        let s = Advance { clock: Fake::default(), slept: std::sync::Mutex::default() };
         let got = block_on(until(&s.clock, &s, "ready", BUDGET, || Some(7)));
         assert_eq!(got, Ok(7));
         assert!(crate::clock::lock(&s.slept).is_empty());
@@ -152,7 +152,7 @@ mod tests {
 
     #[test]
     fn sleeps_to_the_deadline_then_checks_once_more_before_naming_what_timed_out() {
-        let s = Advance { clock: Fake::default(), slept: Default::default() };
+        let s = Advance { clock: Fake::default(), slept: std::sync::Mutex::default() };
         let mut checks = 0;
         let got = block_on(until(&s.clock, &s, "the counter to reach 3", BUDGET, || {
             checks += 1;
@@ -234,6 +234,10 @@ mod tests {
     /// - Teardown joins the producer only after the event, so a hang fails by name in `until`
     ///   instead of blocking the job.
     #[test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the worked example polls a real thread; `until_blocking` caps the wait by its event, not by the sleep"
+    )]
     fn example_a_real_thread_is_awaited_by_its_event_not_by_wall_time() {
         const ITEMS: u32 = 50;
         let done = Arc::new(AtomicU32::new(0));
