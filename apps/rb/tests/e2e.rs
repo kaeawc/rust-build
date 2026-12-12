@@ -2116,6 +2116,65 @@ fn binstall_metadata_names_the_packaged_archive() {
     assert!(err.contains("rb-0.2.0-aarch64-apple-darwin.tar.gz, which is not in dist"), "{err}");
 }
 
+/// The license is chosen once, in root Cargo.toml (`scripts/template/init.py --license` switches
+/// it): every manifest that names one, the license files and every crate's links to them, the
+/// README's License section, CONTRIBUTING, `deny.toml`'s allow list and the release metadata
+/// (`license.sh`) must all say the same.
+#[test]
+#[cfg(unix)]
+fn license_is_one_choice_everywhere() {
+    let root = repo_root();
+    let manifest_license =
+        |text: &str| text.lines().find_map(|l| l.strip_prefix("license = \"").and_then(|l| l.strip_suffix('"')).map(str::to_owned));
+    let spdx = manifest_license(&repo_file("Cargo.toml")).expect("root Cargo.toml sets license");
+    let files: Vec<&str> = match spdx.as_str() {
+        "MIT OR Apache-2.0" => vec!["LICENSE-MIT", "LICENSE-APACHE"],
+        "MIT" => vec!["LICENSE-MIT"],
+        "Apache-2.0" => vec!["LICENSE-APACHE"],
+        other => panic!("license {other:?}: init.py --license knows MIT, Apache-2.0 and MIT OR Apache-2.0"),
+    };
+
+    let tracked = git(&root, &["ls-files"]);
+    let mut crate_dirs = std::collections::BTreeMap::<&str, Vec<&str>>::new();
+    for path in tracked.lines() {
+        let (dir, name) = path.rsplit_once('/').unwrap_or(("", path));
+        if name == "Cargo.toml" {
+            if let Some(own) = manifest_license(&repo_file(path)) {
+                assert_eq!(own, spdx, "{path}: license differs from root Cargo.toml's");
+            }
+        } else if name.starts_with("LICENSE") {
+            assert!(files.contains(&name), "{path}: {spdx} has no {name}; init.py --license removes it");
+            crate_dirs.entry(dir).or_default().push(name);
+        }
+    }
+    for (dir, mut have) in crate_dirs {
+        have.sort_unstable();
+        let mut want = files.clone();
+        want.sort_unstable();
+        assert_eq!(have, want, "{dir:?}: license files");
+    }
+
+    let readme = repo_file("README.md");
+    let section = readme.split("\n## License\n").nth(1).expect("README has a License section");
+    let section = section.split("\n## ").next().unwrap_or(section);
+    for name in ["LICENSE-MIT", "LICENSE-APACHE"] {
+        let linked = section.contains(&format!("]({name})"));
+        assert_eq!(linked, files.contains(&name), "README's License section and {name} for {spdx}");
+    }
+    let contributing = repo_file("CONTRIBUTING.md").replace('\n', " ");
+    assert!(contributing.contains(&format!("licensed under {spdx}, as in")), "CONTRIBUTING.md names {spdx}");
+    let deny = repo_file("deny.toml");
+    for id in spdx.split(" OR ") {
+        assert!(deny.contains(&format!("\"{id}\",")), "deny.toml's license allow list lacks {id}");
+    }
+
+    let (code, out, err) = release_script(&root, "license.sh", &[], &[]);
+    assert_eq!((code, out.trim()), (Some(0), spdx.as_str()), "{err}");
+    let (code, out, err) = release_script(&root, "license.sh", &["--brew"], &[]);
+    let brew = if files.len() == 2 { "license any_of: [\"MIT\", \"Apache-2.0\"]".to_owned() } else { format!("license \"{spdx}\"") };
+    assert_eq!((code, out.trim()), (Some(0), brew.as_str()), "{err}");
+}
+
 #[test]
 #[cfg(unix)]
 fn version_decides_release_skip_or_dry_run() {

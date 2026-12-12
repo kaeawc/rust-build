@@ -6,7 +6,7 @@ name="rb-desktop-${label}-${target}"
 bin="desktop/target/$target/release/rb-desktop"
 stage="dist/stage/$name"
 rm -rf dist/stage && mkdir -p "$stage"
-cp README.md LICENSE-MIT LICENSE-APACHE "$stage/"
+cp README.md LICENSE-* "$stage/"
 case "$target" in
   *apple-darwin)
     app="$stage/rust-build.app"
