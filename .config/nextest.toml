@@ -5,7 +5,9 @@ slow-timeout = { period = "10s", terminate-after = 3 }
 
 [profile.ci]
 fail-fast = false
-retries = 1
+# No retries: a retry hides a test that fails under load, which is often a real bug in time-based
+# code (docs/timing-tests.md). Give a known-slow test a per-test slow-timeout override instead.
+retries = 0
 failure-output = "immediate-final"
 slow-timeout = { period = "30s", terminate-after = 4 }
 

@@ -239,13 +239,21 @@ mod tests {
         addr
     }
 
-    async fn wait_idle(stats: &[&Stats]) {
-        for _ in 0..200 {
-            if stats.iter().all(|s| s.snapshot().active == 0) {
-                return;
-            }
-            tokio::time::sleep(Duration::from_millis(10)).await;
+    struct TokioSleeper;
+    impl rb_core::retry::Sleeper for TokioSleeper {
+        fn sleep(&self, d: Duration) -> impl Future<Output = ()> + Send {
+            tokio::time::sleep(d)
         }
+    }
+
+    /// Waits for `cond` with a deadline by the clock, and fails the test by name when it runs out.
+    async fn wait_for(what: &str, mut cond: impl FnMut() -> bool) {
+        let r = rb_core::wait::until(&rb_core::clock::System, &TokioSleeper, what, rb_core::wait::Budget::TEST, || cond().then_some(()));
+        r.await.unwrap_or_else(|e| panic!("{e}"));
+    }
+
+    async fn wait_idle(stats: &[&Stats]) {
+        wait_for("no open connections", || stats.iter().all(|s| s.snapshot().active == 0)).await;
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -324,12 +332,7 @@ mod tests {
         let mut buf = [0u8; 1];
         let r = tls.read(&mut buf).await;
         assert!(r.is_err() || r.is_ok_and(|n| n == 0));
-        for _ in 0..100 {
-            if stats.snapshot().failed == 1 {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
+        wait_for("the rejected handshake to be counted", || stats.snapshot().failed >= 1).await;
         assert_eq!(stats.snapshot().failed, 1);
         let _ = stop.send(());
         let _ = task.await;

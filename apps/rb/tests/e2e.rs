@@ -766,13 +766,16 @@ impl Running {
     }
 
     /// Waits until no connection is open on this end, so byte and stream counts are final.
+    /// Fails the test by name if connections are still open when the wait's cap runs out.
     async fn settle(&self) {
-        for _ in 0..300 {
-            if self.stats.snapshot().active == 0 {
-                return;
-            }
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
+        let idle = rb_core::wait::until(
+            &rb_core::clock::System,
+            &rb_client::TokioSleeper,
+            "tunnel connections to close",
+            rb_core::wait::Budget::TEST,
+            || (self.stats.snapshot().active == 0).then_some(()),
+        );
+        idle.await.unwrap_or_else(|e| panic!("{e}"));
     }
 }
 

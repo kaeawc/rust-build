@@ -1,11 +1,14 @@
 # Fast paths for the inner loop. Everything is plain cargo underneath.
-.PHONY: check test coverage lint fmt deny unsafe ci watch worktree run serve serve-tls desktop desktop-test desktop-snap dist docker docker-dev tools web web-dev web-test web-e2e serve-web types release
+.PHONY: check test stress coverage lint fmt deny unsafe ci watch worktree run serve serve-tls desktop desktop-test desktop-snap dist docker docker-dev tools web web-dev web-test web-e2e serve-web types release
 
 check:            ## type-check everything (no codegen, no link): the inner loop
 	cargo check --all-targets
 
 test:             ## run tests with nextest (falls back to cargo test)
 	@command -v cargo-nextest >/dev/null && cargo nextest run || cargo test
+
+stress:           ## tests on an overloaded host on purpose: libtest + nextest under a CPU/fork burner (ARGS="-p crate")
+	scripts/stress.sh $(ARGS)
 
 # Line-coverage floor: a ratchet. Raise it when coverage rises, never lower it.
 COVERAGE_FLOOR := 79

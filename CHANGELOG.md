@@ -25,11 +25,20 @@ release's heading.
 - The Postgres job store is tested against the same contract as the in-memory one (concurrent
   claims, uniqueness, retries, rescue, periodic jobs, LISTEN wakeups, transactional enqueue) in
   the CI `integration` job.
+- `make stress` and a weekly `stress` workflow run the tests on an overloaded host on purpose
+  (one-process libtest at 16 × cores threads and nextest at 4 × cores, under a CPU and fork
+  burner), so load flakes show up there first. `docs/timing-tests.md` has the rules for tests
+  that use real threads, sockets or processes.
+- `rb_core::wait::until` / `until_blocking`: wait for a condition with a deadline measured by a
+  `Clock`, failing with the name of what was awaited.
 - CI `semver` job: once a crate is on crates.io, a PR that breaks its public API fails
   (`cargo semver-checks`). Label the PR `breaking-change` for an intended break.
 
 ### Changed
 
+- CI's nextest profile no longer retries failed tests: a retry hid tests that fail under load.
+  The tunnel tests now fail by name when connections stay open, instead of returning after a
+  fixed number of polls.
 - `rb tunnel`: a stream path whose escape has a sign (`%+F`) is rejected instead of decoded.
 - Jobs still running when the shutdown grace period ends are put back as available with that
   attempt refunded, instead of staying `running` until the hourly rescue.
