@@ -135,6 +135,7 @@ fn demo(s: &mut State) {
     });
 }
 
+#[expect(clippy::disallowed_methods, reason = "the refresh tick is a fixed-period timer thread; nothing to wait on instead")]
 fn setup(s: &mut State, waker: Waker) {
     s.fetch.set_waker(waker.clone());
     s.ping.set_waker(waker.clone());

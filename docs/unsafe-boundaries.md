@@ -30,7 +30,7 @@ and nobody scatters `#[allow]`s or drops the workspace lints to get there.
    Copy the `repeats_every_workspace_lint` test from the example's `lib.rs`: it fails when the
    workspace gains a lint the crate doesn't repeat.
 
-2. **Scope.** Only the module that needs it says `#![allow(unsafe_code)]`; the rest of the crate
+2. **Scope.** Only the module that needs it says `#![expect(unsafe_code, reason = "...")]`; the rest of the crate
    stays under `deny`. Wrap the unsafe in a safe API and keep logic (parsing, state machines,
    policy) in safe crates, so most code and nearly all tests never touch the boundary.
 

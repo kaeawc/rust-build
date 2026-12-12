@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 #[derive(clap::Subcommand)]
-pub enum Command {
+pub(crate) enum Command {
     /// Terminate TLS on `--listen`: raw connections go to `--upstream` (or the SNI route's
     /// upstream); multiplexed (HTTP/2) streams go to the targets they ask for, if `--allow`ed.
     Server {
@@ -60,7 +60,7 @@ pub enum Command {
 }
 
 #[derive(clap::Args)]
-pub struct Common {
+pub(crate) struct Common {
     /// Close a connection or stream after this long with no bytes in either direction.
     #[arg(long, value_parser = super::duration)]
     idle_timeout: Option<Duration>,
@@ -130,7 +130,7 @@ async fn serve_metrics(addr: &str, metrics: Arc<Metrics>) -> anyhow::Result<toki
     }))
 }
 
-pub async fn run(c: Command) -> anyhow::Result<()> {
+pub(crate) async fn run(c: Command) -> anyhow::Result<()> {
     let (side, metrics_addr) = match &c {
         Command::Server { common, .. } => ("server", common.metrics_addr.clone()),
         Command::Client { common, .. } => ("client", common.metrics_addr.clone()),
