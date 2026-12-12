@@ -125,11 +125,11 @@ Example: `GET /api/users` one page of 20 from the end of the list, with
 
 | Row | Measure | Value | Runs (range) | Date | Machine | Command |
 | --- | --- | --- | --- | --- | --- | --- |
-| P1 | Last page of 100,000 users, before the fix | median 0.182 ms, p90 0.244 ms (N = 200, load 1.69–1.81); own code 60.3%, framework 19.5%, kernel 13.8%, allocator 4.7%, serialization 1.7%, encode 0.3% | 3 (median 0.179–0.236 ms; own code 59.6–61.0%) | 2026-12-12 | `cloud-4` | `scripts/profile-op.sh '/api/users?pageSize=20&cursor=eyJ2IjoxLCJkIjo5OTk4MH0'` at `4e07d98` |
-| P2 | As P1, after `MemoryStore::list` binary-searches the cursor | median 0.071 ms, p90 0.094 ms (N = 200, load 1.52–1.62); framework 40.0%, kernel 30.8%, allocator 13.9%, own code 8.6%, serialization 5.0%, encode 0.3% | 3 (median 0.067–0.076 ms; own code 8.5–10.1%) | 2026-12-12 | `cloud-4` | as P1, with the fix |
-| P3 | Last page of 100 users, before the fix: the developer-sized state | median 0.074 ms, p90 0.092 ms (N = 200, load 1.35–1.50); framework 39.8%, kernel 29.1%, allocator 14.2%, own code 9.8%, serialization 5.0%, encode 0.4% | 3 (median 0.058–0.077 ms; own code 9.7–10.0%) | 2026-12-12 | `cloud-4` | `USERS=100 scripts/profile-op.sh '/api/users?pageSize=20&cursor=eyJ2IjoxLCJkIjo4MH0'`, as P1 |
+| P1 | Last page of 100,000 users, before the fix | median 0.182 ms, p90 0.244 ms (N = 200, load 1.69–1.81); own code 60.2%, framework 18.9%, kernel 13.8%, allocator 4.7%, serialization 2.5%, encode 0.3% | 3 (median 0.179–0.236 ms; own code 59.6–61.0%) | 2026-12-12 | `cloud-4` | `scripts/profile-op.sh '/api/users?pageSize=20&cursor=eyJ2IjoxLCJkIjo5OTk4MH0'` at `4e07d98` |
+| P2 | As P1, after `MemoryStore::list` binary-searches the cursor | median 0.071 ms, p90 0.094 ms (N = 200, load 1.52–1.62); framework 38.1%, kernel 30.8%, allocator 13.9%, own code 8.2%, serialization 7.1%, encode 0.3% | 3 (median 0.067–0.076 ms; own code 7.5–9.6%) | 2026-12-12 | `cloud-4` | as P1, with the fix |
+| P3 | Last page of 100 users, before the fix: the developer-sized state | median 0.074 ms, p90 0.092 ms (N = 200, load 1.35–1.50); framework 37.5%, kernel 29.1%, allocator 14.2%, own code 9.3%, serialization 7.9%, encode 0.4% | 3 (median 0.058–0.077 ms; own code 9.1–9.3%) | 2026-12-12 | `cloud-4` | `USERS=100 scripts/profile-op.sh '/api/users?pageSize=20&cursor=eyJ2IjoxLCJkIjo4MH0'`, as P1 |
 
-What it showed: with 100 users (P3) the route's own code is 10% of CPU and nothing stands out.
+What it showed: with 100 users (P3) the route's own code is 9% of CPU and nothing stands out.
 With 100,000 users (P1), 60% of the CPU is own code, and the stacks put it under
 `MemoryStore::list`, which scanned every user up to the cursor. That cost is invisible at a
 developer's inventory and dominant at a production one. A binary search on the ascending ids

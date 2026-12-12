@@ -19,7 +19,7 @@ allocator: malloc free realloc calloc cfree _int_malloc _int_free _int_realloc m
 
 # Derived and hand-written Serialize impls on our own types are serialization, not own code, so
 # this line comes before `own code`.
-serialization: serde:: serde_json:: ryu:: itoa:: has=as+serde::ser::Serialize> has=as+serde::de::Deserialize> has=as+serde::ser::Serializer> has=as+serde::de::Deserializer>
+serialization: serde:: serde_json:: ryu:: itoa:: has=Serialize>::serialize has=Deserialize>::deserialize has=Serializer>::serialize_ has=Deserializer>::deserialize_
 
 encode: flate2:: miniz_oxide:: fdeflate:: png:: base64::
 
