@@ -41,8 +41,9 @@ Rust port of golang-build: API server, CLI clients, TLS tunnel, and a Rune deskt
 - Tests leave nothing behind and read nothing from the host. Files go in an
   `rb_testkit::Scratch` (removed on drop, on panic too; `Scratch::short` for Unix sockets), never
   a hand-made temp dir (clippy disallows `std::env::temp_dir`) or a trailing `remove_dir_all`.
-  A stand-in script ends in `exec` so no child outlives it; nextest fails a test that leaks one
-  (`leak-timeout`), and CI fails a run that leaves an `rb-test-*` directory.
+  A stand-in script ends in `exec`; a child that may start its own uses
+  `rb_testkit::spawn_group` (group killed on drop). CI runs tests under `scripts/leak-check.sh`,
+  which fails on a leftover `rb-test-*` dir or process.
 - Platform code: gate the glue, never the logic. Logic builds on every host so Linux CI tests
   it; only thin FFI/OS glue sits behind `cfg`, with a stub elsewhere that returns a typed
   `Unavailable` error (pattern: `rb_tls::keyfile`). A platform-only crate gates itself with

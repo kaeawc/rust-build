@@ -4,7 +4,12 @@
 //! A trailing `remove_dir_all` at the end of a test is skipped by any assertion that fails first,
 //! and a directory named after the process id alone is reused by a later run with the same id,
 //! stale files and all. Every scratch directory starts with [`PREFIX`], so a leak check can find
-//! what a test left behind.
+//! what a test left behind. A child that may start children of its own goes through
+//! [`spawn_group`], so stopping it stops them too.
+
+mod group;
+
+pub use group::{GroupChild, spawn_group};
 
 use std::io::ErrorKind;
 use std::ops::Deref;
