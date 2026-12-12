@@ -1,8 +1,9 @@
 # Changelog
 
 User-visible changes, in the [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) format.
-Add entries under `## [Unreleased]`; `scripts/release/release.sh X.Y.Z` moves them under the
-release's heading.
+Don't edit this file: add a fragment in [changelog.d/](changelog.d/README.md).
+`scripts/release/release.sh X.Y.Z` folds the fragments and anything still under `## [Unreleased]`
+into the release's heading.
 
 ## [Unreleased]
 
@@ -88,11 +89,6 @@ release's heading.
 - The release PR runs the whole release build as a dry run (every target built, packaged and
   smoke-tested from its archive), so a broken target fails before the merge, not after the tag.
   Other PRs that touch only `Cargo.toml` skip the release workflow in seconds.
-- `rb-db`'s migrations moved from `sql/migrations` to `crates/rb-db/migrations`, inside the crate,
-  so `rb-db` can be packaged for crates.io.
-- A published `rb-web` serves the web UI: the release copies `web/dist` into the crate's
-  gitignored `dist/` before packaging. `publish.sh` refuses to package or publish with modified
-  or untracked files, and passes `--allow-dirty` only for that ignored copy.
 
 ### Fixed
 

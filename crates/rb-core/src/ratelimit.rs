@@ -46,17 +46,23 @@ impl Bucket {
         }
     }
 
-    /// How long until `n` tokens are available (zero if now). Callers sleep this long and retry.
+    /// How long until `n` tokens are available: zero if now, `Duration::MAX` if never (more than
+    /// `burst`, a bucket that doesn't refill, or longer than a `Duration` holds). Callers sleep
+    /// this long and retry.
     pub fn wait_time(&self, n: u32) -> Duration {
         let mut s = lock(&self.state);
         self.refill(&mut s);
         let missing = f64::from(n) - s.0;
-        // NaN fails both `>` tests. A tiny rate saturates at Duration::MAX instead of panicking.
-        let positive = |x: f64| x > 0.0;
-        if !positive(missing) || !positive(self.rate_per_sec) {
+        if missing <= 0.0 {
             return Duration::ZERO;
         }
-        Duration::try_from_secs_f64(missing / self.rate_per_sec).unwrap_or(Duration::MAX)
+        // The bucket never holds more than `burst`, and a zero rate never refills: either way a
+        // finite answer would have the caller retry forever, a zero one in a busy loop.
+        if f64::from(n) > self.burst || self.rate_per_sec <= 0.0 {
+            return Duration::MAX;
+        }
+        // At least a nanosecond: a huge rate's wait would otherwise round to "now".
+        Duration::try_from_secs_f64(missing / self.rate_per_sec).unwrap_or(Duration::MAX).max(Duration::from_nanos(1))
     }
 
     pub fn available(&self) -> f64 {
@@ -96,7 +102,32 @@ mod tests {
         let b = Bucket::new(f64::MIN_POSITIVE, 0, Arc::new(Fake::default()));
         assert_eq!(b.wait_time(1), Duration::MAX);
         let b = Bucket::new(f64::NAN, 0, Arc::new(Fake::default()));
-        assert_eq!(b.wait_time(1), Duration::ZERO);
+        assert_eq!(b.wait_time(1), Duration::MAX);
+    }
+
+    /// Found in review: a bucket whose rate was clamped to zero never refills, but `wait_time`
+    /// said "now", so a sleep-and-retry caller spun.
+    #[test]
+    fn a_bucket_that_never_refills_waits_forever() {
+        for rate in [0.0, -1.0, f64::NAN] {
+            let b = Bucket::new(rate, 1, Arc::new(Fake::default()));
+            assert_eq!(b.wait_time(1), Duration::ZERO, "the burst is there");
+            assert!(b.allow());
+            assert_eq!(b.wait_time(1), Duration::MAX, "rate {rate}");
+            assert_eq!(b.wait_time(0), Duration::ZERO);
+        }
+    }
+
+    /// Found by the model test: more tokens than the burst can never be available, but the wait
+    /// was finite (and at a huge rate rounded to zero).
+    #[test]
+    fn more_than_the_burst_waits_forever() {
+        let b = Bucket::new(1e300, 0, Arc::new(Fake::default()));
+        assert_eq!(b.wait_time(1), Duration::MAX);
+        let b = Bucket::new(10.0, 3, Arc::new(Fake::default()));
+        assert_eq!(b.wait_time(4), Duration::MAX);
+        assert!(b.allow_n(3));
+        assert_eq!(b.wait_time(1), Duration::from_millis(100));
     }
 
     /// Model test (tear-pbt): any sequence of takes and clock jumps, at any rate and burst,
@@ -142,7 +173,9 @@ mod tests {
                             prop_assert_eq!(took, before >= f64::from(n), "{act:?} with {before} available");
                         }
                         Act::Wait(n) => {
-                            let _ = b.wait_time(n);
+                            let before = b.available();
+                            let wait = b.wait_time(n);
+                            prop_assert_eq!(wait.is_zero(), before >= f64::from(n), "{act:?} waits {wait:?} with {before} available");
                         }
                         Act::AdvanceMs(ms) => clock.advance(Duration::from_millis(ms)),
                     }

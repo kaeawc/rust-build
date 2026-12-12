@@ -17,9 +17,9 @@ pub const PROTOCOL: &str = "rb-tunnel";
 
 const PREFIX: &str = "/tcp/";
 
-/// `/tcp/{host}/{port}` for `host` (brackets around IPv6 are dropped) and `port`.
+/// `/tcp/{host}/{port}` for `host` (the brackets around an IPv6 literal are dropped) and `port`.
 pub fn path(host: &str, port: u16) -> String {
-    let host = host.trim_start_matches('[').trim_end_matches(']');
+    let host = host.strip_prefix('[').and_then(|h| h.strip_suffix(']')).unwrap_or(host);
     let mut out = String::with_capacity(PREFIX.len().saturating_add(host.len()).saturating_add(8));
     out.push_str(PREFIX);
     for b in host.bytes() {
@@ -34,14 +34,16 @@ pub fn path(host: &str, port: u16) -> String {
     out
 }
 
-/// Inverse of [`path`]: the target `(host, port)`, or `None` if the path isn't one.
+/// Inverse of [`path`]: the target `(host, port)`, or `None` if the path isn't one. A host with a
+/// bracket is refused: no name or unbracketed IP literal has one, and [`path`] never encodes one
+/// for an IPv6 literal.
 pub fn parse_path(path: &str) -> Option<(String, u16)> {
     let rest = path.strip_prefix(PREFIX)?;
     let rest = rest.strip_suffix('/').unwrap_or(rest);
     let (host, port) = rest.split_once('/')?;
     let port = port.parse::<u16>().ok().filter(|p| *p != 0)?;
     let host = percent_decode(host)?;
-    if host.is_empty() {
+    if host.is_empty() || host.contains(['[', ']']) {
         return None;
     }
     Some((host, port))
@@ -80,6 +82,22 @@ fn percent_decode(s: &str) -> Option<String> {
 mod tests {
     use super::*;
 
+    // Found by the `tunnel_path` fuzz target: `%5Bz/67` decoded to `[z`, which `path` encoded as
+    // `z` (it trimmed every leading `[`), so the stream named a different host than it was given.
+    #[test]
+    fn a_bracket_in_a_decoded_host_is_refused() {
+        assert_eq!(parse_path("/tcp/%5Bz/67"), None);
+        assert_eq!(parse_path("/tcp/%5B%3A%3A1%5D/67"), None);
+        assert_eq!(parse_path("/tcp/a%5Db/67"), None);
+    }
+
+    #[test]
+    fn path_drops_one_matched_pair_of_brackets_only() {
+        assert_eq!(path("[::1]", 80), "/tcp/%3A%3A1/80");
+        assert_eq!(path("[[x]]", 80), "/tcp/%5Bx%5D/80");
+        assert_eq!(path("[x", 80), "/tcp/%5Bx/80");
+    }
+
     #[test]
     fn paths_round_trip_names_and_ip_literals() {
         assert_eq!(path("db.internal", 5432), "/tcp/db.internal/5432");
@@ -117,10 +135,11 @@ mod tests {
         use tear_pbt::prelude::*;
         use tear_pbt::property;
 
-        /// Any host (any Unicode, `%`, `/`, spaces) and any non-zero port survive the round trip.
+        /// Any host without a bracket (any Unicode, `%`, `/`, spaces) and any non-zero port
+        /// survive the round trip.
         #[test]
         fn path_round_trips() {
-            let host = gens::string().min_len(1).max_len(40).filter(|h: &String| !h.starts_with('[') && !h.ends_with(']'));
+            let host = gens::string().min_len(1).max_len(40).filter(|h: &String| !h.contains(['[', ']']));
             property((host, gens::u16_range(1..=u16::MAX)), |_cx, (host, port): (String, u16)| {
                 prop_assert_eq!(parse_path(&path(&host, port)), Some((host.clone(), port)));
             })
@@ -135,6 +154,9 @@ mod tests {
                 gens::string().max_len(60),
                 gens::string().max_len(40).map(|s| format!("/tcp/{s}")),
                 gens::tuple((gens::string().max_len(20), gens::u32_range(0..=70_000))).map(|(h, p)| format!("/tcp/{h}/{p}")),
+                // A percent-escape first, so encoded brackets, slashes and bytes reach the decoder.
+                gens::tuple((gens::u32_range(0..=255), gens::string().max_len(10), gens::u32_range(1..=70_000)))
+                    .map(|(b, h, p)| format!("/tcp/%{b:02X}{h}/{p}")),
             ]);
             property(input, |cx, input: String| {
                 if let Some((host, port)) = parse_path(&input) {

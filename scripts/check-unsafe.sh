@@ -3,6 +3,11 @@
 # ("Unsafe boundaries"), or when a listed crate lacks the lints that require `// SAFETY:` comments.
 # See docs/unsafe-boundaries.md. Usage: scripts/check-unsafe.sh [repo-root]
 set -euo pipefail
+# Needs bash 4.4+ (inherit_errexit, mapfile); macOS ships 3.2: `brew install bash`.
+if ((BASH_VERSINFO[0] < 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] < 4))); then
+  echo "$(basename "$0") needs bash 4.4 or newer, not $BASH_VERSION (macOS: brew install bash)" >&2
+  exit 2
+fi
 root=${1:-$(cd "$(dirname "$0")/.." && pwd)}
 cd "$root"
 

@@ -17,6 +17,7 @@ check rust=false docs/ci.md
 check rust=false CONTRIBUTING.md CHANGELOG.md LICENSE-MIT
 check rust=false web/src/main.tsx .github/workflows/web.yml
 check rust=false .github/ISSUE_TEMPLATE/bug.yml .github/pull_request_template.md
+check rust=false fuzz/fuzz_targets/tunnel_path.rs fuzz/Cargo.toml .github/workflows/fuzz.yml .github/workflows/hosts.yml changelog.d/x.fixed.md
 check rust=false _typos.toml .shellcheckrc
 check rust=true ci/tools.txt
 check rust=true docs/benchmarks.md

@@ -178,7 +178,7 @@ jobs:
       - run: rustup target add "$TARGET"
       - name: Install musl-tools
         if: matrix.musl
-        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends musl-tools
+        run: scripts/ci/apt-install.sh musl-tools
       - name: Build
         env:
           # ring's C/asm for musl targets.
@@ -245,7 +245,7 @@ jobs:
       - run: rustup target add "$TARGET"
       - name: Install Rune's Linux build deps
         if: runner.os == 'Linux'
-        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends libxkbcommon-dev libwayland-dev
+        run: scripts/ci/apt-install.sh libxkbcommon-dev libwayland-dev
       # --locked here (unlike desktop.yml): a stale desktop/Cargo.lock must fail the release.
       - name: Build
         working-directory: desktop
@@ -379,16 +379,16 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          sparse-checkout: scripts/release
+          sparse-checkout: |
+            scripts/release
+            scripts/ci
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-dist
           path: dist
       - name: Install a display and software Vulkan
         if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update -q
-          sudo apt-get install -y -q --no-install-recommends xvfb libxkbcommon-x11-0 libwayland-client0 mesa-vulkan-drivers
+        run: scripts/ci/apt-install.sh xvfb libxkbcommon-x11-0 libwayland-client0 mesa-vulkan-drivers
       - name: Launch and wait for Rune's ready receipt
         env:
           TARGET: ${{ matrix.target }}
