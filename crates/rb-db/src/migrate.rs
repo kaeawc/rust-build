@@ -1,7 +1,8 @@
 //! Schema migrations, compatible with golang-migrate.
 //!
-//! Files live in `sql/migrations/NNNNNN_name.{up,down}.sql` and are embedded at compile time
-//! (a unit test fails if the list and the directory drift). State is golang-migrate's
+//! Files live in `crates/rb-db/migrations/NNNNNN_name.{up,down}.sql`, inside the crate so it packages
+//! for crates.io, and are embedded at compile time (a unit test fails if the list and the directory
+//! drift). State is golang-migrate's
 //! `schema_migrations(version bigint, dirty bool)`: a version is marked dirty before its file runs
 //! and clean after, and a dirty database refuses to migrate until [`Migrator::force`].
 
@@ -22,8 +23,8 @@ macro_rules! migration {
         Migration {
             version: $version,
             name: $name,
-            up: include_str!(concat!("../../../sql/migrations/", $file, ".up.sql")),
-            down: include_str!(concat!("../../../sql/migrations/", $file, ".down.sql")),
+            up: include_str!(concat!("../migrations/", $file, ".up.sql")),
+            down: include_str!(concat!("../migrations/", $file, ".down.sql")),
         }
     };
 }
@@ -179,9 +180,9 @@ mod tests {
     fn embedded_list_matches_the_directory() {
         // Run time, not `env!`: a reused worktree's fresh binary would point at the old checkout.
         let manifest = std::env::var_os("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR");
-        let dir = std::path::Path::new(&manifest).join("../../sql/migrations");
+        let dir = std::path::Path::new(&manifest).join("migrations");
         let mut on_disk: Vec<String> = std::fs::read_dir(&dir)
-            .expect("sql/migrations exists")
+            .expect("crates/rb-db/migrations exists")
             .filter_map(|e| e.ok()?.file_name().into_string().ok())
             .filter_map(|n| n.strip_suffix(".up.sql").map(str::to_string))
             .collect();
