@@ -9,6 +9,8 @@ axe = "axe"
 flate = "flate"
 # "look-alikes".
 alikes = "alikes"
+# MSVC's object-output flag (`-Fo`/`/Fo`), in scripts/stub-cc.sh.
+Fo = "Fo"
 
 [files]
 extend-exclude = ["*.lock", "web/bun.lock", "web/src/api/gen/", "web/src/routeTree.gen.ts", "web/src/components/ui/"]

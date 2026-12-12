@@ -1455,6 +1455,7 @@ fn release_script(dir: &std::path::Path, name: &str, args: &[&str], env: &[(&str
     (out.status.code(), String::from_utf8_lossy(&out.stdout).into_owned(), String::from_utf8_lossy(&out.stderr).into_owned())
 }
 
+#[cfg(unix)]
 const CHANGELOG: &str = "# Changelog\n\n## [Unreleased]\n\n### Fixed\n\n- the thing\n\n## [0.1.0] - 2026-01-01\n\n- first\n";
 
 /// A repository holding this checkout's Cargo.toml and desktop/Cargo.toml plus `changelog`, with

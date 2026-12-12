@@ -55,6 +55,10 @@ release's heading.
   `merge_group` is supported; caches no longer save on failure or from dispatched runs.
 - The desktop app reads the traffic table through the capability table
   (`POST /api/call/admin.traffic`) instead of its own REST route.
+- `rb cert` on Windows now prints a warning that it could not restrict access to `key.pem`, where
+  it used to skip that step silently.
+- `--key` and `--client-key` log a warning when the private key file is readable by group or
+  others (like ssh); on hosts without file modes they stay quiet.
 - Releases go through a PR: `make release VERSION=X.Y.Z` opens it, and merging it builds,
   publishes and only then tags `vX.Y.Z`. A release that fails partway finishes with "Re-run failed
   jobs".

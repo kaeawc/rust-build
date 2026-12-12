@@ -27,6 +27,12 @@ Rust port of golang-build: API server, CLI clients, TLS tunnel, and a Rune deskt
 - Parsers, codecs and state machines get tear property or model tests (`props`/`model` modules,
   fake clock only); a bug they find gets a named regression test (docs/development.md).
 - Doctests are disabled; don't rely on them for coverage.
+- Platform code: gate the glue, never the logic. Logic lives in code that builds on every host
+  so its tests run in Linux CI; only thin FFI/OS glue sits behind `cfg`, with a stub on other
+  hosts that returns a typed `Unavailable` error (pattern: `rb_tls::keyfile`). A whole
+  platform-only crate gates itself with `#![cfg(target_os = "…")]` and callers depend on it under
+  `[target.'cfg(target_os = "…")'.dependencies]`. CI lints macOS and Windows from Linux with
+  `scripts/cross-clippy.sh <target>`; run it when you touch `cfg`-gated code.
 - Rust line coverage has a floor (`COVERAGE_FLOOR` in the `Makefile`, enforced by the CI
   `coverage` job): raise the floor with coverage, never lower it. Locally: `make coverage`, or
   `cargo llvm-cov nextest --workspace --summary-only` (needs `cargo-llvm-cov` and the
@@ -73,6 +79,7 @@ make coverage                # line coverage; fails below the floor
 cargo lint                   # clippy --all-targets -D warnings
 cargo fmt --all
 cargo deny check             # dependency policy (cargo binstall cargo-deny)
+scripts/cross-clippy.sh x86_64-pc-windows-msvc   # lint another target's cfg arms (also aarch64-apple-darwin)
 scripts/check-unsafe.sh      # unsafe only in listed boundary crates, with SAFETY lints
 cd desktop && cargo test     # Rune headless view tests
 make web-test                # web: lint, types, unit tests + coverage gate, knip, build (bun)
@@ -96,7 +103,7 @@ safe crates.
 
 - `crates/rb-core` — clock, idgen, random, retry, circuitbreaker, ratelimit, kv, eventbus, paginator, stats.
 - `crates/rb-tokens` — HS256 tokens.
-- `crates/rb-tls` — rustls (ring) server/client configs, self-signed certs.
+- `crates/rb-tls` — rustls (ring) server/client configs, self-signed certs, key file permissions (`keyfile`: the `cfg`-gating example).
 - `crates/rb-server` — axum router (`api.rs`), capability table (`methods.rs`) and its MCP front (`mcp.rs`), serve loop (`serve.rs`), state/probes, traffic recorder, `UserStore`.
 - `crates/rb-db` — Postgres pool + TLS (`pg.rs`, feature `postgres`), golang-migrate-compatible migrations (`migrate.rs`, files in `sql/migrations`), `ValkeyCache` (`valkey.rs`, feature `valkey`). Features on `apps/rb`: `postgres`, `valkey`, `full`.
 - `crates/rb-client` — `HttpClient` (custom TCP+TLS connector, ALPN h2), `ws`, `loadgen`.

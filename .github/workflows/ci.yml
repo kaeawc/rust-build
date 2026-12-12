@@ -108,6 +108,12 @@ jobs:
       # Optional features (OpenTelemetry, database backends) compile and lint too.
       - if: steps.changes.outputs.rust == 'true'
         run: cargo clippy --locked --all-targets --all-features --profile ci -- -D warnings
+      # macOS- and Windows-only code (`cfg(unix)`/`cfg(not(unix))` arms, `target_os` gates) is
+      # type-checked and linted here, on Linux: clippy stops before codegen, so no SDK or linker.
+      - if: steps.changes.outputs.rust == 'true'
+        run: scripts/cross-clippy.sh aarch64-apple-darwin --locked --all-features --profile ci
+      - if: steps.changes.outputs.rust == 'true'
+        run: scripts/cross-clippy.sh x86_64-pc-windows-msvc --locked --all-features --profile ci
       # Doctests are off, so this is what compiles the docs: broken intra-doc links fail here.
       - if: steps.changes.outputs.rust == 'true'
         run: cargo doc --locked --workspace --no-deps --all-features --profile ci
