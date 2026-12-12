@@ -1308,6 +1308,66 @@ fn no_compile_time_manifest_dir_outside_build_scripts() {
     assert!(hits.is_empty(), "read CARGO_MANIFEST_DIR at run time (std::env::var_os), not with env!: {hits:?}");
 }
 
+/// Lines in `source` (at `depth` directories below its crate root) whose `include_str!` or
+/// `include_bytes!` path climbs out of the crate. `cargo package` leaves such files out, so the
+/// crate can't be published (README "Releases → crates.io").
+fn includes_outside_crate(source: &str, depth: usize) -> Vec<usize> {
+    let mut hits = Vec::new();
+    for (i, line) in source.lines().enumerate() {
+        for mac in ["include_str!(", "include_bytes!("] {
+            let Some(path) = line.split(mac).nth(1).and_then(|r| r.split('"').nth(1)) else { continue };
+            let mut level = depth;
+            for part in path.split('/') {
+                match part {
+                    ".." => {
+                        let Some(up) = level.checked_sub(1) else {
+                            hits.push(i + 1);
+                            break;
+                        };
+                        level = up;
+                    }
+                    "" | "." => {}
+                    _ => level += 1,
+                }
+            }
+        }
+    }
+    hits
+}
+
+#[test]
+fn no_crate_embeds_files_from_outside_its_directory() {
+    let root = repo_root();
+    let mut hits = Vec::new();
+    let mut crates = 0;
+    for group in ["apps", "crates"] {
+        for entry in std::fs::read_dir(root.join(group)).expect("read crate dir").flatten() {
+            let krate = entry.path();
+            if !krate.join("Cargo.toml").is_file() {
+                continue;
+            }
+            crates += 1;
+            let mut files = Vec::new();
+            rust_sources(&krate.join("src"), &mut files);
+            for f in files {
+                let depth = f.parent().and_then(|p| p.strip_prefix(&krate).ok()).map_or(0, |p| p.components().count());
+                let src = std::fs::read_to_string(&f).unwrap_or_default();
+                hits.extend(includes_outside_crate(&src, depth).into_iter().map(|n| format!("{}:{n}", f.display())));
+            }
+        }
+    }
+    assert!(crates > 5, "found only {crates} crates");
+    assert!(hits.is_empty(), "embed files from inside the crate so it packages for crates.io: {hits:?}");
+}
+
+#[test]
+fn include_outside_crate_is_found() {
+    let src = "let a = include_str!(\"../sql/x.sql\");\nlet b = include_bytes!(concat!(\"../../../sql/\", $f));\n";
+    assert_eq!(includes_outside_crate(src, 1), vec![2]);
+    assert_eq!(includes_outside_crate(src, 0), vec![1, 2]);
+    assert_eq!(includes_outside_crate("include_str!(concat!(\"../migrations/\", $file))", 1), Vec::<usize>::new());
+}
+
 #[test]
 fn baked_manifest_dir_is_found() {
     let src = concat!("let a = 1;\nlet p = env!(", "\"CARGO_MANIFEST_DIR\");\n");
@@ -1694,6 +1754,39 @@ fn publish_stops_when_the_index_cannot_be_read() {
         assert!(!ok, "{cmd} succeeded without the index");
         assert!(calls.is_empty(), "{cmd} ran cargo without the index: {calls}");
     }
+}
+
+// rb-web packages the release's copy of web/dist from its gitignored dist/, which cargo counts as
+// uncommitted. publish.sh checks the tree itself instead: a clean tree (ignored files aside) passes
+// --allow-dirty, and a modified or untracked file stops the run before cargo.
+#[test]
+#[cfg(unix)]
+fn publish_allows_ignored_files_but_stops_on_uncommitted_changes() {
+    let ws = publish_workspace("publish-dirty");
+    let index = ws.join("index");
+    write(&ws.join(".gitignore"), "/index/\n/calls\n/fake-cargo\n/target/\n/ab/dist/\n");
+    git(&ws, &["init", "-q"]);
+    git(&ws, &["add", "-A"]);
+    git(&ws, &["commit", "-qm", "init"]);
+    write(&ws.join("ab/dist/index.html"), "<!doctype html>");
+
+    for (cmd, expected) in [
+        ("package", "package --locked --allow-dirty -p ab -p abc -p beta\n"),
+        ("publish", "publish --locked --allow-dirty -p ab -p abc -p beta\n"),
+    ] {
+        let (ok, out, calls) = publish_sh(&ws, &index, cmd);
+        assert!(ok, "{cmd} failed on a clean tree: {out}");
+        assert_eq!(calls, expected, "an ignored file is not a change");
+    }
+
+    write(&ws.join("beta/src/lib.rs"), "pub fn edited() {}\n");
+    write(&ws.join("notes.txt"), "untracked");
+    for cmd in ["package", "publish"] {
+        let (ok, _, calls) = publish_sh(&ws, &index, cmd);
+        assert!(!ok, "{cmd} ran with uncommitted changes");
+        assert!(calls.is_empty(), "{cmd} ran cargo with uncommitted changes: {calls}");
+    }
+    let _ = std::fs::remove_dir_all(&ws);
 }
 
 #[test]
