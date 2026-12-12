@@ -11,17 +11,21 @@
 set -euo pipefail
 
 # A path that can't affect the Rust jobs (lint, test, coverage, build). Everything else can: when
-# unsure, a path is Rust. Tests read README.md, docs/benchmarks.md and scan desktop/; the web UI
-# has its own workflow and web/dist isn't committed.
+# unsure, a path is Rust. Tests read README.md and docs/benchmarks.md.
+# The web UI has its own workflow and web/dist isn't committed. # strip:web
 not_rust() {
   case "$1" in
     docs/benchmarks.md | README.md | AGENTS.md) return 1 ;;
-    docs/* | web/* | .claude/* | .github/ISSUE_TEMPLATE/* | changelog.d/*) return 0 ;;
-    .github/workflows/web.yml | .github/workflows/desktop.yml | .github/workflows/miri.yml) return 0 ;;
+    docs/* | .claude/* | .github/ISSUE_TEMPLATE/* | changelog.d/*) return 0 ;;
+    web/* | .github/workflows/web.yml) return 0 ;; # strip:web
+    .github/workflows/desktop.yml) return 0 ;; # strip:desktop
+    .github/workflows/miri.yml) return 0 ;; # strip:boundary-example
+    .github/workflows/strip.yml) return 0 ;;
     .github/workflows/ci-tick.yml | .github/workflows/app-broker.yml | .github/workflows/audit.yml) return 0 ;;
     .github/workflows/interaction-limits.yml | .github/dependabot.yml | .github/CODEOWNERS) return 0 ;;
-    .github/workflows/changelog.yml | .github/workflows/hosts.yml | .github/workflows/fuzz.yml) return 0 ;;
-    fuzz/* | scripts/template/* | .github/workflows/template.yml) return 0 ;;
+    .github/workflows/changelog.yml | .github/workflows/hosts.yml) return 0 ;;
+    fuzz/* | .github/workflows/fuzz.yml) return 0 ;; # strip:fuzz
+    scripts/template/* | .github/workflows/template.yml) return 0 ;;
     scripts/repo/*) return 0 ;;
     .github/labels.tsv) return 0 ;;
     _typos.toml | .shellcheckrc | .editorconfig) return 0 ;;

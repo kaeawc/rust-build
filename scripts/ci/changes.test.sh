@@ -15,9 +15,10 @@ check() {
 }
 check rust=false docs/ci.md
 check rust=false CONTRIBUTING.md CHANGELOG.md LICENSE-MIT
-check rust=false web/src/main.tsx .github/workflows/web.yml
+check rust=false web/src/main.tsx .github/workflows/web.yml # strip:web
 check rust=false .github/ISSUE_TEMPLATE/bug.yml .github/pull_request_template.md
-check rust=false fuzz/fuzz_targets/tunnel_path.rs fuzz/Cargo.toml .github/workflows/fuzz.yml .github/workflows/hosts.yml changelog.d/x.fixed.md
+check rust=false fuzz/fuzz_targets/token_verify.rs fuzz/Cargo.toml .github/workflows/fuzz.yml # strip:fuzz
+check rust=false .github/workflows/hosts.yml .github/workflows/strip.yml changelog.d/x.fixed.md
 check rust=false _typos.toml .shellcheckrc
 check rust=false scripts/template/init.py scripts/template/check.sh .github/workflows/template.yml
 check rust=false scripts/repo/labels.sh .github/labels.tsv
@@ -31,7 +32,7 @@ check rust=true rust-toolchain.toml
 check rust=true .cargo/config.toml
 check rust=true .github/workflows/ci.yml
 check rust=true scripts/ci/changes.sh
-check rust=true desktop/src/main.rs
+check rust=true desktop/src/main.rs # strip:desktop
 check rust=true docs/ci.md crates/rb-core/src/lib.rs
 check rust=false
 [[ $fail == 0 ]] && echo "changes.sh: ok"

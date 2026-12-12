@@ -51,22 +51,12 @@ git add -A && git commit -m "Rename from the template"
 
 ## 3. Delete what you won't use
 
-Until a strip command exists ([#7](https://github.com/kaeawc/rust-build/issues/7)), by hand. Each
-component's crate or directory, its line in root `[workspace.dependencies]`, its workflow and its
-README rows go together; `cargo c && cargo t` then names what still refers to it (the e2e tests
-check the README's command and route tables against the CLI and router). The table uses the
-template's names; after step 2 they carry your prefix and binary.
-
-| Component | Paths | Workflow |
-| --- | --- | --- |
-| Desktop app (Rune) | `desktop/` | `desktop.yml` |
-| Web UI | `web/`, `crates/rb-web`, the `web` feature on `apps/rb` | `web.yml` |
-| TLS tunnel | `crates/rb-tunnel`, `apps/rb/src/cmd/tunnel.rs` | |
-| Background jobs | `crates/rb-jobs` | |
-| Postgres and Valkey | `crates/rb-db`, `sql/`, `docker-compose.yml` | `devup.yml` |
-| Fuzzing | `fuzz/`, `docs/fuzzing.md` | `fuzz.yml` |
-| Unsafe boundary example | `crates/rb-boundary-example` (keep `docs/unsafe-boundaries.md`) | `miri.yml` |
-| waaagh agent integration | | `app-broker.yml`, `ci-tick.yml` |
+`scripts/template/strip.py --drop <components>` removes the optional parts (the desktop app,
+the web UI, the TLS tunnel, fuzzing, the `unsafe` boundary example) and everything that refers
+to them; `--list` names them and [docs/strip.md](strip.md) says what each removes. Run it on a
+clean tree, then `cargo c && cargo t` and commit. The server's database and job parts can't be
+stripped yet: delete `crates/rb-jobs` or `crates/rb-db` by hand if you must, and `cargo c` names
+what still refers to them.
 
 `app-broker.yml` and `ci-tick.yml` only work with the waaagh GitHub App (secrets `GH_APP_ID`,
 `GH_APP_PRIVATE_KEY`); delete both unless you install it.
@@ -106,8 +96,7 @@ the new one:
 
 The README's "Releases" section, in order: `scripts/release/setup-github.sh` for the `release`
 and `crates-io` environments, the `HOMEBREW_TAP_TOKEN` secret (or the `HOMEBREW_TAP=false`
-variable), `RELEASE_DESKTOP=false` without the desktop app, and the first crates.io publish if a
-crate opts in. Then `make release VERSION=X.Y.Z`.
+variable), and the first crates.io publish if a crate opts in. Then `make release VERSION=X.Y.Z`.
 
 ## 7. Updating from the template
 
