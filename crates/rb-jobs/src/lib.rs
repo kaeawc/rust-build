@@ -161,17 +161,25 @@ pub struct Counts {
 
 /// Persistence for jobs. All methods are idempotent with respect to state checks (e.g. completing
 /// a job that is no longer running does nothing).
+/// The longest retry or snooze delay a store schedules, about 272 years: a longer one (a handler
+/// that snoozes for `Duration::MAX`) is clamped to it. It fits every platform's `SystemTime`
+/// (Windows counts 100 ns ticks in an `i64`) and a Postgres interval.
+pub const NEVER: Duration = Duration::from_secs(1 << 33);
+
 pub trait Store: Send + Sync + 'static {
     /// Inserts a job; `None` when a unique job already exists.
     fn insert(&self, job: NewJob) -> BoxFut<'_, Result<Option<JobId>, JobError>>;
     /// Claims up to `limit` runnable jobs on `queue` for `worker`.
     fn fetch<'a>(&'a self, queue: &'a str, limit: u32, worker: &'a str) -> BoxFut<'a, Result<Vec<RawJob>, JobError>>;
     fn complete(&self, job: &RawJob) -> BoxFut<'_, Result<(), JobError>>;
-    /// Records `error`; retries after `retry_in`, or discards when attempts are used up.
+    /// Records `error`; retries after `retry_in` (at most [`NEVER`]), or discards when attempts are
+    /// used up.
     fn fail<'a>(&'a self, job: &'a RawJob, error: &'a str, retry_in: Duration) -> BoxFut<'a, Result<(), JobError>>;
-    /// Reschedules after `delay` without consuming an attempt.
+    /// Reschedules after `delay` (at most [`NEVER`]) without consuming an attempt.
     fn snooze(&self, job: &RawJob, delay: Duration) -> BoxFut<'_, Result<(), JobError>>;
-    /// Makes jobs running longer than `older_than` runnable again; returns how many.
+    /// Makes jobs running longer than `older_than` runnable again, or discards those that were on
+    /// their last attempt; returns how many it changed. There is no heartbeat: a job still running
+    /// past `older_than` looks the same as one whose worker died.
     fn rescue(&self, older_than: Duration) -> BoxFut<'_, Result<u64, JobError>>;
     /// Claims periodic job `name`'s tick if due (or never run), setting the next run to `next`.
     fn tick_periodic<'a>(&'a self, name: &'a str, next: SystemTime) -> BoxFut<'a, Result<bool, JobError>>;
@@ -196,6 +204,7 @@ impl Client {
     }
 
     /// Counts inserts in `metrics` (`jobs_enqueued_total`).
+    #[must_use]
     pub fn with_metrics(mut self, metrics: JobMetrics) -> Self {
         self.metrics = Some(metrics);
         self
@@ -253,7 +262,7 @@ mod tests {
 
     #[test]
     fn unique_keys_depend_on_args_and_window() {
-        let t0 = UNIX_EPOCH + Duration::from_secs(1_700_000_000 / 60 * 60);
+        let t0 = UNIX_EPOCH + Duration::from_mins(28_333_333);
         let a = NewJob::from_args(&PingArgs { message: "hi".into() }, t0).expect("job");
         let b = NewJob::from_args(&PingArgs { message: "hi".into() }, t0 + Duration::from_secs(30)).expect("job");
         let c = NewJob::from_args(&PingArgs { message: "yo".into() }, t0).expect("job");

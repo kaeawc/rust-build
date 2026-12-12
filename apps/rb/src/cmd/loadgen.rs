@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 #[derive(clap::Args)]
-pub struct Args {
+pub(crate) struct Args {
     url: String,
     /// Concurrent workers.
     #[arg(short, long, default_value_t = 16)]
@@ -44,7 +44,7 @@ fn line(s: &Snapshot) -> String {
     )
 }
 
-pub async fn run(a: Args) -> anyhow::Result<()> {
+pub(crate) async fn run(a: Args) -> anyhow::Result<()> {
     let client = rb_client::HttpClient::new(rb_client::ClientOptions {
         tls: a.tls.options()?,
         h2c: a.h2c,

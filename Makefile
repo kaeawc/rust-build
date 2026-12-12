@@ -1,5 +1,5 @@
 # Fast paths for the inner loop. Everything is plain cargo underneath.
-.PHONY: check test coverage lint fmt deny unsafe ci watch worktree run serve serve-tls desktop desktop-test desktop-snap dist docker docker-dev tools web web-dev web-test web-e2e serve-web types release
+.PHONY: check test stress coverage props lint lint-scripts fmt deny unsafe ci watch worktree run serve serve-tls desktop desktop-test desktop-snap dist docker docker-dev tools web web-dev web-test web-e2e serve-web types release
 
 check:            ## type-check everything (no codegen, no link): the inner loop
 	cargo check --all-targets
@@ -7,7 +7,11 @@ check:            ## type-check everything (no codegen, no link): the inner loop
 test:             ## run tests with nextest (falls back to cargo test)
 	@command -v cargo-nextest >/dev/null && cargo nextest run || cargo test
 
-# Line-coverage floor: a ratchet. Raise it when coverage rises, never lower it.
+stress:           ## tests on an overloaded host on purpose: libtest + nextest under a CPU/fork burner (ARGS="-p crate")
+	scripts/stress.sh $(ARGS)
+
+# Line-coverage floor: a ratchet. Raise it when coverage rises, never lower it. `make coverage`
+# needs cargo-llvm-cov (`make tools`) and `rustup component add llvm-tools-preview`.
 COVERAGE_FLOOR := 79
 
 coverage:         ## line coverage under nextest; fails below COVERAGE_FLOOR, writes lcov.info
@@ -27,7 +31,7 @@ deny:             ## dependency policy: duplicates, banned crates, advisories, l
 unsafe:           ## unsafe only in the boundary crates AGENTS.md lists
 	scripts/check-unsafe.sh
 
-ci: fmt lint deny unsafe test ## what CI runs, locally
+ci: fmt lint-scripts lint deny unsafe test ## what CI runs, locally
 
 watch:            ## re-check on save (bacon); `bacon test`, `bacon clippy` for other jobs
 	bacon
@@ -84,6 +88,15 @@ docker:           ## shipping image (thin LTO)
 docker-dev:       ## quick local image (release profile, incremental)
 	docker build -f ci/Dockerfile --build-arg PROFILE=release -t rust-build:dev .
 
-tools:            ## optional dev tools, as prebuilt binaries
-	@command -v cargo-binstall >/dev/null || curl -L --proto '=https' --tlsv1.2 -sSf https://raw.githubusercontent.com/cargo-bins/cargo-binstall/main/install-from-binstall-release.sh | bash
-	cargo binstall -y cargo-nextest bacon sccache cargo-deny cargo-llvm-cov
+tools:            ## dev tools as prebuilt binaries, at CI's versions (ci/tools.txt)
+	@command -v cargo-binstall >/dev/null || cargo install --locked $$(scripts/ci/tools.sh binstall cargo-binstall)
+	cargo binstall -y --locked $$(scripts/ci/tools.sh binstall cargo-nextest bacon sccache cargo-deny cargo-llvm-cov typos zizmor)
+	pip install --user --no-deps "actionlint-py==$$(scripts/ci/tools.sh version actionlint-py)"
+	@echo "shellcheck $$(scripts/ci/tools.sh version shellcheck): install it from its release or your package manager"
+
+props:            ## property and model tests (tear) at 20x the runs, random seed (docs/development.md)
+	PBT_MAX_RUNS=$${PBT_MAX_RUNS:-50000} cargo test --workspace --lib -- props model
+	PBT_MAX_RUNS=$${PBT_SOCKET_RUNS:-1000} cargo test --workspace --lib -- sockets
+
+lint-scripts:     ## workflows, shell scripts, spelling, workflow security (scripts/lint.sh)
+	scripts/lint.sh

@@ -86,7 +86,9 @@ pub struct RunnerConfig {
     pub retry: Policy,
     /// Wake up to look for work at least this often (notifications usually come sooner).
     pub poll_interval: Duration,
-    /// Jobs running longer than this are assumed dead and made runnable again.
+    /// Jobs running longer than this are assumed dead and made runnable again, or discarded on their
+    /// last attempt. Set it above the longest handler: there is no heartbeat, so a slower job is
+    /// treated as dead (run twice, or discarded while it still runs).
     pub rescue_after: Duration,
     /// Finished jobs are deleted after this long.
     pub retain_finished: Duration,
@@ -109,7 +111,7 @@ impl Default for RunnerConfig {
             },
             poll_interval: Duration::from_secs(1),
             rescue_after: Duration::from_secs(3600),
-            retain_finished: Duration::from_secs(24 * 3600),
+            retain_finished: Duration::from_hours(24),
             shutdown_grace: Duration::from_secs(30),
             worker_id: format!("{}-{}", std::process::id(), rb_core::idgen::IdGen::next_id(&rb_core::idgen::Random::default())),
         }
@@ -131,16 +133,19 @@ impl Runner {
     }
 
     /// Records outcomes, run time and queue depth in `metrics`.
+    #[must_use]
     pub fn metrics(mut self, metrics: JobMetrics) -> Self {
         self.metrics = Some(metrics);
         self
     }
 
+    #[must_use]
     pub fn worker(mut self, (kind, worker): (&'static str, Worker)) -> Self {
         self.workers.insert(kind, worker);
         self
     }
 
+    #[must_use]
     pub fn periodic(mut self, p: Periodic) -> Self {
         self.periodic.push(p);
         self
@@ -179,7 +184,7 @@ impl Runner {
             }
             let free = permits.available_permits();
             if free > 0 {
-                match self.store.fetch(queue, free as u32, &self.cfg.worker_id).await {
+                match self.store.fetch(queue, u32::try_from(free).unwrap_or(u32::MAX), &self.cfg.worker_id).await {
                     Ok(jobs) => {
                         let fetched = jobs.len();
                         for job in jobs {
@@ -240,7 +245,7 @@ impl Runner {
 
     async fn execute(&self, job: RawJob) {
         let span = tracing::info_span!("job", kind = %job.kind, queue = %job.queue, id = job.id, attempt = job.attempt);
-        let _enter = span.enter();
+        let entered = span.enter();
         let last_attempt = job.attempt >= job.max_attempts;
         let Some(worker) = self.workers.get(job.kind.as_str()).cloned() else {
             let _ = self.store.fail(&job, &format!("no worker registered for kind {:?}", job.kind), self.backoff(job.attempt)).await;
@@ -249,7 +254,7 @@ impl Runner {
             }
             return;
         };
-        drop(_enter);
+        drop(entered);
         let started = self.clock.now();
         let result = tokio::time::timeout(worker.timeout, (worker.handler)(job.clone())).await;
         if let Some(m) = &self.metrics {
@@ -373,7 +378,7 @@ mod tests {
             .worker(Worker::new(move |args: PingArgs| {
                 let p = p.clone();
                 async move {
-                    assert!(args.message.starts_with("m"));
+                    assert!(args.message.starts_with('m'));
                     p.fetch_add(1, Ordering::SeqCst);
                     Ok(())
                 }

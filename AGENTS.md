@@ -4,19 +4,25 @@ Rust port of golang-build: API server, CLI clients, TLS tunnel, and a Rune deskt
 
 ## Working rules
 
-- Push directly to `main`.
+- Work on a branch and open a pull request: it squash-merges once the `ci` check is green and
+  the review has no blocking finding. Never push to `main`.
 - New dependencies go in root `[workspace.dependencies]` with `default-features = false` and only
   the features used; crates reference them with `{ workspace = true }`. Never add a crate that
   pulls `aws-lc-rs`/`aws-lc-sys` — TLS stays on `ring` (`cargo tree -i aws-lc-rs` must fail).
-- One version of every crate (`deny.toml`, enforced by the CI `deny` job). A duplicate compiles
-  a crate and its subtree twice. If a bump would duplicate a crate a framework also uses (e.g.
-  `tokio-tungstenite`, which axum depends on), keep our version matched to the framework's and
-  bump both together when the framework moves; add a Dependabot `ignore` so it stops proposing
-  it. Only add a `skip` in `deny.toml` for duplicates we can't control, with a reason.
-- User-visible changes go under `## [Unreleased]` in `CHANGELOG.md`; `scripts/release/release.sh
-  X.Y.Z` (`make release VERSION=X.Y.Z`) opens the release PR, and merging it publishes.
+- One version of every crate (`deny.toml`, CI `deny` job). If a bump would duplicate a crate a
+  framework also uses (`tokio-tungstenite` under axum), match the framework's version, bump both
+  together, and add a Dependabot `ignore`. A `skip` in `deny.toml` only for duplicates we can't
+  control, with a reason.
+- User-visible changes add a fragment, `changelog.d/<slug>.<kind>.md` (kinds and format in
+  `changelog.d/README.md`); never edit `CHANGELOG.md` directly. The `Changelog` check fails a PR
+  that changes shipped code without one, unless labeled `no-changelog`. `make release
+  VERSION=X.Y.Z` folds them in and opens the release PR; merging it publishes.
 - Time goes through `rb_core::clock::Clock`, sleeps in retry through `Sleeper`: tests use fakes,
   never real waits.
+- Tests that need real threads, sockets or processes follow `docs/timing-tests.md`: wait on the
+  event (`rb_core::wait::until`) with wall time only as a generous cap, never assert absolute
+  wall time unless timing is the feature. A failure only under load: first ask whether the code
+  assumes prompt scheduling. Retries stay off; `make stress` reproduces load flakes.
 - A new operation is a `METHODS` entry in `rb-server/src/methods.rs` first (name, help, `Safety`,
   params, handler); `/api/methods`, `/api/call/{name}`, `rb call` and
   `rb mcp` pick it up with no front code.
@@ -24,27 +30,55 @@ Rust port of golang-build: API server, CLI clients, TLS tunnel, and a Rune deskt
   entry through every front. An entry with required params adds an exceptions-only row to
   `apps/rb/tests/table-walk/fixtures.json`; a known failure goes in `baseline.json` with a reason.
 - Keep integration tests in `apps/rb/tests/e2e.rs` (one binary). Prefer unit tests in-module.
-- Doctests are disabled; don't rely on them for coverage.
-- Platform code: gate the glue, never the logic. Logic lives in code that builds on every host
-  so its tests run in Linux CI; only thin FFI/OS glue sits behind `cfg`, with a stub on other
-  hosts that returns a typed `Unavailable` error (pattern: `rb_tls::keyfile`). A whole
-  platform-only crate gates itself with `#![cfg(target_os = "…")]` and callers depend on it under
-  `[target.'cfg(target_os = "…")'.dependencies]`. CI lints macOS and Windows from Linux with
-  `scripts/cross-clippy.sh <target>`; run it when you touch `cfg`-gated code.
-- Rust line coverage has a floor (`COVERAGE_FLOOR` in the `Makefile`, enforced by the CI
-  `coverage` job): raise the floor with coverage, never lower it. Locally: `make coverage`, or
-  `cargo llvm-cov nextest --workspace --summary-only` (needs `cargo-llvm-cov` and the
-  `llvm-tools-preview` component).
+- Parsers, codecs and state machines get tear property or model tests (`props`/`model` modules,
+  fake clock only); a bug they find gets a named regression test (docs/development.md).
+- Data-layer behavior is checked against the real server, not only the fake: write the test once
+  as `*_on_test_backend`, opening its store through `test_database()` (the fake, or a throwaway
+  Postgres database when `RB_TEST_DATABASE_URL` is set); CI's `integration` matrix runs it on
+  every supported Postgres major. Passing on the fake but failing on Postgres is a bug; a check
+  skipped for a gap in the fake cites the issue filed for it.
+- Doctests are disabled.
+- Tests leave nothing behind and read nothing from the host. Files go in an
+  `rb_testkit::Scratch` (removed on drop, on panic too; `Scratch::short` for Unix sockets), never
+  a hand-made temp dir (clippy disallows `std::env::temp_dir`) or a trailing `remove_dir_all`.
+  A stand-in script ends in `exec` so no child outlives it; nextest fails a test that leaks one
+  (`leak-timeout`), and CI fails a run that leaves an `rb-test-*` directory.
+- Platform code: gate the glue, never the logic. Logic builds on every host so Linux CI tests
+  it; only thin FFI/OS glue sits behind `cfg`, with a stub elsewhere that returns a typed
+  `Unavailable` error (pattern: `rb_tls::keyfile`). A platform-only crate gates itself with
+  `#![cfg(target_os = "…")]`; callers depend on it under `[target.'cfg(…)'.dependencies]`. Run
+  `scripts/cross-clippy.sh <target>` when you touch `cfg`-gated code.
+- Sizes from outside (network, files, CLI) use checked math (`usize` is 32 bits on some
+  targets): a module that parses them sets `#![deny(clippy::arithmetic_side_effects)]`
+  (`rb_tunnel::target`) and uses `checked_*`/`try_from`; the `i686` workflow tests on 32 bits.
+- Rust line coverage has a floor (`COVERAGE_FLOOR` in the `Makefile`, CI `coverage` job, locally
+  `make coverage`): raise the floor with coverage, never lower it.
 - No `unsafe` outside the crates in "Unsafe boundaries" below; the workspace forbids it. A new
   boundary crate follows `docs/unsafe-boundaries.md` and is listed there in the same PR
   (`scripts/check-unsafe.sh`, CI `fmt` job, enforces both).
 - Web: schedule through `Timer` (`web/src/lib/timer.ts`), never bare `setTimeout`; pages take the
   `ApiClient` interface, and tests use `test/fakes` instead of mocking libraries. After changing a
   serialized DTO, run `make types` and commit `web/src/api/gen`. Add shadcn components with
-  `bunx shadcn add <name>` (the project is initialised with `-b radix`).
+  `bunx shadcn add <name>` (the project is initialized with `-b radix`).
 - `desktop/` is a separate workspace. Bump the Rune `rev` and every `[patch.crates-io]` entry
   together. After changing root dependencies, run `cd desktop && cargo check` and commit
   `desktop/Cargo.lock`.
+
+## Layout
+
+Parallel PRs conflict on shared append points and long lines, not on code. Shape files so two
+changes touch different lines:
+
+- One item per line, sorted where order doesn't matter (dependency lists, `mod` lines, enum
+  variants, table rows). Don't grow a line that lists many items; give each its own line.
+- No length-typed arrays (`[T; N]`) for registries: adding an entry shouldn't edit the length.
+- A new entry goes in its own file where the tool allows it: changelog fragments in `changelog.d/`,
+  migrations in `sql/migrations/`, a subcommand in `apps/rb/src/cmd/`.
+- Tables that mirror code are checked against it: the README's command and route tables
+  (e2e `readme_command_table_matches_the_cli`, `readme_route_table_matches_the_router`), the TS
+  types (`make types`).
+- `merge=union` (`.gitattributes`) only for files of independent bullets whose order doesn't
+  matter (`docs/benchmarks-pending.md`); never for anything with structure.
 
 ## Benchmarks and public docs
 
@@ -53,14 +87,20 @@ Rust port of golang-build: API server, CLI clients, TLS tunnel, and a Rune deskt
   and other docs only quote rows from it, linking the row id.
 - Compare like with like: same host, same day, both cold or both warm, median of at least 3
   runs. Name the tool (`hyperfine`, `rb loadgen`, a script). A number from a shared or CI machine
-  is labelled so.
+  is labeled so.
 - A change that moves a published number updates its row in the same PR. A performance PR with no
   row adds one, or says why the win isn't user-visible.
-- Never publish an estimate or a number from memory: an unmeasured claim goes under "Not yet
-  measured" until it is.
+- Never publish an estimate or a number from memory: an unmeasured claim is a bullet in
+  `docs/benchmarks-pending.md` until it is.
 - Lead with what a user feels and link to the mechanism; state limits plainly.
 - `cargo t` checks that every measured row has a date, a machine and a command, and that the
   README's row links resolve.
+
+## CI
+
+PRs get fast, change-scoped feedback; main is checked after the merge, with coalesced runs.
+Require only the `ci` job. Main red: read the run summary's merge range, then bisect with
+`scripts/ci/dispatch.sh ci <job> <sha>` and fix forward (docs/ci.md).
 
 ## Build & validate
 
@@ -68,6 +108,7 @@ Rust port of golang-build: API server, CLI clients, TLS tunnel, and a Rune deskt
 cargo c                      # check --all-targets
 cargo t                      # nextest run (or: cargo test)
 make coverage                # line coverage; fails below the floor
+make stress                  # tests under a CPU/fork burner, oversubscribed (ARGS="-p crate")
 cargo lint                   # clippy --all-targets -D warnings
 cargo fmt --all
 cargo deny check             # dependency policy (cargo binstall cargo-deny)
@@ -76,9 +117,10 @@ scripts/check-unsafe.sh      # unsafe only in listed boundary crates, with SAFET
 cd desktop && cargo test     # Rune headless view tests
 make web-test                # web: lint, types, unit tests + coverage gate, knip, build (bun)
 make web-e2e                 # web: Playwright + axe against rb serve --features web
-# Postgres/Valkey integration (skips unless RB_TEST_DATABASE_URL, RB_TEST_DATABASE_TLS_URL + RB_PG_CA,
-# RB_TEST_VALKEY_URL are set; CI's `integration` job sets them):
-cargo nextest run -p rb --features postgres,valkey --test e2e -E 'test(/postgres|valkey/)'
+# Postgres/Valkey integration (`*_on_test_backend` use the fakes and the rest skip unless
+# RB_TEST_DATABASE_URL, RB_TEST_DATABASE_TLS_URL + RB_PG_CA, RB_TEST_VALKEY_URL are set; CI's
+# `integration` matrix sets them, once per supported Postgres major):
+cargo nextest run -p rb --features postgres,valkey --test e2e -E 'test(/postgres|valkey|on_test_backend/)'
 ```
 
 After any change: `cargo c && cargo lint && cargo t`.
@@ -93,8 +135,9 @@ safe crates.
 
 ## Map
 
-- `crates/rb-core` — clock, idgen, random, retry, circuitbreaker, ratelimit, kv, eventbus, paginator, stats.
+- `crates/rb-core` — clock, idgen, random, retry, circuitbreaker, ratelimit, kv, eventbus, paginator, stats, wait.
 - `crates/rb-tokens` — HS256 tokens.
+- `crates/rb-testkit` — test support (dev-dependency only): `Scratch` directories removed on drop.
 - `crates/rb-tls` — rustls (ring) server/client configs, self-signed certs, key file permissions (`keyfile`: the `cfg`-gating example).
 - `crates/rb-server` — axum router (`api.rs`), capability table (`methods.rs`) and its MCP front (`mcp.rs`), serve loop (`serve.rs`), state/probes, traffic recorder, `UserStore`.
 - `crates/rb-db` — Postgres pool + TLS (`pg.rs`, feature `postgres`), golang-migrate-compatible migrations (`migrate.rs`, files in `sql/migrations`), `ValkeyCache` (`valkey.rs`, feature `valkey`). Features on `apps/rb`: `postgres`, `valkey`, `full`.
@@ -106,4 +149,5 @@ safe crates.
 - `web/` — TypeScript SPA (bun 1.4.5): `src/routes/` (TanStack file routes), `src/api/` (client behind
   an `ApiClient` interface; `gen/` is ts-rs output, never hand-edited), `src/components/ui/` (vendored
   shadcn, `-b radix`), `test/` (bun:test + fakes), `e2e/` (Playwright + axe against `rb serve`).
+- `fuzz/` — cargo-fuzz targets for the network parsers: own workspace, pinned nightly (docs/fuzzing.md).
 - `desktop/` — Rune app: `backend.rs` (network on a shared tokio runtime), `view.rs`, `main.rs` (state, actions, poll, tests).

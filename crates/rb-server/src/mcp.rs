@@ -1,4 +1,4 @@
-//! The MCP front of the capability table: every [`METHODS`](crate::methods::METHODS) entry is an
+//! The MCP front of the capability table: every [`METHODS`] entry is an
 //! MCP tool, and `tools/call` dispatches through [`methods::call`].
 //!
 //! [`McpServer::handle_line`] answers one JSON-RPC message (one line of the stdio transport); the

@@ -3,13 +3,14 @@ resolver = "3"
 members = ["crates/*", "apps/rb"]
 # The Rune desktop app is its own workspace: it pulls a ~170 MB git dependency and a GPU stack.
 # Keeping it out means `cargo check`/`test` here never fetch, resolve or feature-unify it.
-exclude = ["desktop"]
+# fuzz/ is its own workspace too: it builds on nightly with libFuzzer (docs/fuzzing.md).
+exclude = ["desktop", "fuzz"]
 
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.99"
-license = "MIT"
+license = "MIT OR Apache-2.0"
 repository = "https://github.com/kaeawc/rust-build"
 keywords = ["http", "tls", "tunnel", "server", "cli"]
 categories = ["network-programming", "web-programming::http-server", "command-line-utilities"]
@@ -25,6 +26,7 @@ publish = false
 [workspace.dependencies]
 rb-core = { path = "crates/rb-core", version = "=0.1.0" }
 rb-tokens = { path = "crates/rb-tokens", version = "=0.1.0" }
+rb-testkit = { path = "crates/rb-testkit", version = "=0.1.0" }
 rb-tls = { path = "crates/rb-tls", version = "=0.1.0" }
 rb-server = { path = "crates/rb-server", version = "=0.1.0" }
 rb-client = { path = "crates/rb-client", version = "=0.1.0" }
@@ -77,18 +79,58 @@ webpki-roots = "1"
 # Web UI: `web/dist` embedded in the binary (feature `web`). include_dir depends only on
 # proc-macro2/quote; rust-embed would pull sha2 0.11 and duplicate digest.
 include_dir = { version = "0.7", default-features = false }
+# Property and model tests (dev-dependency only): tear's engine, with shrinking and `tpbt2_`
+# replay tokens (docs/development.md#property-and-model-tests). Not on crates.io: pinned to a
+# commit, and Dependabot bumps the rev. Dev-dependencies without a version are dropped on publish.
+tear-pbt = { git = "https://github.com/anomalyco/tear", rev = "74fd1de97271b8ad097bddf847905281b6650e6b" }
 # Rust → TypeScript types for web/src/api/gen (feature `ts`, only for `make types`).
 ts-rs = { version = "12", default-features = false, features = ["serde-compat"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
 unused_must_use = "deny"
+# Inside an unsafe function, each operation still needs its own block and SAFETY comment.
+unsafe_op_in_unsafe_fn = "deny"
+# `pub` that can't be reached from outside the crate reads as API; say `pub(crate)`.
+unreachable_pub = "warn"
 
+# Doctests are off, so these and `cargo doc -D warnings` in CI are what check the docs.
+[workspace.lints.rustdoc]
+broken_intra_doc_links = "deny"
+private_intra_doc_links = "deny"
+invalid_codeblock_attributes = "deny"
+bare_urls = "warn"
+
+# Baseline: pedantic, minus the lints that are noise for this codebase (each allow says why).
+# Silence a lint at the site with `#[expect(lint, reason = "...")]`, never a bare `#[allow]`.
 [workspace.lints.clippy]
 dbg_macro = "deny"
 todo = "warn"
 unwrap_used = "warn"
 await_holding_lock = "deny"
+# A suppression has to say why; `expect` also warns once it is no longer needed.
+allow_attributes_without_reason = "deny"
+allow_attributes = "warn"
+pedantic = { level = "warn", priority = -1 }
+# Types are named for their module's domain (`retry::Policy`, `kv::Store`); repetition is fine.
+module_name_repetitions = "allow"
+# Would put #[must_use] on nearly every getter; builders opt in where dropping is a bug.
+must_use_candidate = "allow"
+# Error types are documented on the type, not repeated on every fn.
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+# axum extractors and spawned tasks take ownership by design.
+needless_pass_by_value = "allow"
+# Stats and rates convert counts to f64 on purpose; exact to 2^52.
+cast_precision_loss = "allow"
+# Short, related names (`tx`/`rx`, `a`/`b` in tests) read better than forced variety.
+similar_names = "allow"
+many_single_char_names = "allow"
+# Config and flag structs are bags of switches.
+struct_excessive_bools = "allow"
+# `out += &format!(..)` and `.map(|x| format!(..)).collect()` read better; not hot paths.
+format_push_string = "allow"
+format_collect = "allow"
 
 # ---------------------------------------------------------------------------------------------
 # Profiles tuned for the edit → check → test loop.

@@ -2,7 +2,9 @@
 //!
 //! [`Hmac256::verify`] checks the signature (constant time, via `ring`), pins the algorithm to
 //! `HS256` (rejecting `alg=none` and algorithm substitution), and enforces `exp`/`nbf` against
-//! an injected [`Clock`] with optional leeway. RSA/ECDSA are intentionally out of scope.
+//! an injected [`Clock`](rb_core::clock::Clock) with optional leeway. RSA/ECDSA are intentionally out of scope.
+// Tokens come from clients: size and index math is checked (AGENTS.md, 32-bit targets).
+#![deny(clippy::arithmetic_side_effects)]
 
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -76,11 +78,13 @@ impl Hmac256 {
         Hmac256 { key: hmac::Key::new(hmac::HMAC_SHA256, secret), clock: Arc::new(System), leeway: Duration::ZERO }
     }
 
+    #[must_use]
     pub fn with_clock(mut self, clock: SharedClock) -> Self {
         self.clock = clock;
         self
     }
 
+    #[must_use]
     /// Tolerated clock skew for `exp` and `nbf`.
     pub fn with_leeway(mut self, leeway: Duration) -> Self {
         self.leeway = leeway;
@@ -111,7 +115,10 @@ impl Hmac256 {
             return Err(Error::Algorithm);
         }
         let sig = URL_SAFE_NO_PAD.decode(s).map_err(|_| Error::Malformed)?;
-        let signing_input = &token[..h.len() + 1 + p.len()];
+        // Everything before the last dot; there are exactly two dots, checked above.
+        let Some((signing_input, _)) = token.rsplit_once('.') else {
+            return Err(Error::Malformed);
+        };
         hmac::verify(&self.key, signing_input.as_bytes(), &sig).map_err(|_| Error::Signature)?;
         let claims: C = serde_json::from_slice(&URL_SAFE_NO_PAD.decode(p).map_err(|_| Error::Malformed)?).map_err(|_| Error::Malformed)?;
 
@@ -191,5 +198,35 @@ mod tests {
         let none = format!("{}.{}.", URL_SAFE_NO_PAD.encode(br#"{"alg":"none"}"#), forged);
         assert_eq!(s.verify::<StandardClaims>(&none), Err(Error::Algorithm));
         assert_eq!(s.verify::<StandardClaims>("a.b"), Err(Error::Malformed));
+    }
+
+    /// Property tests (tear-pbt). A failure prints a `PBT_REPLAY=tpbt2_...` line that replays it.
+    mod props {
+        use super::*;
+        use tear_pbt::prelude::*;
+        use tear_pbt::property;
+
+        /// What `sign` produced verifies, and changing any one byte of it is rejected.
+        #[test]
+        fn verify_accepts_signed_tokens_and_rejects_any_one_byte_change() {
+            let secret = gens::bytes().min_len(1).max_len(64);
+            let sub = gens::string().max_len(24);
+            property(
+                (secret, sub, gens::usize_range(0..=10_000), gens::u8_range(1..=255)),
+                |_cx, (secret, sub, at, delta): (Vec<u8>, String, usize, u8)| {
+                    let h = Hmac256::new(&secret);
+                    let claims = StandardClaims { sub: Some(sub), ..StandardClaims::default() };
+                    let token = h.sign(&claims).expect("sign");
+                    prop_assert_eq!(h.verify::<StandardClaims>(&token).map(|c| c.sub), Ok(claims.sub.clone()));
+                    let mut bytes = token.into_bytes();
+                    let i = at % bytes.len();
+                    bytes[i] = bytes[i].wrapping_add(delta);
+                    if let Ok(tampered) = String::from_utf8(bytes) {
+                        prop_assert!(h.verify::<StandardClaims>(&tampered).is_err(), "byte {i} changed: {tampered}");
+                    }
+                },
+            )
+            .check();
+        }
     }
 }
