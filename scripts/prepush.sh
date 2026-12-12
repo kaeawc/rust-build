@@ -96,8 +96,8 @@ changed_files() {
 }
 
 # The steps to run, one per line, for MODE (normal|quick|all) and the changed paths on stdin.
+# shellcheck disable=SC2034 # stripping a component (docs/strip.md) removes its flag's only reader
 plan_steps() {
-  # shellcheck disable=SC2034 # stripping a component (docs/strip.md) removes its flag's only reader
   local mode="$1" path paths rust=0 desktop=0 unsafe=0 deny=0 types=0 web=0 self=0 test=0 all=0 steps step
   paths="$(cat)"
   # Tests read files outside the crates too (README.md, AGENTS.md, scripts/): run them for
