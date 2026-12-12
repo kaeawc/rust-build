@@ -1,7 +1,7 @@
 //! Postgres [`Store`]: claims with `FOR UPDATE SKIP LOCKED`, wakes workers with `LISTEN/NOTIFY`
 //! (delivered only on commit), and supports enqueueing inside the caller's transaction.
 
-use crate::{Counts, JobError, JobId, NewJob, RawJob, Store};
+use crate::{Counts, JobError, JobId, NEVER, NewJob, RawJob, Store};
 use rb_core::cache::BoxFut;
 use rb_db::pg::tokio_postgres::{AsyncMessage, GenericClient};
 use rb_db::pg::{Pool, PooledClient};
@@ -72,8 +72,9 @@ impl PgStore {
     }
 }
 
+/// Seconds for `make_interval`, clamped to [`NEVER`]: `Duration::MAX` is out of an interval's range.
 fn secs(d: Duration) -> f64 {
-    d.as_secs_f64()
+    d.min(NEVER).as_secs_f64()
 }
 
 impl Store for PgStore {
@@ -176,7 +177,16 @@ impl Store for PgStore {
         Box::pin(async move {
             let c = self.client().await?;
             c.execute(
-                "UPDATE rb_job SET state = 'available', scheduled_at = now()
+                "UPDATE rb_job SET
+                     errors = CASE WHEN attempt >= max_attempts
+                                   THEN errors || jsonb_build_object('attempt', attempt, 'at', now(),
+                                                                     'error', 'rescued: its worker stopped on the last attempt')
+                                   ELSE errors END,
+                     state = CASE WHEN attempt >= max_attempts THEN 'discarded' ELSE 'available' END,
+                     scheduled_at = CASE WHEN attempt >= max_attempts THEN scheduled_at ELSE now() END,
+                     finalized_at = CASE WHEN attempt >= max_attempts THEN now() END,
+                     unique_key = CASE WHEN attempt >= max_attempts AND NOT unique_keep THEN NULL
+                                       ELSE unique_key END
                  WHERE state = 'running' AND attempted_at < now() - make_interval(secs => $1)",
                 &[&secs(older_than)],
             )

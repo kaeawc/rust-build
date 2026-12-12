@@ -1,17 +1,14 @@
 # Changelog
 
 User-visible changes, in the [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) format.
-Add entries under `## [Unreleased]`; `scripts/release/release.sh X.Y.Z` moves them under the
-release's heading.
+Don't edit this file: add a fragment in [changelog.d/](changelog.d/README.md).
+`scripts/release/release.sh X.Y.Z` folds the fragments and anything still under `## [Unreleased]`
+into the release's heading.
 
 ## [Unreleased]
 
 ### Added
 
-- `scripts/profile-op.sh`: where an operation's time goes. It seeds `rb serve` with production-sized
-  state, times the operation (median, p90), samples the server with `perf` and splits the samples
-  into categories (kernel, hyper, routing, store, …) from `scripts/profile/categories.tsv`
-  ([O1–O7](docs/benchmarks.md#where-an-operations-time-goes)).
 - Property and model tests with tear (`tear-pbt`): tunnel path codec, pagination cursors and page
   walks, allowlist rules against a reference, retry delays, token tampering, and models of the
   circuit breaker and rate limiter under a fake clock. PR CI runs them at a fixed seed; a nightly
@@ -65,9 +62,6 @@ release's heading.
 
 ### Changed
 
-- The in-memory user store finds a page's cursor by binary search instead of scanning to it: a
-  page near the end of 500,000 users went from 0.92 ms to 0.13 ms
-  ([O5, O6](docs/benchmarks.md#where-an-operations-time-goes)).
 - License: `MIT OR Apache-2.0` (was MIT), with `LICENSE-MIT` and `LICENSE-APACHE` in every crate
   and release archive.
 - Every CI tool is pinned in `ci/tools.txt`, read by CI, `make tools` and `scripts/lint.sh`;

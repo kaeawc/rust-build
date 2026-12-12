@@ -31,15 +31,19 @@ How CI is laid out, what a red main means and how to forward-fix it.
    scripts/ci/dispatch.sh ci test <sha>
    ```
 
-   `scripts/ci/dispatch.sh <workflow> <jobs> [ref]` runs any job of `ci`, `web` or `miri` alone,
+   `scripts/ci/dispatch.sh <workflow> <jobs> [ref]` runs any job of `ci`, `web`, `miri` or `hosts` alone,
    at any branch, tag or commit, without a push. It sends a `repository_dispatch` event, which
    needs only Contents write (what a cloud agent session has); the same inputs (`jobs`, `ref`) are
    on each workflow's "Run workflow" button for `workflow_dispatch`. Dispatched runs get their own
    concurrency group, so they never delay or displace main's run, and they don't save caches.
 3. Fix forward on a branch; its PR runs the same job.
 
-Job ids: `ci`: `fmt`, `scripts`, `lint`, `features`, `deny`, `test`, `coverage`, `build`. `web`: `web`, `e2e`.
-`miri`: `miri`. Several at once: `fmt,lint`; everything: `all`.
+Job ids: `ci`: `fmt`, `scripts`, `lint`, `features`, `deny`, `semver`, `test`, `integration`,
+`coverage`, `build`. `web`: `web`, `e2e`. `miri`: `miri`. `hosts`: `macos`, `windows`. Several at
+once: `fmt,lint`; everything: `all`.
+
+The `Hosts` workflow runs the tests on macOS and Windows (CI runs them on Linux and only lints the
+other hosts' `cfg` arms). It isn't part of the `ci` check: a host-only failure is fixed forward.
 
 ## Caches
 
@@ -53,6 +57,12 @@ Every tool CI installs is pinned in `ci/tools.txt`; `scripts/ci/tools.sh` turns 
 `taiki-e/install-action` and `cargo binstall` arguments, so CI, `make tools` and
 `scripts/lint.sh` run the same versions. A tool missing from the file fails the step instead of
 installing the latest. Bump by editing the line.
+
+System packages go through `scripts/ci/apt-install.sh <package>...`, never a bare
+`apt-get install`: no recommends, no fsync per file, no man-db index rebuild, and a timing line
+in the log. On simee the same flags took apt steps from 40–48 s to 7–14 s per job (kaeawc/simee#2647,
+a shared CI runner). A large tool with a deep dependency tree is better as a pinned static download
+with a SHA-256 check, its version in `ci/tools.txt`.
 
 ## Non-Rust lint
 
