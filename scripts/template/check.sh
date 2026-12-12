@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# Prove the template renames cleanly: clone HEAD into a throwaway directory, run init.py with a
+# crate prefix and a binary name that differ, then require that nothing still names the template,
+# that a second run changes nothing, and that the renamed workspace builds, passes its tests and
+# its dependency policy. CI's Template workflow runs this; locally it checks HEAD, not the
+# working tree.
+#
+#   scripts/template/check.sh [--no-test]     --no-test: rename and leftover checks only
+set -euo pipefail
+
+run_tests=1
+[[ "${1:-}" == "--no-test" ]] && run_tests=0
+
+root=$(git rev-parse --show-toplevel)
+dir=$(mktemp -d "${TMPDIR:-/tmp}/template-check.XXXXXX")
+trap 'rm -rf "$dir"' EXIT
+# An archive of HEAD in a fresh repository: works from a shallow CI checkout or a worktree, and
+# the commits below never touch this repository.
+mkdir "$dir/acme"
+git -C "$root" archive HEAD | tar -x -C "$dir/acme"
+cd "$dir/acme"
+commit() { git add -A && git -c user.name=template-check -c user.email=template-check@example.invalid commit -qm "$1"; }
+git init -q && commit template
+
+init() { python3 scripts/template/init.py --name acme --bin ac --repo example/acme-tools --strict; }
+
+echo "== init"
+init
+commit init
+
+echo "== init again (must change nothing)"
+again=$(init)
+echo "$again"
+grep -q '^init: 0 files edited, 0 paths moved$' <<<"$again" || { echo "check: a second init changed the tree" >&2; exit 1; }
+
+[[ -d apps/ac && -d crates/acme-core && ! -e apps/rb ]] || { echo "check: paths were not renamed" >&2; exit 1; }
+((run_tests)) || exit 0
+
+echo "== build and test"
+cargo check --locked --all-targets --all-features
+cargo nextest run --locked --all-features
+cargo deny --locked check

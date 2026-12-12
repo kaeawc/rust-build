@@ -8,6 +8,9 @@ edit → check → test loop, locally and in CI. After a one-line edit, `cargo c
 ([B3](docs/benchmarks.md#build-loop)) on a 4-vCPU cloud VM. Every number in this README comes
 from a dated row in [docs/benchmarks.md](docs/benchmarks.md).
 
+It is also a template: [docs/template.md](docs/template.md) renames it to your project in one
+command (`scripts/template/init.py`) and lists the settings, secrets and parts to delete.
+
 ## Layout
 
 | Path | What |
