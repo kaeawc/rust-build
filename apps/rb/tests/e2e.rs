@@ -1084,12 +1084,31 @@ fn version_decides_release_skip_or_dry_run() {
     let (code, _, _) = version(&[("EVENT", "push"), ("REF_TYPE", "tag"), ("REF_NAME", "vnext")]);
     assert_eq!(code, Some(1));
 
-    // Dispatch and PRs are dry runs, labelled as dev builds.
-    for event in ["workflow_dispatch", "pull_request"] {
-        let (_, out, _) = version(&[("EVENT", event), ("REF_TYPE", "branch"), ("REF_NAME", "x")]);
-        assert_eq!(mode(&out), "dry-run");
-        assert!(out.lines().any(|l| l.starts_with("label=0.9.0-dev.")), "{out}");
-    }
+    // Dispatch is a dry run, labelled as a dev build.
+    let (_, out, _) = version(&[("EVENT", "workflow_dispatch"), ("REF_TYPE", "branch"), ("REF_NAME", "x")]);
+    assert_eq!(mode(&out), "dry-run");
+    assert!(out.lines().any(|l| l.starts_with("label=0.9.0-dev.")), "{out}");
+
+    // PRs: the release PR and PRs that edit the release build are dry runs; a PR that only
+    // touched Cargo.toml (a dependency bump) skips.
+    let base = git(&dir, &["rev-parse", "HEAD"]);
+    let pr = |head_ref: &str, base: &str| version(&[("EVENT", "pull_request"), ("HEAD_REF", head_ref), ("BASE", base)]);
+    let toml = std::fs::read_to_string(dir.join("Cargo.toml")).expect("read Cargo.toml");
+    write(&dir.join("Cargo.toml"), &format!("{toml}\n# a dependency bump\n"));
+    git(&dir, &["commit", "-qam", "bump a dependency"]);
+    let (code, out, err) = pr("dependabot/cargo/x", &base);
+    assert_eq!((code, mode(&out)), (Some(0), "skip"), "{out}{err}");
+    let (_, out, _) = pr("release/v0.9.1", &base);
+    assert_eq!(mode(&out), "dry-run", "the release PR builds everything before it merges");
+    assert!(out.lines().any(|l| l == "publish=false"), "{out}");
+    let (_, out, _) = pr("dependabot/cargo/x", "");
+    assert_eq!(mode(&out), "dry-run", "unknown changed files run the build");
+    std::fs::create_dir_all(dir.join("scripts/release")).expect("mkdir");
+    write(&dir.join("scripts/release/new.sh"), "true\n");
+    git(&dir, &["add", "-A"]);
+    git(&dir, &["commit", "-qm", "edit the release build"]);
+    let (_, out, _) = pr("feature", &base);
+    assert_eq!(mode(&out), "dry-run", "{out}");
 
     // A prerelease version, and a desktop version that drifted.
     release_script(&dir, "set-version.sh", &["1.0.0-rc.1"], &[]);
@@ -1159,8 +1178,10 @@ fn release_opens_a_pr_from_a_release_branch_and_never_tags() {
     assert!(calls.contains("cargo update --workspace --offline\n"), "{calls}");
     assert!(
         calls.contains("gh pr create --base main --head release/v0.2.0 --title Release v0.2.0 --body-file ")
-            && calls.ends_with("### Fixed\n\n- the thing\n"),
-        "the PR body is the changelog section: {calls}"
+            && calls.ends_with(
+                "### Fixed\n\n- the thing\n\n---\n\nMerge once the Release workflow's dry run on this PR passes: merging publishes v0.2.0.\n"
+            ),
+        "the PR body is the changelog section and when to merge: {calls}"
     );
 
     // Again: the branch is already on origin.
