@@ -57,6 +57,6 @@ fi
 
 # Last, since it changes the tree: strip.py knows the renamed paths (strip-check.sh tests it fully).
 echo "== strip.py on the renamed tree"
-all=$(python3 scripts/template/strip.py --list | grep -v '^[[:space:]]' | paste -sd, -)
+all=$(python3 scripts/template/strip.py --list | grep -v '^[[:space:]]' | cut -d' ' -f1 | paste -sd, -)
 python3 scripts/template/strip.py --drop "$all" --no-cargo
 python3 scripts/template/strip.py --drop "$all" --no-cargo --check

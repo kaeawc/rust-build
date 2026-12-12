@@ -69,8 +69,9 @@ marked where it lives:
   inside a Markdown table row's last cell.
 - **Edits**: exact text replaced in one file, for prose and code blocks where a marker would
   show (an intro sentence, a README command). Each must apply to the template however the
-  components before it were stripped; `strip-check.sh --no-test` strips them one at a time in both
-  orders to prove it.
+  components before it were stripped; `strip-check.sh` strips them one at a time in both orders
+  to prove it. An edit with `after=` is an alternative wording, there only once the components it
+  names are gone; every other edit must match on its own (`strip_test.py` checks both).
 - **Leftovers**: patterns that mean a file still refers to the component. `--check` fails on any
   match outside the history above.
 

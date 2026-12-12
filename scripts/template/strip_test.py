@@ -148,6 +148,26 @@ class Repository(unittest.TestCase):
             for e in comp.edits:
                 self.assertTrue(exists(e.path) or strip.under(e.path, gone), f"{name}: edit of {e.path}")
 
+    def test_every_edit_matches_alone_or_after_the_components_it_names(self):
+        # An edit whose text was reworded would otherwise be skipped silently.
+        for name, comp in strip.COMPONENTS.items():
+            if not os.path.lexists(os.path.join(ROOT, comp.paths[0])):
+                continue
+            missed = [e for c, e in strip.plan(ROOT, [name], strip.COMPONENTS).unmatched if not e.after]
+            self.assertEqual(missed, [], name)
+            for e in comp.edits:
+                if e.after:
+                    p = strip.plan(ROOT, [*e.after, name], strip.COMPONENTS)
+                    self.assertNotIn((name, e), p.unmatched, f"{name} after {e.after}")
+
+
+class MarkerSyntax(unittest.TestCase):
+    def test_begin_and_end_are_words_of_their_own(self):
+        self.assertEqual(strip.MARKER.findall("# strip:web end-to-end tests"), [("web", "")])
+        self.assertEqual(strip.MARKER.findall("x # strip:web end."), [("web", "")])
+        self.assertEqual(strip.MARKER.findall("<!-- strip:web end -->"), [("web", "end")])
+        self.assertEqual(strip.MARKER.findall("# strip:web begin"), [("web", "begin")])
+
 
 if __name__ == "__main__":
     unittest.main()

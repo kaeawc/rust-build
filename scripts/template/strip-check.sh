@@ -85,14 +85,13 @@ for comps in "${presets[@]}"; do
   )
 done
 
-if ! $test; then
-  all=$(python3 scripts/template/strip.py --list | grep -E '^[a-z]' | cut -d' ' -f1)
-  for order in forward reverse; do
-    if [[ $order == reverse ]]; then all=$(sort -r <<<"$all"); fi
-    echo "== strip one at a time, $order: $(tr '\n' ' ' <<<"$all")"
-    dir=$(copy)
-    for comp in $all; do strip_twice "$dir" "$comp" >/dev/null; done
-    python3 "$dir/scripts/template/strip.py" --drop "$(paste -sd, <<<"$all")" --check
-  done
-fi
+# Edits still apply when earlier components were stripped first (no build: the presets cover that).
+all=$(python3 scripts/template/strip.py --list | grep -E '^[a-z]' | cut -d' ' -f1)
+for order in forward reverse; do
+  if [[ $order == reverse ]]; then all=$(sort -r <<<"$all"); fi
+  echo "== strip one at a time, $order: $(tr '\n' ' ' <<<"$all")"
+  dir=$(copy)
+  for comp in $all; do strip_twice "$dir" "$comp" >/dev/null; done
+  python3 "$dir/scripts/template/strip.py" --drop "$(paste -sd, <<<"$all")" --check
+done
 echo "strip-check: ok"

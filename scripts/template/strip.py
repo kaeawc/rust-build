@@ -42,6 +42,9 @@ class Edit:
     new: str = ""
     # Replace every occurrence; otherwise `old` must occur exactly once.
     every: bool = False
+    # An alternative wording, there only once these components were stripped first. Every other
+    # edit must match on its own (strip_test.py checks both).
+    after: tuple = ()
 
 
 @dataclasses.dataclass(frozen=True)
@@ -116,8 +119,9 @@ COMPONENTS = {
             ),
             line("AGENTS.md", "cd desktop && cargo test     # Rune headless view tests"),
             line("AGENTS.md", "- `desktop/` — Rune app: `backend.rs` (network on a shared tokio runtime), `view.rs`, `main.rs` (state, actions, poll, tests)."),
-            Edit("README.md", ", and a\n[Rune](https://github.com/anomalyco/rune) desktop app.", "."),
-            Edit("README.md", "TLS everywhere, HTTP/2.", "TLS everywhere and HTTP/2."),
+            Edit("README.md", ", a TLS tunnel, and a\n[Rune](https://github.com/anomalyco/rune) desktop app.", " and a TLS tunnel."),
+            Edit("README.md", ", and a\n[Rune](https://github.com/anomalyco/rune) desktop app.", ".", after=("tunnel",)),
+            Edit("README.md", "TLS everywhere, HTTP/2.", "TLS everywhere and HTTP/2.", after=("tunnel",)),
             line("README.md", "cd desktop && cargo run                                   # desktop app (starts an embedded server)"),
             line("README.md", "cd desktop && cargo run -- --snap panel.png --scene demo  # render it headless"),
             Edit("README.md", "(t: tests, c: clippy, d: desktop)", "(t: tests, c: clippy)"),
@@ -214,7 +218,8 @@ COMPONENTS = {
             Edit("crates/rb-tls/README.md", "for servers, clients and tunnels;", "for servers and clients;"),
             Edit("crates/rb-tls/src/lib.rs", "; empty for raw tunnels).", "; empty for none)."),
             Edit("README.md", ", a TLS tunnel", ""),
-            Edit("README.md", "TLS everywhere, HTTP/2.", "TLS everywhere and HTTP/2."),
+            Edit("README.md", "HTTP/2 and a TLS tunnel.", "HTTP/2.", after=("desktop",)),
+            Edit("README.md", "TLS everywhere, HTTP/2.", "TLS everywhere and HTTP/2.", after=("desktop",)),
             Edit("README.md", "`loadgen`, `tunnel server|client`, `cert`", "`loadgen`, `cert`"),
             line("README.md", "cargo run -p rb -- tunnel server --listen :9443 --upstream 127.0.0.1:8080 --cert certs/cert.pem --key certs/key.pem"),
             line("README.md", "cargo run -p rb -- tunnel client --listen 127.0.0.1:9000 --remote 127.0.0.1:9443 --ca certs/cert.pem"),
@@ -331,11 +336,12 @@ SKIP_PREFIXES = (
 )
 # Scanned all the same: describes the current tree, not its history.
 NOT_SKIPPED = {"changelog.d/README.md"}
-SKIP_DIRS = {".git", "target", "node_modules"}
+SKIP_DIRS = {".git", ".claude", "target", "node_modules"}
 # Lockfiles are regenerated, not edited.
 SKIP_SUFFIXES = (".lock",)
 
-MARKER = re.compile(r"strip:([a-z][a-z0-9-]*)(?:\s+(begin|end)\b)?")
+# `begin`/`end` only as a word of its own: `# strip:web end-to-end tests` is a line marker.
+MARKER = re.compile(r"strip:([a-z][a-z0-9-]*)(?:\s+(begin|end)(?=\s|$))?")
 
 
 class StripError(Exception):
@@ -400,16 +406,32 @@ def strip_markers(text, dropped, known, where):
     return "".join(out)
 
 
-def text_files(root):
-    """Repository-relative paths of the files markers and leftovers are looked for in."""
+def all_files(root):
+    """In a git checkout, its tracked and untracked-but-not-ignored files: never build output,
+    nested worktrees or anything else .gitignore names. Elsewhere (an exported copy), every file."""
+    if os.path.isdir(os.path.join(root, ".git")) or os.path.isfile(os.path.join(root, ".git")):
+        out = subprocess.run(
+            ["git", "-C", root, "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+            capture_output=True,
+            check=True,
+        ).stdout.decode()
+        for rel in sorted(set(filter(None, out.split("\0")))):
+            if rel.split("/", 1)[0] not in SKIP_DIRS and os.path.isfile(os.path.join(root, rel)):
+                yield rel
+        return
     for dirpath, dirnames, filenames in os.walk(root):
         dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS)
         for name in sorted(filenames):
-            rel = os.path.relpath(os.path.join(dirpath, name), root).replace(os.sep, "/")
-            skipped = rel in SKIP_FILES or rel.startswith(SKIP_PREFIXES) or rel.endswith(SKIP_SUFFIXES)
-            if skipped and rel not in NOT_SKIPPED:
-                continue
-            yield rel
+            yield os.path.relpath(os.path.join(dirpath, name), root).replace(os.sep, "/")
+
+
+def text_files(root):
+    """Repository-relative paths of the files markers and leftovers are looked for in."""
+    for rel in all_files(root):
+        skipped = rel in SKIP_FILES or rel.startswith(SKIP_PREFIXES) or rel.endswith(SKIP_SUFFIXES)
+        if skipped and rel not in NOT_SKIPPED:
+            continue
+        yield rel
 
 
 def read_text(root, rel):
@@ -428,6 +450,8 @@ def under(rel, paths):
 class Plan:
     deletes: list
     rewrites: dict  # rel -> new text
+    # (component, Edit) whose `old` was not there.
+    unmatched: list = dataclasses.field(default_factory=list)
 
 
 def plan(root, dropped, table):
@@ -436,6 +460,7 @@ def plan(root, dropped, table):
     # A path inside another deleted one goes with it.
     deletes = sorted(p for p in existing if not any(p.startswith(q + "/") for q in existing))
     rewrites = {}
+    unmatched = []
     for rel in text_files(root):
         if under(rel, paths):
             continue
@@ -453,11 +478,12 @@ def plan(root, dropped, table):
             if text is None:
                 text = read_text(root, e.path)
             if text is None or e.old not in text:
+                unmatched.append((c, e))
                 continue
             if text.count(e.old) != 1 and not e.every:
                 raise StripError(f"{e.path}: edit of {c} matches {text.count(e.old)} places: {e.old!r}")
             rewrites[e.path] = text.replace(e.old, e.new)
-    return Plan(deletes, rewrites)
+    return Plan(deletes, rewrites, unmatched)
 
 
 def apply(root, p):
