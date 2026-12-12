@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Table test for changes.sh: each row is one expected output line (key=value), then the changed
-# paths. The formal-check rows read the checkout: rb-core's quota.rs has loom tests, rb-tunnel has
-# Kani harnesses.
+# paths. The formal-check rows read the checkout: rb-core's quota.rs has loom tests.
+# rb-tunnel has Kani harnesses. strip:tunnel
 set -euo pipefail
 here=$(dirname "$0")
 fail=0
@@ -43,8 +43,8 @@ check tla=false docs/ci.md crates/rb-jobs/src/mem.rs
 check loom=true crates/rb-core/src/quota.rs
 check loom=true Cargo.lock
 check loom=false crates/rb-core/src/retry.rs docs/verification/JobLease.tla
-check kani=rb-tunnel crates/rb-tunnel/src/target.rs crates/rb-tunnel/src/allow.rs crates/rb-core/src/quota.rs
-check kani= crates/rb-core/src/retry.rs crates/rb-tunnel/Cargo.toml scripts/verify.sh
+check kani=rb-tunnel crates/rb-tunnel/src/target.rs crates/rb-tunnel/src/allow.rs crates/rb-core/src/quota.rs # strip:tunnel
+check kani= crates/rb-core/src/retry.rs crates/rb-tunnel/Cargo.toml scripts/verify.sh # strip:tunnel
 check kani=
 [[ $fail == 0 ]] && echo "changes.sh: ok"
 exit $fail
