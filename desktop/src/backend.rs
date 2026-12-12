@@ -85,10 +85,9 @@ pub fn fetch(base: &str) -> Fetched {
             Err(e) => Health::Down(e.to_string()),
         };
         let traffic = match health {
-            Health::Up { .. } => client
-                .post_json::<_, Vec<TrafficRow>>(&format!("{base}/api/call/admin.traffic"), &serde_json::json!({}))
-                .await
-                .ok(),
+            Health::Up { .. } => {
+                client.post_json::<_, Vec<TrafficRow>>(&format!("{base}/api/call/admin.traffic"), &serde_json::json!({})).await.ok()
+            }
             _ => None,
         };
         Fetched { health, traffic }
