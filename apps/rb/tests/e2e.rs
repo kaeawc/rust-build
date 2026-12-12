@@ -192,15 +192,16 @@ async fn capability_table_is_listed_and_callable_over_http() {
 #[test]
 fn mcp_serves_the_capability_table_over_stdio() {
     use std::io::Write as _;
-    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_rb"))
-        .args(["mcp", "--log", "debug"])
-        .env_remove("DATABASE_URL")
-        .env_remove("VALKEY_URL")
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .expect("spawn rb mcp");
+    let mut child = rb_testkit::spawn_group(
+        std::process::Command::new(env!("CARGO_BIN_EXE_rb"))
+            .args(["mcp", "--log", "debug"])
+            .env_remove("DATABASE_URL")
+            .env_remove("VALKEY_URL")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped()),
+    )
+    .expect("spawn rb mcp");
     let input = [
         r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"e2e","version":"0"}}}"#,
         r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
@@ -208,7 +209,7 @@ fn mcp_serves_the_capability_table_over_stdio() {
         r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"users.create","arguments":{"name":"Hedy"}}}"#,
         r#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"users.list","arguments":{"pageSize":100}}}"#,
     ];
-    child.stdin.take().expect("stdin").write_all(format!("{}\n", input.join("\n")).as_bytes()).expect("write");
+    child.child().stdin.take().expect("stdin").write_all(format!("{}\n", input.join("\n")).as_bytes()).expect("write");
     let out = child.wait_with_output().expect("rb mcp exits at EOF");
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
 
@@ -358,16 +359,17 @@ fn walk_mcp(listed: &[&str], calls: &[(String, Call)]) -> Vec<Result<Value, (Str
         );
     }
     let input: String = lines.iter().map(|l| format!("{l}\n")).collect();
-    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_rb"))
-        .arg("mcp")
-        .env_remove("DATABASE_URL")
-        .env_remove("VALKEY_URL")
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .expect("spawn rb mcp");
-    child.stdin.take().expect("stdin").write_all(input.as_bytes()).expect("write");
+    let mut child = rb_testkit::spawn_group(
+        std::process::Command::new(env!("CARGO_BIN_EXE_rb"))
+            .arg("mcp")
+            .env_remove("DATABASE_URL")
+            .env_remove("VALKEY_URL")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped()),
+    )
+    .expect("spawn rb mcp");
+    child.child().stdin.take().expect("stdin").write_all(input.as_bytes()).expect("write");
     let out = child.wait_with_output().expect("rb mcp exits at EOF");
     assert!(out.status.success(), "rb mcp: {}", String::from_utf8_lossy(&out.stderr));
     let replies: Vec<Value> = String::from_utf8_lossy(&out.stdout).lines().filter_map(|l| serde_json::from_str(l).ok()).collect();
@@ -1273,6 +1275,42 @@ fn rust_sources(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
     }
 }
 
+/// One version per tool (ci/tools.txt): the web workflows' `BUN_VERSION` is the pinned bun, and
+/// every tarball `scripts/cloud-env-setup.sh` downloads at the pinned version has a SHA-256 in
+/// ci/tools.sha256, so bumping a version without its hash fails here, not on someone's new VM.
+#[test]
+fn tool_pins_agree_across_ci_and_the_setup_script() {
+    let tools = repo_file("ci/tools.txt");
+    let version = |tool: &str| {
+        tools
+            .lines()
+            .filter(|l| !l.starts_with('#'))
+            .find_map(|l| {
+                let mut f = l.split_whitespace();
+                (f.next() == Some(tool)).then(|| f.next().expect("a version").to_string())
+            })
+            .unwrap_or_else(|| panic!("ci/tools.txt: no {tool}"))
+    };
+    let bun = version("bun");
+    for wf in ["web.yml", "audit.yml", "release.yml"] {
+        let text = repo_file(&format!(".github/workflows/{wf}"));
+        let pinned: Vec<&str> = text.lines().filter_map(|l| l.trim().strip_prefix("BUN_VERSION:")).map(str::trim).collect();
+        assert_eq!(pinned, [bun.as_str()], "{wf}: BUN_VERSION vs ci/tools.txt");
+    }
+    let sums = repo_file("ci/tools.sha256");
+    let names: Vec<&str> = sums.lines().filter_map(|l| l.split_whitespace().nth(1)).collect();
+    let (binstall, shellcheck) = (version("cargo-binstall"), version("shellcheck"));
+    for (arch, bun_arch) in [("x86_64", "x64"), ("aarch64", "aarch64")] {
+        for want in [
+            format!("cargo-binstall-{binstall}-{arch}-unknown-linux-musl.tgz"),
+            format!("shellcheck-v{shellcheck}.linux.{arch}.tar.xz"),
+            format!("bun-{bun}-linux-{bun_arch}.zip"),
+        ] {
+            assert!(names.contains(&want.as_str()), "ci/tools.sha256 has no {want}: add its SHA-256");
+        }
+    }
+}
+
 /// MSRV policy (docs/development.md#msrv): `rust-version` is the pinned toolchain's minor version,
 /// and clippy's `msrv` says the same, so a toolchain bump moves all three together.
 #[test]
@@ -1306,6 +1344,66 @@ fn no_compile_time_manifest_dir_outside_build_scripts() {
         })
         .collect();
     assert!(hits.is_empty(), "read CARGO_MANIFEST_DIR at run time (std::env::var_os), not with env!: {hits:?}");
+}
+
+/// Lines in `source` (at `depth` directories below its crate root) whose `include_str!` or
+/// `include_bytes!` path climbs out of the crate. `cargo package` leaves such files out, so the
+/// crate can't be published (README "Releases → crates.io").
+fn includes_outside_crate(source: &str, depth: usize) -> Vec<usize> {
+    let mut hits = Vec::new();
+    for (i, line) in source.lines().enumerate() {
+        for mac in ["include_str!(", "include_bytes!("] {
+            let Some(path) = line.split(mac).nth(1).and_then(|r| r.split('"').nth(1)) else { continue };
+            let mut level = depth;
+            for part in path.split('/') {
+                match part {
+                    ".." => {
+                        let Some(up) = level.checked_sub(1) else {
+                            hits.push(i + 1);
+                            break;
+                        };
+                        level = up;
+                    }
+                    "" | "." => {}
+                    _ => level += 1,
+                }
+            }
+        }
+    }
+    hits
+}
+
+#[test]
+fn no_crate_embeds_files_from_outside_its_directory() {
+    let root = repo_root();
+    let mut hits = Vec::new();
+    let mut crates = 0;
+    for group in ["apps", "crates"] {
+        for entry in std::fs::read_dir(root.join(group)).expect("read crate dir").flatten() {
+            let krate = entry.path();
+            if !krate.join("Cargo.toml").is_file() {
+                continue;
+            }
+            crates += 1;
+            let mut files = Vec::new();
+            rust_sources(&krate.join("src"), &mut files);
+            for f in files {
+                let depth = f.parent().and_then(|p| p.strip_prefix(&krate).ok()).map_or(0, |p| p.components().count());
+                let src = std::fs::read_to_string(&f).unwrap_or_default();
+                hits.extend(includes_outside_crate(&src, depth).into_iter().map(|n| format!("{}:{n}", f.display())));
+            }
+        }
+    }
+    assert!(crates > 5, "found only {crates} crates");
+    assert!(hits.is_empty(), "embed files from inside the crate so it packages for crates.io: {hits:?}");
+}
+
+#[test]
+fn include_outside_crate_is_found() {
+    let src = "let a = include_str!(\"../sql/x.sql\");\nlet b = include_bytes!(concat!(\"../../../sql/\", $f));\n";
+    assert_eq!(includes_outside_crate(src, 1), vec![2]);
+    assert_eq!(includes_outside_crate(src, 0), vec![1, 2]);
+    assert_eq!(includes_outside_crate("include_str!(concat!(\"../migrations/\", $file))", 1), Vec::<usize>::new());
 }
 
 #[test]
@@ -1490,19 +1588,26 @@ fn script(name: &str) -> std::path::PathBuf {
 /// except `metadata`. Returns (success, stdout, recorded cargo calls).
 #[cfg(unix)]
 fn publish_sh(ws: &std::path::Path, index: &std::path::Path, cmd: &str) -> (bool, String, String) {
+    release_sh_with_fake_cargo("publish.sh", ws, index, &[cmd])
+}
+
+/// Runs the release script `name` with `args`, as `publish_sh` does.
+#[cfg(unix)]
+fn release_sh_with_fake_cargo(name: &str, ws: &std::path::Path, index: &std::path::Path, args: &[&str]) -> (bool, String, String) {
     let calls = ws.join("calls");
     let _ = std::fs::remove_file(&calls);
     let fake = ws.join("fake-cargo");
     write(&fake, &format!("#!/bin/sh\nif [ \"$1\" = metadata ]; then exec cargo \"$@\"; fi\necho \"$*\" >> '{}'\n", calls.display()));
     std::fs::set_permissions(&fake, std::os::unix::fs::PermissionsExt::from_mode(0o755)).expect("chmod fake cargo");
     let out = std::process::Command::new("bash")
-        .arg(script("publish.sh"))
-        .arg(cmd)
+        .arg(script(name))
+        .args(args)
         .current_dir(ws)
         .env("CARGO", &fake)
         .env("CRATES_INDEX", index)
+        .env("GITHUB_REPOSITORY", "owner/repo")
         .output()
-        .expect("run publish.sh");
+        .expect("run a release script");
     let recorded = std::fs::read_to_string(&calls).unwrap_or_default();
     (out.status.success(), String::from_utf8_lossy(&out.stdout).into_owned(), recorded)
 }
@@ -1549,6 +1654,9 @@ fn publish_skips_crates_on_the_index_and_a_rerun_publishes_nothing() {
     let (ok, _, calls) = publish_sh(&ws, &index, "semver");
     assert!(ok);
     assert_eq!(calls, "semver-checks check-release -p abc\n", "beta has no earlier release to compare with");
+    let (ok, out, _) = publish_sh(&ws, &index, "unpublished");
+    assert!(ok);
+    assert_eq!(out, "beta\n", "only beta has no version at all: trusted publishing can't create it");
     let (ok, _, calls) = publish_sh(&ws, &index, "publish");
     assert!(ok);
     assert_eq!(calls, "publish --locked -p abc -p beta\n");
@@ -1589,6 +1697,75 @@ fn publish_api_checks_released_crates_as_a_minor_release_until_bumped() {
     );
 }
 
+/// Runs preflight.sh at `level` in `ws`, with a gh stand-in that answers 404 for the environments
+/// in `missing` and 200 for the rest. Returns (success, stdout).
+#[cfg(unix)]
+fn preflight_sh(ws: &std::path::Path, index: &std::path::Path, level: &str, missing: &[&str]) -> (bool, String) {
+    let bin = ws.join("bin");
+    let mut gh = String::from("#!/bin/sh\ncase \"$2\" in\n");
+    for env in missing {
+        gh.push_str(&format!("  */environments/{env}) echo 'gh: Not Found (HTTP 404)' >&2; exit 1 ;;\n"));
+    }
+    gh.push_str("esac\nexit 0\n");
+    write(&bin.join("gh"), &gh);
+    std::fs::set_permissions(bin.join("gh"), std::os::unix::fs::PermissionsExt::from_mode(0o755)).expect("chmod fake gh");
+    let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default());
+    let out = std::process::Command::new("bash")
+        .arg(script("preflight.sh"))
+        .arg(level)
+        .current_dir(ws)
+        .env("PATH", path)
+        .env("CRATES_INDEX", index)
+        .env("GITHUB_REPOSITORY", "owner/repo")
+        .output()
+        .expect("run preflight.sh");
+    (out.status.success(), String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+#[test]
+#[cfg(unix)]
+fn release_preflight_fails_on_unpublished_crates_and_warns_on_missing_environments() {
+    let ws = publish_workspace("preflight");
+    let index = ws.join("index");
+    write(&index.join("2/ab"), &index_line("ab", "0.2.0"));
+    write(&index.join("3/a/abc"), &index_line("abc", "0.1.0"));
+
+    let (ok, out) = preflight_sh(&ws, &index, "error", &["crates-io"]);
+    assert!(!ok, "a release fails in its first job:\n{out}");
+    assert!(out.contains("::error::crates never published: beta "), "{out}");
+    assert!(out.contains("::warning::environment 'crates-io' is missing"), "a missing environment only warns: {out}");
+    assert!(!out.contains("'release' is missing"), "{out}");
+
+    let (ok, out) = preflight_sh(&ws, &index, "warning", &["crates-io"]);
+    assert!(ok, "a dry run only warns:\n{out}");
+    assert!(out.contains("::warning::crates never published: beta "), "{out}");
+
+    write(&index.join("be/ta/beta"), &index_line("beta", "0.1.0"));
+    let (ok, out) = preflight_sh(&ws, &index, "error", &[]);
+    assert!(ok, "{out}");
+    assert!(out.starts_with("release setup: ok (release crates-io;"), "{out}");
+
+    let (ok, out) = preflight_sh(&ws, &index, "Error", &[]);
+    assert!(!ok && out.is_empty(), "an unknown level is a usage error, not a silent pass: {out}");
+}
+
+#[test]
+#[cfg(unix)]
+fn first_publish_publishes_only_crates_the_index_has_never_seen() {
+    let ws = publish_workspace("first-publish");
+    let index = ws.join("index");
+    // `ab` is up to date and `abc` has an older release: neither is new, so neither goes up with
+    // the personal token (abc 0.2.0 waits for the release). `beta` was never published.
+    write(&index.join("2/ab"), &index_line("ab", "0.2.0"));
+    write(&index.join("3/a/abc"), &index_line("abc", "0.1.0"));
+    let (ok, out, calls) = release_sh_with_fake_cargo("first-publish.sh", &ws, &index, &[]);
+    assert!(ok, "{out}");
+    assert_eq!(calls, "publish --locked -p beta\n");
+    assert!(out.contains("Never published (1): beta "), "{out}");
+    assert!(out.contains("https://crates.io/crates/beta/settings/new-trusted-publisher"), "{out}");
+    assert!(out.contains("Repository owner: owner   Repository name: repo"), "{out}");
+}
+
 #[test]
 #[cfg(unix)]
 fn publish_is_a_no_op_when_no_crate_opts_in() {
@@ -1596,7 +1773,7 @@ fn publish_is_a_no_op_when_no_crate_opts_in() {
     write(&ws.join("Cargo.toml"), "[package]\nname = \"solo\"\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n");
     write(&ws.join("src/lib.rs"), "");
     let index = ws.join("index");
-    for cmd in ["list", "pending", "package", "semver", "released", "api", "publish"] {
+    for cmd in ["list", "pending", "package", "semver", "released", "api", "publish", "unpublished"] {
         let (ok, _, calls) = publish_sh(&ws, &index, cmd);
         assert!(ok, "{cmd} failed with nothing publishable");
         assert!(calls.is_empty(), "{cmd} ran cargo with nothing publishable: {calls}");
@@ -1615,6 +1792,39 @@ fn publish_stops_when_the_index_cannot_be_read() {
         assert!(!ok, "{cmd} succeeded without the index");
         assert!(calls.is_empty(), "{cmd} ran cargo without the index: {calls}");
     }
+}
+
+// rb-web packages the release's copy of web/dist from its gitignored dist/, which cargo counts as
+// uncommitted. publish.sh checks the tree itself instead: a clean tree (ignored files aside) passes
+// --allow-dirty, and a modified or untracked file stops the run before cargo.
+#[test]
+#[cfg(unix)]
+fn publish_allows_ignored_files_but_stops_on_uncommitted_changes() {
+    let ws = publish_workspace("publish-dirty");
+    let index = ws.join("index");
+    write(&ws.join(".gitignore"), "/index/\n/calls\n/fake-cargo\n/target/\n/ab/dist/\n");
+    git(&ws, &["init", "-q"]);
+    git(&ws, &["add", "-A"]);
+    git(&ws, &["commit", "-qm", "init"]);
+    write(&ws.join("ab/dist/index.html"), "<!doctype html>");
+
+    for (cmd, expected) in [
+        ("package", "package --locked --allow-dirty -p ab -p abc -p beta\n"),
+        ("publish", "publish --locked --allow-dirty -p ab -p abc -p beta\n"),
+    ] {
+        let (ok, out, calls) = publish_sh(&ws, &index, cmd);
+        assert!(ok, "{cmd} failed on a clean tree: {out}");
+        assert_eq!(calls, expected, "an ignored file is not a change");
+    }
+
+    write(&ws.join("beta/src/lib.rs"), "pub fn edited() {}\n");
+    write(&ws.join("notes.txt"), "untracked");
+    for cmd in ["package", "publish"] {
+        let (ok, _, calls) = publish_sh(&ws, &index, cmd);
+        assert!(!ok, "{cmd} ran with uncommitted changes");
+        assert!(calls.is_empty(), "{cmd} ran cargo with uncommitted changes: {calls}");
+    }
+    let _ = std::fs::remove_dir_all(&ws);
 }
 
 #[test]
@@ -2105,4 +2315,39 @@ fn notes_cover_an_untagged_commit() {
     assert_eq!(code, Some(0), "{err}");
     assert!(out.starts_with("### Fixed\n\n- the thing\n\n## Changes since v0.1.0\n\n- fix the thing ("), "{out}");
     assert!(out.contains("https://github.com/o/r/releases/download/v0.2.0/"));
+}
+
+/// `scripts/leak-check.sh <cmd>` with its own temp dir, so the entries these checks plant never
+/// reach the real one and other tests' scratch dirs never count.
+#[cfg(target_os = "linux")]
+fn leak_check(tmp: &std::path::Path, script: &str) -> (Option<i32>, String) {
+    let out = std::process::Command::new(repo_root().join("scripts/leak-check.sh"))
+        .args(["sh", "-c", script])
+        .env("TMPDIR", tmp)
+        .env("LEAK_CHECK_DIRS", tmp)
+        .stdin(std::process::Stdio::null())
+        .output()
+        .expect("run leak-check.sh");
+    (out.status.code(), String::from_utf8_lossy(&out.stderr).into_owned())
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn leak_check_fails_a_run_that_leaves_a_dir_or_a_process() {
+    let tmp = scratch("leak-check");
+    let (code, err) = leak_check(&tmp, "mkdir \"$TMPDIR/rb-test-made-and-removed\"; rmdir \"$TMPDIR/rb-test-made-and-removed\"");
+    assert_eq!(code, Some(0), "{err}");
+
+    let (code, err) = leak_check(&tmp, "exit 7");
+    assert_eq!(code, Some(7), "the command's own failure wins: {err}");
+
+    let (code, err) = leak_check(&tmp, "mkdir \"$TMPDIR/rb-test-left-behind\" \"$TMPDIR/other\"");
+    assert_eq!(code, Some(3), "{err}");
+    assert!(err.contains("rb-test-left-behind") && !err.contains("other"), "only `rb-test-` entries count: {err}");
+
+    // The bug behind #69: a shell stopped by pid orphans its child, which let go of the output,
+    // so nextest's leak-timeout can't see it. The sweep lists the `sleep` and kills it.
+    let (code, err) = leak_check(&tmp, "sleep 600 >/dev/null 2>&1 & exit 0");
+    assert_eq!(code, Some(3), "{err}");
+    assert!(err.contains("sleep 600"), "{err}");
 }

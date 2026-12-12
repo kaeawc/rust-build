@@ -260,17 +260,14 @@ jobs:
           tool: ${{ steps.tools.outputs.list }}
       # Property and model tests (tear-pbt) run at a fixed seed here, so a PR's result is
       # reproducible; the nightly Properties workflow searches with random seeds.
+      # Under scripts/leak-check.sh: the run fails if it leaves an `rb-test-*` directory
+      # (rb_testkit::Scratch removes each on drop, panics included) or a process in its session
+      # (one a test orphaned, which nextest's leak-timeout can't see once it lets go of the output).
       - if: steps.changes.outputs.rust == 'true'
-        run: cargo nextest run --locked --cargo-profile ci --profile ci
+        run: scripts/leak-check.sh cargo nextest run --locked --cargo-profile ci --profile ci
         env:
           PBT_SEED: "20261212"
           PBT_FAILURE_DIR: none
-      # rb_testkit::Scratch removes every test's directory on drop, panics included.
-      - name: Tests left no scratch directories
-        if: steps.changes.outputs.rust == 'true'
-        run: |
-          left=$(find "${TMPDIR:-/tmp}" /tmp -maxdepth 1 -name 'rb-test-*' 2>/dev/null | sort -u)
-          if [ -n "$left" ]; then echo "::error::the tests left scratch directories behind"; echo "$left"; exit 1; fi
       # A test that passed only on retry: a warning on the PR and a line in the summary.
       - if: always() && steps.changes.outputs.rust == 'true'
         run: scripts/ci/flaky.sh
