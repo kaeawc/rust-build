@@ -186,6 +186,48 @@ async fn capability_table_is_listed_and_callable_over_http() {
     srv.shutdown().await;
 }
 
+/// `rb mcp` over real stdio: every table entry is a tool, a call goes through the table, and
+/// every stdout line is a JSON-RPC message (logs, even at `debug`, stay on stderr).
+#[test]
+fn mcp_serves_the_capability_table_over_stdio() {
+    use std::io::Write as _;
+    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_rb"))
+        .args(["mcp", "--log", "debug"])
+        .env_remove("DATABASE_URL")
+        .env_remove("VALKEY_URL")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("spawn rb mcp");
+    let input = [
+        r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"e2e","version":"0"}}}"#,
+        r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
+        r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#,
+        r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"users.create","arguments":{"name":"Hedy"}}}"#,
+        r#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"users.list","arguments":{"pageSize":100}}}"#,
+    ];
+    child.stdin.take().expect("stdin").write_all(format!("{}\n", input.join("\n")).as_bytes()).expect("write");
+    let out = child.wait_with_output().expect("rb mcp exits at EOF");
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+
+    let replies: Vec<Value> = String::from_utf8(out.stdout)
+        .expect("utf-8")
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap_or_else(|e| panic!("stdout line isn't JSON ({e}): {l}")))
+        .collect();
+    assert!(replies.iter().all(|r| r["jsonrpc"] == "2.0"), "{replies:?}");
+    let ids: Vec<&Value> = replies.iter().map(|r| &r["id"]).collect();
+    assert_eq!(ids, [1, 2, 3, 4], "the notification gets no reply");
+
+    let tools: Vec<&str> = replies[1]["result"]["tools"].as_array().expect("tools").iter().filter_map(|t| t["name"].as_str()).collect();
+    let table: Vec<&str> = rb_server::methods::METHODS.iter().map(|m| m.name).collect();
+    assert_eq!(tools, table);
+    assert_eq!(replies[2]["result"]["structuredContent"]["name"], "Hedy", "{}", replies[2]);
+    let listed = replies[3]["result"]["content"][0]["text"].as_str().expect("text");
+    assert!(listed.contains("\"Hedy\""), "the create and the list share the session's state: {listed}");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn tls_negotiates_h2_by_alpn_and_falls_back_to_h1() {
     let (server_tls, client_tls) = tls_pair();
