@@ -1027,6 +1027,7 @@ async fn test_database() -> Option<TestDb> {
 }
 
 #[cfg(not(feature = "postgres"))]
+#[expect(clippy::unused_async, reason = "the same signature as the `postgres` build's, which awaits")]
 async fn test_database() -> Option<TestDb> {
     if rb_db::testdb::url_from_env().is_some() {
         eprintln!("{} is set but feature `postgres` is off: running on the fakes", rb_db::testdb::ENV);
