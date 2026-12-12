@@ -10,7 +10,7 @@
 # step's output and a one-line `rerun:` command. Installed as the pre-push hook by
 # scripts/install-hooks.sh; skip it once with `git push --no-verify`.
 # Left to CI: coverage, Postgres/Valkey integration, per-feature builds, cross-target clippy, semver,
-# and the formal checks (docs/verification.md).
+# the formal checks (scripts/verify.sh) and the jobs of the other workflows.
 # Portable to macOS's bash 3.2: no associative arrays, no mapfile.
 set -euo pipefail
 
@@ -34,7 +34,7 @@ steps_of() { printf '%s\n' "$1" | sed 's/#.*//' | xargs; }
 ALL_STEPS="$(steps_of "$ALL_STEPS")"
 QUICK_STEPS="$(steps_of "$QUICK_STEPS")"
 
-# The exact command for a step: CI's, so passing here means passing there.
+# The command for a step: CI's. (CI also runs the tests under leak-check.sh with a fixed PBT_SEED.)
 step_cmd() {
   case "$1" in
     fmt) echo "cargo fmt --all --check" ;;

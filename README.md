@@ -243,9 +243,10 @@ It adds the ts-rs drift check when a DTO crate changed, and `make web-test` for 
 A change in `desktop/` runs that workspace's format check, clippy and tests.
 <!-- strip:desktop end -->
 `scripts/lint.sh` (workflows, shell, spelling) runs only with `--all`. Coverage, the Postgres/Valkey
-integration tests, per-feature builds, cross-target clippy, the semver check and the TLA+, loom and
-Kani checks are left to CI.
-`scripts/check.sh` is the simpler gate for a small VM: every step, in low-disk mode.
+integration tests, per-feature builds, cross-target clippy, the semver check, the formal
+checks (`scripts/verify.sh`) and the jobs of the other workflows are left to CI.
+`scripts/check.sh` is the simpler gate: fmt, clippy, deny and tests whatever changed, in low-disk
+mode on a small VM.
 
 What makes it fast, and why:
 
