@@ -54,7 +54,7 @@ impl UserStore for MemoryStore {
     fn list(&self, after: Option<i64>, limit: usize) -> BoxFut<'_, Result<Vec<User>, StoreError>> {
         let users = lock(&self.users);
         // Ids ascend (see the type), so this is the first user past the cursor: O(log n) where a
-        // scan from the start was O(position), 79% of a deep page's CPU at 500,000 users
+        // scan from the start was O(position), 80% of a deep page's CPU at 500,000 users
         // (docs/benchmarks.md O3, O5).
         let start = after.map_or(0, |a| users.partition_point(|u| u.id <= a));
         let out = users.get(start..).unwrap_or_default().iter().take(limit).cloned().collect();

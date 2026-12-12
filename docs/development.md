@@ -197,9 +197,10 @@ On a cloud VM, `/usr/bin/perf` refuses the kernel; the script then uses the vers
 ### What it found
 
 At 50,000 users, the store's share of a deep page was 26%
-([O3](benchmarks.md#where-an-operations-time-goes)). At 500,000 it was 79%, and the page took
-0.75 ms ([O5](benchmarks.md#where-an-operations-time-goes)). `MemoryStore::list` scanned from the
-first user to the cursor. Ids only ascend, so it now binary-searches for the cursor
+([O3](benchmarks.md#where-an-operations-time-goes)). At 500,000 it was 80%, and the page took
+0.92 ms ([O5](benchmarks.md#where-an-operations-time-goes)). `MemoryStore::list` scanned from the
+first user to the cursor. Ids only ascend, so it now binary-searches for the cursor:
+a deep page at 500,000 users now takes 0.127 ms, with the store at 3% of it
 ([O6, O7](benchmarks.md#where-an-operations-time-goes)). Everywhere else, the kernel's network
 syscalls take the largest share, 55–63%, because one request per round trip is mostly I/O. The
 routing and middleware stack (axum, tower-http's trace, request-id, timeout and compression

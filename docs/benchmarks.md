@@ -108,6 +108,26 @@ Throwaway prototypes in `tools/ci-spikes` (its own workspace, not built by CI): 
 | K6 | Share of tests a classifier selects, over main's 37 commits and 3 open PRs, median: crate graph only · crate graph, anything else outside a crate = everything · crate graph plus traced run-time reads | 3% · 95% · 82% | 40 changes (a replay, not a timing) | 2026-12-12 | `cloud-4b` | as K5, with every `<parent>..<commit>` of main and `<merge-base>..<head>` of PRs 97, 78, 84 |
 | K7 | Changes where the crate-graph-only classifier skips a test that reads a changed file at run time | 17 of 40 | 40 (a replay) | 2026-12-12 | `cloud-4b` | as K6 |
 
+## Where an operation's time goes
+
+`scripts/profile-op.sh` ([how it works](development.md#where-an-operations-time-goes)): one release
+`rb serve` with line tables, seeded with `-u` users; per operation, 200 timed calls over one
+keep-alive connection from a Python client (the client's time is included, the same for every
+operation), then 2 s of `perf record` on the server while the operation runs back to back. Shares
+are of on-CPU samples, by the first categorized frame from the leaf; the four largest are listed.
+Each row is 3 runs: the value is the median of the run medians (and p90s), the range is the run
+medians'.
+
+| Row | Measure | Value | Runs (range) | Date | Machine | Command |
+| --- | --- | --- | --- | --- | --- | --- |
+| O1 | `GET /healthz`, 50,000 users | median 0.106 ms, p90 0.130 ms; kernel 63% · hyper 13% · routing and middleware 12% · async runtime 9% | 3 × 200 calls (0.086–0.108 ms); load 0.5–1.1 | 2026-12-12 | `cloud-4b` | `scripts/profile-op.sh -u 50000 healthz users-page users-deep users-create`, 3 times |
+| O2 | `GET /api/users?pageSize=20` (first page, from the users cache), 50,000 users | median 0.100 ms, p90 0.139 ms; kernel 55% · routing and middleware 17% · hyper 14% · async runtime 6% | 3 × 200 calls (0.095–0.108 ms); load 0.5–1.1 | 2026-12-12 | `cloud-4b` | as O1 |
+| O3 | A page near the end of 50,000 users (a new cursor per call, so the cache misses), before the store change | median 0.194 ms, p90 0.256 ms; kernel 33% · store 26% · routing and middleware 12% · hyper 11% | 3 × 200 calls (0.154–0.213 ms); load 0.5–1.1 | 2026-12-12 | `cloud-4b` | as O1, with `crates/rb-server/src/store.rs` from `52a4d2d` (main before this change) |
+| O4 | `POST /api/users`, 50,000 users | median 0.109 ms, p90 0.143 ms; kernel 61% · routing and middleware 12% · async runtime 11% · hyper 10% | 3 × 200 calls (0.102–0.116 ms); load 0.5–1.1 | 2026-12-12 | `cloud-4b` | as O1 |
+| O5 | As O3, 500,000 users, before the store change | median 0.922 ms, p90 1.077 ms; store 80% · kernel 9% · routing and middleware 4% · async runtime 3% | 3 × 200 calls (0.709–0.951 ms); load 1.6–2.4 | 2026-12-12 | `cloud-4b` | `scripts/profile-op.sh -u 500000 users-deep`, 3 times, with `store.rs` as in O3 |
+| O6 | As O5, after: `MemoryStore::list` binary-searches for the cursor | median 0.127 ms, p90 0.156 ms; kernel 46% · routing and middleware 16% · hyper 13% · async runtime 6%; store 3% | 3 × 200 calls (0.103–0.128 ms); load 1.4–1.6 | 2026-12-12 | `cloud-4b` | `scripts/profile-op.sh -u 500000 users-deep`, 3 times |
+| O7 | As O3, after the store change | median 0.112 ms, p90 0.143 ms; kernel 50% · routing and middleware 15% · hyper 12% · async runtime 8%; store 2% | 3 × 200 calls (0.097–0.124 ms); load 1.3–1.6 | 2026-12-12 | `cloud-4b` | `scripts/profile-op.sh -u 50000 users-deep`, 3 times |
+
 ## Not yet measured
 
 Claims here have no number until a row above backs them.
