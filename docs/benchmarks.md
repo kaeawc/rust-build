@@ -41,6 +41,7 @@ What you wait for between saving a file and seeing the result.
 | S3 | Root `target/` after S2, then building every test (what `cargo t` adds) | 1.19 GB (470 MB `incremental/`) | 1 (a size, not a timing) | 2026-12-11 | `cloud-4` | as S2, then `cargo nextest run --no-run` |
 | S4 | Root `target/` after S3, then a release `rb` | 1.71 GB (609 MB `incremental/`) | 1 (a size, not a timing) | 2026-12-11 | `cloud-4` | as S3, then `cargo build --release -p rb` |
 | S5 | `desktop/target/` of the same worktree after `cargo check --all-targets` | 626 MB | 1 (a size, not a timing) | 2026-12-11 | `cloud-4` | in `<dir>/desktop`: `cargo check --all-targets && du -sb target` |
+| S6 | Root `target/` of a fresh clone after `scripts/check.sh` in low-disk mode (fmt, clippy, deny, every test built and run; 2 build jobs) | 629 MB (no `incremental/`) | 1 (a size, not a timing) | 2026-12-12 | `cloud-4` | `RB_LOW_DISK=1 RB_LOW_DISK_MEM_KB=4194304 scripts/check.sh && du -sb target` |
 
 ## Runtime
 

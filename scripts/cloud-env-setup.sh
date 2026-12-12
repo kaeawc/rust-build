@@ -12,6 +12,11 @@
 #   --no-warm  skip `cargo fetch`, `cargo check --all-targets` and `cargo nextest run --no-run`
 #   --desktop  also install the desktop app's system libraries (Rune on Linux) strip:desktop
 #
+# On a small VM (scripts/low-disk.sh: RB_LOW_DISK=1, or under 20 GB free or 8 GB of RAM) it
+# switches on low-disk mode: it exports RB_LOW_DISK=1 from ~/.profile and ~/.bashrc, writes the
+# mode's settings to $CARGO_HOME/config.toml so every later cargo command builds without
+# incremental output or debuginfo, and prunes target/ before warming the caches.
+#
 # Versions: the toolchain from rust-toolchain.toml, every other tool from ci/tools.txt (the file
 # CI reads), and the SHA-256 of each downloaded tarball from ci/tools.sha256. Binaries go in
 # $CARGO_HOME/bin (rustup puts it on PATH), except actionlint, which pip puts in ~/.local/bin.
@@ -42,6 +47,7 @@ if $plan; then
   echo "rust $toolchain"
   for t in cargo-binstall "${crates[@]}" shellcheck actionlint-py; do echo "$t $(version "$t")"; done
   echo "bun $(version bun)" # strip:web
+  scripts/low-disk.sh status | head -1
   exit 0
 fi
 
@@ -153,7 +159,30 @@ bun_bin() {
 }
 # strip:web end
 
+low_disk() {
+  scripts/low-disk.sh status || return 1
+  scripts/low-disk.sh enabled || return 0
+  # For the warm-up below, then for every later shell and cargo command.
+  local lowdisk f config="$CARGO_HOME/config.toml"
+  lowdisk=$(scripts/low-disk.sh env) || return 1
+  eval "$lowdisk"
+  for f in "$HOME/.profile" "$HOME/.bashrc"; do
+    grep -qx 'export RB_LOW_DISK=1' "$f" 2>/dev/null || echo 'export RB_LOW_DISK=1' >>"$f" || return 1
+  done
+  local marker="# Written by scripts/cloud-env-setup.sh: low-disk mode (scripts/low-disk.sh)."
+  if [[ ! -e $config || $(head -1 "$config") == "$marker" ]]; then
+    { echo "$marker"; scripts/low-disk.sh cargo-config; } >"$config" || return 1
+    echo "low-disk settings in $config"
+  else
+    # Not ours: don't merge into someone's config. RB_LOW_DISK=1 still applies to scripts/check.sh.
+    echo "$config exists; add these to it yourself:" >&2
+    scripts/low-disk.sh cargo-config >&2
+  fi
+  scripts/low-disk.sh prune
+}
+
 warm() {
+  scripts/low-disk.sh preflight || return 1
   # What an agent runs first: `cargo c` (check) and `cargo t` (nextest), both on the dev profile.
   cargo fetch --locked &&
     cargo check --workspace --all-targets --locked &&
@@ -167,6 +196,7 @@ echo "== cargo tools"; cargo_tools || warn "cargo tools"
 echo "== shellcheck"; shellcheck_bin || warn shellcheck
 echo "== actionlint"; actionlint_py || warn actionlint
 echo "== bun"; bun_bin || warn bun # strip:web
+echo "== low-disk mode"; low_disk || warn "low-disk mode"
 if $warm; then echo "== warm caches"; warm || warn "warm caches"; fi
 echo
 if [[ ${#failed[@]} -eq 0 ]]; then
