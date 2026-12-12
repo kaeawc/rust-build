@@ -62,7 +62,7 @@ workflows; never PRs, dispatches or the merge queue) and never on failure (no
 later run restores. Each job has its own `shared-key`; matrix legs that share one (`integration`)
 build with the same `CARGO_*`/`RUST*` environment, so one entry serves them all.
 
-Two more entries follow the same rule, each restored with `actions/cache/restore` and saved by an
+The entries below follow the same rule, each restored with `actions/cache/restore` and saved by an
 explicit `actions/cache/save` that runs only on a main push:
 
 - **The pinned toolchain** (`.github/actions/toolchain`): the `rust-toolchain.toml` channel's
