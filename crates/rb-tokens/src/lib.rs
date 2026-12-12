@@ -3,6 +3,8 @@
 //! [`Hmac256::verify`] checks the signature (constant time, via `ring`), pins the algorithm to
 //! `HS256` (rejecting `alg=none` and algorithm substitution), and enforces `exp`/`nbf` against
 //! an injected [`Clock`](rb_core::clock::Clock) with optional leeway. RSA/ECDSA are intentionally out of scope.
+// Tokens come from clients: size and index math is checked (AGENTS.md, 32-bit targets).
+#![deny(clippy::arithmetic_side_effects)]
 
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -113,7 +115,10 @@ impl Hmac256 {
             return Err(Error::Algorithm);
         }
         let sig = URL_SAFE_NO_PAD.decode(s).map_err(|_| Error::Malformed)?;
-        let signing_input = &token[..h.len() + 1 + p.len()];
+        // Everything before the last dot; there are exactly two dots, checked above.
+        let Some((signing_input, _)) = token.rsplit_once('.') else {
+            return Err(Error::Malformed);
+        };
         hmac::verify(&self.key, signing_input.as_bytes(), &sig).map_err(|_| Error::Signature)?;
         let claims: C = serde_json::from_slice(&URL_SAFE_NO_PAD.decode(p).map_err(|_| Error::Malformed)?).map_err(|_| Error::Malformed)?;
 

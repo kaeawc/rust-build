@@ -9,6 +9,8 @@
 //! The URI shape follows the template idea of the IETF connect-tcp draft
 //! (draft-ietf-httpbis-connect-tcp), but this isn't that protocol: connect-tcp frames bytes in
 //! capsules and is still a draft. A private token keeps the two from being confused.
+// The path comes off the network: size and index math is checked (AGENTS.md, 32-bit targets).
+#![deny(clippy::arithmetic_side_effects)]
 
 /// The `:protocol` pseudo-header value for an rb tunnel stream.
 pub const PROTOCOL: &str = "rb-tunnel";
@@ -18,7 +20,7 @@ const PREFIX: &str = "/tcp/";
 /// `/tcp/{host}/{port}` for `host` (brackets around IPv6 are dropped) and `port`.
 pub fn path(host: &str, port: u16) -> String {
     let host = host.trim_start_matches('[').trim_end_matches(']');
-    let mut out = String::with_capacity(PREFIX.len() + host.len() + 8);
+    let mut out = String::with_capacity(PREFIX.len().saturating_add(host.len()).saturating_add(8));
     out.push_str(PREFIX);
     for b in host.bytes() {
         if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~') {
@@ -56,21 +58,19 @@ pub fn split_target(target: &str) -> Option<(String, u16)> {
 }
 
 fn percent_decode(s: &str) -> Option<String> {
-    let bytes = s.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        match bytes[i] {
+    let mut bytes = s.bytes();
+    let mut out = Vec::with_capacity(s.len());
+    while let Some(b) = bytes.next() {
+        match b {
             b'%' => {
-                let hex = s.get(i + 1..i + 3)?;
-                out.push(u8::from_str_radix(hex, 16).ok()?);
-                i += 3;
+                let hex = [bytes.next()?, bytes.next()?];
+                if !hex.iter().all(u8::is_ascii_hexdigit) {
+                    return None;
+                }
+                out.push(u8::from_str_radix(std::str::from_utf8(&hex).ok()?, 16).ok()?);
             }
             b'/' => return None,
-            b => {
-                out.push(b);
-                i += 1;
-            }
+            b => out.push(b),
         }
     }
     String::from_utf8(out).ok()
@@ -98,6 +98,8 @@ mod tests {
         {
             assert_eq!(parse_path(bad), None, "{bad}");
         }
+        // `from_str_radix` alone would take a sign: `%+F` is not an escape.
+        assert_eq!(parse_path("/tcp/a%+F/80"), None);
     }
 
     #[test]

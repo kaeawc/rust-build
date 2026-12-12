@@ -33,6 +33,10 @@ Rust port of golang-build: API server, CLI clients, TLS tunnel, and a Rune deskt
   platform-only crate gates itself with `#![cfg(target_os = "…")]` and callers depend on it under
   `[target.'cfg(target_os = "…")'.dependencies]`. CI lints macOS and Windows from Linux with
   `scripts/cross-clippy.sh <target>`; run it when you touch `cfg`-gated code.
+- Sizes from outside (network, files, CLI) are checked math: `usize` is 32 bits on some
+  targets, so `len * 4` can wrap. A module that parses them sets
+  `#![deny(clippy::arithmetic_side_effects)]` (`rb_tunnel::target`, `rb-tokens`) and uses
+  `checked_*`/`saturating_*`/`try_from`; the `i686` workflow runs those crates' tests on 32 bits.
 - Rust line coverage has a floor (`COVERAGE_FLOOR` in the `Makefile`, enforced by the CI
   `coverage` job): raise the floor with coverage, never lower it. Locally: `make coverage`, or
   `cargo llvm-cov nextest --workspace --summary-only` (needs `cargo-llvm-cov` and the

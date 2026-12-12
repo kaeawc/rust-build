@@ -58,6 +58,7 @@ release's heading.
   commit through "Run workflow" or `scripts/ci/dispatch.sh` (docs/ci.md). Docs- and web-only PRs
   skip the Rust steps with every check green; a final `ci` job is the one check to require;
   `merge_group` is supported; caches no longer save on failure or from dispatched runs.
+- `rb tunnel`: a stream path whose escape has a sign (`%+F`) is rejected instead of decoded.
 - Jobs still running when the shutdown grace period ends are put back as available with that
   attempt refunded, instead of staying `running` until the hourly rescue.
 - The desktop app reads the traffic table through the capability table
