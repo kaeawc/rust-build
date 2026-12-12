@@ -23,6 +23,22 @@ from a dated row in [docs/benchmarks.md](docs/benchmarks.md).
 | `apps/rb` | The `rb` CLI: `serve`, `get`, `ws`, `loadgen`, `tunnel server|client`, `cert`, `token issue|verify`, `env`. |
 | `desktop/` | Rune desktop control panel (its own workspace): health + HTTP version, per-route traffic, 5 s load test, WebSocket ping, embedded server. |
 
+## Install
+
+Each release attaches a prebuilt `rb` for Linux (glibc and static musl, x86_64 and aarch64), macOS
+(Apple silicon and Intel) and Windows (x86_64). [cargo-binstall](https://github.com/cargo-bins/cargo-binstall)
+downloads the one for your machine instead of compiling:
+
+```bash
+cargo binstall --git https://github.com/kaeawc/rust-build rb   # reads the metadata from this repo
+cargo binstall rb                                               # once `rb` is on crates.io
+```
+
+The `[package.metadata.binstall]` block in `apps/rb/Cargo.toml` points at the release archives,
+and every release run checks it against them (`scripts/release/check-binstall.sh`). No release has
+been published yet, so these commands work from the first release on. Until then, build from
+source with `cargo install --path apps/rb`.
+
 ## Quick start
 
 ```bash

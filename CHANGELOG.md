@@ -6,6 +6,11 @@ release's heading.
 
 ## [Unreleased]
 
+### Added
+
+- `cargo binstall` metadata on `rb`: `cargo binstall --git https://github.com/kaeawc/rust-build rb`
+  installs the prebuilt release binary for Linux, macOS or Windows instead of compiling it.
+
 ### Changed
 
 - Releases go through a PR: `make release VERSION=X.Y.Z` opens it, and merging it builds,
