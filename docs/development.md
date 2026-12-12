@@ -217,6 +217,60 @@ syscalls take the largest share, 55–63%, because one request per round trip is
 routing and middleware stack (axum, tower-http's trace, request-id, timeout and compression
 layers) comes next at 12–17%, ahead of hyper itself.
 
+## Which crate gates the build
+
+As a workspace grows, one shared crate tends to absorb everything. Its compile then sits on every
+build's critical path, and any edit to it rebuilds every dependent. Look before splitting
+anything: the crate that gates the build is often not the one you'd guess.
+
+### Measuring
+
+```bash
+cargo clean -p <each workspace crate> --profile ci   # what CI's cache restores: deps built, ours not
+cargo test --no-run --locked --profile ci --workspace --timings
+```
+
+Open `target/cargo-timings/cargo-timing.html`. In the unit graph, find units that **start late
+and end last**: everything after them waits. Also find units that **many others wait on**: in the
+table, a unit whose end time is the start time of several others. `UNIT_DATA` in the same file has
+each unit's start and duration if you'd rather script it.
+
+To compare a change, use the method from #31:
+
+- a fresh `CARGO_TARGET_DIR` per variant;
+- a warm-up run before timing incremental builds;
+- variants alternated, with medians of at least 3 runs;
+- the host's load recorded.
+
+Put the result in [benchmarks.md](benchmarks.md).
+
+### What it shows here
+
+- **Cold:** `rustls` (opt-level 2 in dev) and `ring`'s build script bound the build. No workspace
+  crate starts before 12 s ([L8](benchmarks.md#ci-work-locally)).
+- **Warm:** with dependencies cached, as in CI, the build closes with the `rb` app's three large
+  targets: the bin, its unit tests and `e2e`, about 4 s each, in parallel
+  ([L7](benchmarks.md#ci-work-locally)). `rb-core` takes under a second.
+
+So today the bottleneck is the app crate, not `rb-core`.
+
+### Keeping `rb-core` splittable
+
+`rb-core` stays cheap to split only while its top-level modules form a DAG. If `a` names
+`crate::b` and `b` names `crate::a`, neither can move to its own crate until the cycle is broken,
+and a cycle held together by a few shared types grows quickly. The unit test
+`module_graph::top_level_modules_have_no_cycles` in `crates/rb-core/src/lib.rs` fails when one
+forms. It reads any `crate::name` or `super::name` text (and each item of a `crate::{...}` group),
+comments included, so a stale path in a comment counts too. It misses a module used only through a
+re-export in `lib.rs`. To break a cycle, move the shared types it needs into a small leaf module
+(later a leaf crate), so both sides depend on that instead of on each other.
+
+To split a large crate:
+
+1. Find the cycles (strongly connected components) and break them.
+2. Move shared types to a leaf.
+3. Split the rest into crates that can build in parallel.
+
 ## Cloud agents and fresh VMs
 
 A fresh VM, container or cloud agent starts with no Rust toolchain. `scripts/cloud-env-setup.sh`

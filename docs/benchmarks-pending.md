@@ -29,3 +29,5 @@ a row, delete its bullet.
   (not installed on `cloud-4b`), **nextest archives sharded across runners**, and **a split
   `rb` app crate**: no row yet.
 - **The local CI rows on a quiet machine**: L1–L13 come from a shared VM.
+- **Clean builds with dev `codegen-units = 16`.** B8 covers an edit only. Against cargo's real default,
+  a clean build differs only in the workspace's own crates; nobody has timed it.
