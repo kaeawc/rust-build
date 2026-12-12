@@ -192,15 +192,16 @@ async fn capability_table_is_listed_and_callable_over_http() {
 #[test]
 fn mcp_serves_the_capability_table_over_stdio() {
     use std::io::Write as _;
-    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_rb"))
-        .args(["mcp", "--log", "debug"])
-        .env_remove("DATABASE_URL")
-        .env_remove("VALKEY_URL")
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .expect("spawn rb mcp");
+    let mut child = rb_testkit::spawn_group(
+        std::process::Command::new(env!("CARGO_BIN_EXE_rb"))
+            .args(["mcp", "--log", "debug"])
+            .env_remove("DATABASE_URL")
+            .env_remove("VALKEY_URL")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped()),
+    )
+    .expect("spawn rb mcp");
     let input = [
         r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"e2e","version":"0"}}}"#,
         r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
@@ -208,7 +209,7 @@ fn mcp_serves_the_capability_table_over_stdio() {
         r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"users.create","arguments":{"name":"Hedy"}}}"#,
         r#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"users.list","arguments":{"pageSize":100}}}"#,
     ];
-    child.stdin.take().expect("stdin").write_all(format!("{}\n", input.join("\n")).as_bytes()).expect("write");
+    child.child().stdin.take().expect("stdin").write_all(format!("{}\n", input.join("\n")).as_bytes()).expect("write");
     let out = child.wait_with_output().expect("rb mcp exits at EOF");
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
 
@@ -358,16 +359,17 @@ fn walk_mcp(listed: &[&str], calls: &[(String, Call)]) -> Vec<Result<Value, (Str
         );
     }
     let input: String = lines.iter().map(|l| format!("{l}\n")).collect();
-    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_rb"))
-        .arg("mcp")
-        .env_remove("DATABASE_URL")
-        .env_remove("VALKEY_URL")
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .expect("spawn rb mcp");
-    child.stdin.take().expect("stdin").write_all(input.as_bytes()).expect("write");
+    let mut child = rb_testkit::spawn_group(
+        std::process::Command::new(env!("CARGO_BIN_EXE_rb"))
+            .arg("mcp")
+            .env_remove("DATABASE_URL")
+            .env_remove("VALKEY_URL")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped()),
+    )
+    .expect("spawn rb mcp");
+    child.child().stdin.take().expect("stdin").write_all(input.as_bytes()).expect("write");
     let out = child.wait_with_output().expect("rb mcp exits at EOF");
     assert!(out.status.success(), "rb mcp: {}", String::from_utf8_lossy(&out.stderr));
     let replies: Vec<Value> = String::from_utf8_lossy(&out.stdout).lines().filter_map(|l| serde_json::from_str(l).ok()).collect();
@@ -2313,4 +2315,39 @@ fn notes_cover_an_untagged_commit() {
     assert_eq!(code, Some(0), "{err}");
     assert!(out.starts_with("### Fixed\n\n- the thing\n\n## Changes since v0.1.0\n\n- fix the thing ("), "{out}");
     assert!(out.contains("https://github.com/o/r/releases/download/v0.2.0/"));
+}
+
+/// `scripts/leak-check.sh <cmd>` with its own temp dir, so the entries these checks plant never
+/// reach the real one and other tests' scratch dirs never count.
+#[cfg(target_os = "linux")]
+fn leak_check(tmp: &std::path::Path, script: &str) -> (Option<i32>, String) {
+    let out = std::process::Command::new(repo_root().join("scripts/leak-check.sh"))
+        .args(["sh", "-c", script])
+        .env("TMPDIR", tmp)
+        .env("LEAK_CHECK_DIRS", tmp)
+        .stdin(std::process::Stdio::null())
+        .output()
+        .expect("run leak-check.sh");
+    (out.status.code(), String::from_utf8_lossy(&out.stderr).into_owned())
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn leak_check_fails_a_run_that_leaves_a_dir_or_a_process() {
+    let tmp = scratch("leak-check");
+    let (code, err) = leak_check(&tmp, "mkdir \"$TMPDIR/rb-test-made-and-removed\"; rmdir \"$TMPDIR/rb-test-made-and-removed\"");
+    assert_eq!(code, Some(0), "{err}");
+
+    let (code, err) = leak_check(&tmp, "exit 7");
+    assert_eq!(code, Some(7), "the command's own failure wins: {err}");
+
+    let (code, err) = leak_check(&tmp, "mkdir \"$TMPDIR/rb-test-left-behind\" \"$TMPDIR/other\"");
+    assert_eq!(code, Some(3), "{err}");
+    assert!(err.contains("rb-test-left-behind") && !err.contains("other"), "only `rb-test-` entries count: {err}");
+
+    // The bug behind #69: a shell stopped by pid orphans its child, which let go of the output,
+    // so nextest's leak-timeout can't see it. The sweep lists the `sleep` and kills it.
+    let (code, err) = leak_check(&tmp, "sleep 600 >/dev/null 2>&1 & exit 0");
+    assert_eq!(code, Some(3), "{err}");
+    assert!(err.contains("sleep 600"), "{err}");
 }
