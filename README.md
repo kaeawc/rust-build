@@ -80,6 +80,9 @@ cargo run -p rb --features full -- serve --migrate --jobs
 cargo run -p rb -- admin status                           # liveness, readiness, protocol, uptime
 ```
 
+The [devup workflow](.github/workflows/devup.yml) starts the whole stack on a CI runner whenever
+it changes, then checks the API with `rb admin status|health|users|traffic`.
+
 ### Tunnel
 
 Each client connection is one TLS connection (raw mode) unless the client names a `--target`.
