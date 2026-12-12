@@ -131,6 +131,19 @@ medians'.
 | O6 | As O5, after: `MemoryStore::list` binary-searches for the cursor | median 0.127 ms, p90 0.156 ms; kernel 46% · routing and middleware 16% · hyper 13% · async runtime 6%; store 3% | 3 × 200 calls (0.103–0.128 ms); load 1.4–1.6 | 2026-12-12 | `cloud-4b` | `scripts/profile-op.sh -u 500000 users-deep`, 3 times |
 | O7 | As O3, after the store change | median 0.112 ms, p90 0.143 ms; kernel 50% · routing and middleware 15% · hyper 12% · async runtime 8%; store 2% | 3 × 200 calls (0.097–0.124 ms); load 1.3–1.6 | 2026-12-12 | `cloud-4b` | `scripts/profile-op.sh -u 50000 users-deep`, 3 times |
 
+## CLI start-up
+
+One release `rb` (`cargo build --release -p rb`), each command run as a fresh process with no shell
+(hyperfine `-N`), 3 rounds of 200 runs after 20 warm-up runs. `/bin/true` is the process floor on
+the same host. Load average was 1.1–1.7. See [CLI cold start](development.md#cli-cold-start).
+
+| Row | Measure | Value | Runs (range) | Date | Machine | Command |
+| --- | --- | --- | --- | --- | --- | --- |
+| P1 | `rb --version`, against `/bin/true` | 1.97 ms (`/bin/true` 1.13 ms) | 600 (1.63–4.76 ms; `/bin/true` 0.88–7.51 ms) | 2026-12-12 | `cloud-4b` | `scripts/cli-start.sh` |
+| P2 | `rb token issue --sub bench` (a short synchronous command) | 2.06 ms | 600 (1.64–4.82 ms) | 2026-12-12 | `cloud-4b` | `scripts/cli-start.sh` |
+| P3 | `rb call` with no method (builds the capability table, lists it) | 2.71 ms | 600 (2.09–7.55 ms) | 2026-12-12 | `cloud-4b` | `scripts/cli-start.sh` |
+| P4 | clap's share of P2: the first `Cli::try_parse_from` in a fresh process | 0.25 ms (repeated in one process: 80 µs, 5 runs of 2,000, 78–102 µs) | 200 (0.21–0.82 ms) | 2026-12-12 | `cloud-4b` | the `RB_CLAP_BENCH` snippet in [development.md](development.md#cli-cold-start), release build, then `for i in $(seq 200); do RB_CLAP_BENCH=1 target/release/rb; done` |
+
 ## Not yet measured
 
 Claims with no number yet are listed in [benchmarks-pending.md](benchmarks-pending.md), a file of

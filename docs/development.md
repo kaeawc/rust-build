@@ -270,3 +270,54 @@ To split a large crate:
 1. Find the cycles (strongly connected components) and break them.
 2. Move shared types to a leaf.
 3. Split the rest into crates that can build in parallel.
+
+## CLI cold start
+
+A CLI that an agent or script runs thousands of times pays process start-up on every call. Clap
+builds its whole command tree before any command runs, so with many subcommands that can be a large
+share of a short command. Measure before cutting it.
+
+### Measuring
+
+1. Compare `--version` against the process floor: `scripts/cli-start.sh` times `/bin/true`,
+   `rb --version`, a short command and `rb call` as fresh processes (hyperfine `-N`, so no shell
+   start-up is counted), and prints each median with its distance from the floor.
+2. Time clap on its own. Without `perf`, paste this at the top of `main` in `apps/rb/src/main.rs`
+   for one release build, and don't commit it:
+
+   ```rust
+   if let Ok(n) = std::env::var("RB_CLAP_BENCH") {
+       let n: u32 = n.parse()?;
+       let t = std::time::Instant::now();
+       for _ in 0..n {
+           std::hint::black_box(Cli::try_parse_from(["rb", "token", "issue", "--sub", "bench"]).ok());
+       }
+       println!("{:?}", t.elapsed() / n);
+       return Ok(());
+   }
+   ```
+
+   `RB_CLAP_BENCH=1` gives the first parse in a fresh process, which is what each call pays (page
+   faults included). A large `n` gives the steady-state cost, which is much lower and not what a
+   one-shot process sees.
+
+### Deciding
+
+If clap's first parse is more than about a fifth of a hot command, consider a hand-written fast
+path for that command. Otherwise don't.
+
+Today it isn't: clap's first parse is 0.25 ms of `rb token issue`'s 2.06 ms, about 12%
+([P4, P2](benchmarks.md#cli-start-up)). The process floor alone is 1.13 ms
+([P1](benchmarks.md#cli-start-up)). `rb`'s agent front, `rb mcp`, is one long-lived process, so it
+pays start-up once rather than per call.
+
+If a fast path is ever added, keep it from drifting from the clap definition:
+
+- It builds the same `Cli` struct. Anything it doesn't recognize (any flag, a wrong count, a parse
+  failure) returns `None` and falls back to `Cli::parse_from`, so help and errors stay clap's.
+- A test walks `Cli::command().get_arguments()` for each subcommand the fast path accepts. It
+  compares id, long and short names, aliases, `env`, defaults, `num_args`, action and position with
+  a table the fast path declares, so an `env =` or default added in clap fails the test rather than
+  being ignored.
+- A test parses each accepted form both ways and compares every field.
+- Add a before/after row from `scripts/cli-start.sh`.
