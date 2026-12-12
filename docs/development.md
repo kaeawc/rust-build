@@ -121,7 +121,7 @@ pays start-up once rather than per call.
 
 If a fast path is ever added, keep it from drifting from the clap definition:
 
-- It builds the same `Cli` struct. Anything it doesn't recognise (any flag, a wrong count, a parse
+- It builds the same `Cli` struct. Anything it doesn't recognize (any flag, a wrong count, a parse
   failure) returns `None` and falls back to `Cli::parse_from`, so help and errors stay clap's.
 - A test walks `Cli::command().get_arguments()` for each subcommand the fast path accepts. It
   compares id, long and short names, aliases, `env`, defaults, `num_args`, action and position with
