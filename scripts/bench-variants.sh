@@ -12,7 +12,8 @@
 # default value isn't the same: CARGO_PROFILE_DEV_CODEGEN_UNITS=256 also applies to dependencies,
 # which get 16 by default.
 #
-# Writes hyperfine JSON per variant and round to ${OUT:-target/bench-variants}, prints each
+# Writes hyperfine JSON per variant and round to ${OUT:-target/bench-variants} (a directory of its
+# own: it refuses one that holds anything else, since it clears earlier results), prints each
 # variant's median and range over all rounds, and the load average before and after. hyperfine
 # runs CMD without a shell: wrap it in `sh -c '...'` if it needs expansion.
 set -euo pipefail
@@ -27,6 +28,14 @@ cmd=${1:?command}; shift
 (($# >= 2)) || { echo "need at least two variants" >&2; exit 2; }
 command -v hyperfine >/dev/null || { echo "hyperfine not found (cargo binstall hyperfine)" >&2; exit 1; }
 out=${OUT:-target/bench-variants}; mkdir -p "$out"
+# OUT is this script's alone: the cleanup below deletes by pattern, so refuse a directory that
+# holds anything else (OUT=. would otherwise take a `target-2` of yours with it).
+for f in "$out"/* "$out"/.[!.]*; do
+  [[ -e $f ]] || continue
+  [[ ${f##*/} =~ ^(v[0-9]+-r[0-9]+\.json|target-[0-9]+)$ ]] && continue
+  echo "OUT=$out holds ${f##*/}, which bench-variants didn't write: use a directory of its own" >&2
+  exit 2
+done
 # Earlier invocations' results and target dirs would be pooled with, or warm, this one's.
 rm -rf "${out:?}"/v*-r*.json "${out:?}"/target-[0-9]*
 dir_of() { echo "$out/target-$1"; }
