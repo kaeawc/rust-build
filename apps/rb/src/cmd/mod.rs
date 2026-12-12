@@ -7,6 +7,7 @@ pub mod get;
 pub mod inspect;
 pub mod jobs;
 pub mod loadgen;
+pub mod mcp;
 pub mod migrate;
 pub mod scaffold;
 pub mod serve;

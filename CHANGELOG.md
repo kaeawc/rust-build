@@ -6,6 +6,12 @@ release's heading.
 
 ## [Unreleased]
 
+### Added
+
+- `rb mcp`: an MCP server over stdio with one tool per capability-table method. Tool annotations
+  come from each method's safety class, and results carry the full JSON as text (plus
+  `structuredContent` on protocol revision 2025-06-18).
+
 ### Changed
 
 - Releases go through a PR: `make release VERSION=X.Y.Z` opens it, and merging it builds,
