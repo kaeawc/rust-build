@@ -10,7 +10,8 @@ test:             ## run tests with nextest (falls back to cargo test)
 stress:           ## tests on an overloaded host on purpose: libtest + nextest under a CPU/fork burner (ARGS="-p crate")
 	scripts/stress.sh $(ARGS)
 
-# Line-coverage floor: a ratchet. Raise it when coverage rises, never lower it.
+# Line-coverage floor: a ratchet. Raise it when coverage rises, never lower it. `make coverage`
+# needs cargo-llvm-cov (`make tools`) and `rustup component add llvm-tools-preview`.
 COVERAGE_FLOOR := 79
 
 coverage:         ## line coverage under nextest; fails below COVERAGE_FLOOR, writes lcov.info

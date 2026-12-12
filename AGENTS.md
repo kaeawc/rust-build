@@ -9,25 +9,20 @@ Rust port of golang-build: API server, CLI clients, TLS tunnel, and a Rune deskt
 - New dependencies go in root `[workspace.dependencies]` with `default-features = false` and only
   the features used; crates reference them with `{ workspace = true }`. Never add a crate that
   pulls `aws-lc-rs`/`aws-lc-sys` — TLS stays on `ring` (`cargo tree -i aws-lc-rs` must fail).
-- One version of every crate (`deny.toml`, enforced by the CI `deny` job). A duplicate compiles
-  a crate and its subtree twice. If a bump would duplicate a crate a framework also uses (e.g.
-  `tokio-tungstenite`, which axum depends on), keep our version matched to the framework's and
-  bump both together when the framework moves; add a Dependabot `ignore` so it stops proposing
-  it. Only add a `skip` in `deny.toml` for duplicates we can't control, with a reason.
-- User-visible changes add a fragment, `changelog.d/<slug>.<added|changed|deprecated|removed|
-  fixed|security>.md` with `- ` bullets; never edit `CHANGELOG.md` directly (the `Changelog`
-  check fails a PR that changes shipped code without one, unless labeled `no-changelog`).
-  `scripts/release/release.sh X.Y.Z` (`make release VERSION=X.Y.Z`) folds them into
-  `CHANGELOG.md` and opens the release PR, and merging it publishes.
+- One version of every crate (`deny.toml`, CI `deny` job). If a bump would duplicate a crate a
+  framework also uses (`tokio-tungstenite` under axum), match the framework's version, bump both
+  together, and add a Dependabot `ignore`. A `skip` in `deny.toml` only for duplicates we can't
+  control, with a reason.
+- User-visible changes add a fragment, `changelog.d/<slug>.<kind>.md` (kinds and format in
+  `changelog.d/README.md`); never edit `CHANGELOG.md` directly. The `Changelog` check fails a PR
+  that changes shipped code without one, unless labeled `no-changelog`. `make release
+  VERSION=X.Y.Z` folds them in and opens the release PR; merging it publishes.
 - Time goes through `rb_core::clock::Clock`, sleeps in retry through `Sleeper`: tests use fakes,
   never real waits.
-- Tests that need real threads, sockets or processes follow `docs/timing-tests.md`: no assertion
-  on absolute wall time unless timing is the feature; wait on the event or resource
-  (`rb_core::wait::until`, deadline by the clock, fails by name) with wall time only as the cap;
-  bound durations relative to each other, not to a constant; a call expected to succeed gets a
-  generous cap. A timing test that fails only under load: first ask whether the code assumes
-  prompt scheduling, before touching the bound. nextest retries stay off; `make stress` reproduces
-  load flakes (one-process libtest + nextest under a CPU/fork burner; weekly `stress` workflow).
+- Tests that need real threads, sockets or processes follow `docs/timing-tests.md`: wait on the
+  event (`rb_core::wait::until`) with wall time only as a generous cap, never assert absolute
+  wall time unless timing is the feature. A failure only under load: first ask whether the code
+  assumes prompt scheduling. Retries stay off; `make stress` reproduces load flakes.
 - A new operation is a `METHODS` entry in `rb-server/src/methods.rs` first (name, help, `Safety`,
   params, handler); `/api/methods`, `/api/call/{name}`, `rb call` and
   `rb mcp` pick it up with no front code.
@@ -38,30 +33,26 @@ Rust port of golang-build: API server, CLI clients, TLS tunnel, and a Rune deskt
 - Parsers, codecs and state machines get tear property or model tests (`props`/`model` modules,
   fake clock only); a bug they find gets a named regression test (docs/development.md).
 - Data-layer behavior is checked against the real server, not only the fake: write the test once
-  as `*_on_test_backend`, opening its store through `test_database()` (the fake by default, a
-  throwaway database per test from `rb_db::testdb` when `RB_TEST_DATABASE_URL` is set). CI's
-  `integration` matrix runs it on every supported Postgres major. Passing on the fake but failing
-  on Postgres is a bug; a check skipped for a gap in the fake cites the issue filed for it.
-- Doctests are disabled; don't rely on them for coverage.
+  as `*_on_test_backend`, opening its store through `test_database()` (the fake, or a throwaway
+  Postgres database when `RB_TEST_DATABASE_URL` is set); CI's `integration` matrix runs it on
+  every supported Postgres major. Passing on the fake but failing on Postgres is a bug; a check
+  skipped for a gap in the fake cites the issue filed for it.
+- Doctests are disabled.
 - Tests leave nothing behind and read nothing from the host. Files go in an
   `rb_testkit::Scratch` (removed on drop, on panic too; `Scratch::short` for Unix sockets), never
   a hand-made temp dir (clippy disallows `std::env::temp_dir`) or a trailing `remove_dir_all`.
   A stand-in script ends in `exec` so no child outlives it; nextest fails a test that leaks one
   (`leak-timeout`), and CI fails a run that leaves an `rb-test-*` directory.
-- Platform code: gate the glue, never the logic. Logic lives in code that builds on every host
-  so its tests run in Linux CI; only thin FFI/OS glue sits behind `cfg`, with a stub on other
-  hosts that returns a typed `Unavailable` error (pattern: `rb_tls::keyfile`). A whole
-  platform-only crate gates itself with `#![cfg(target_os = "…")]` and callers depend on it under
-  `[target.'cfg(target_os = "…")'.dependencies]`. CI lints macOS and Windows from Linux with
-  `scripts/cross-clippy.sh <target>`; run it when you touch `cfg`-gated code.
-- Sizes from outside (network, files, CLI) are checked math: `usize` is 32 bits on some
-  targets, so `len * 4` can wrap. A module that parses them sets
-  `#![deny(clippy::arithmetic_side_effects)]` (`rb_tunnel::target`, `rb-tokens`) and uses
-  `checked_*`/`saturating_*`/`try_from`; the `i686` workflow runs those crates' tests on 32 bits.
-- Rust line coverage has a floor (`COVERAGE_FLOOR` in the `Makefile`, enforced by the CI
-  `coverage` job): raise the floor with coverage, never lower it. Locally: `make coverage`, or
-  `cargo llvm-cov nextest --workspace --summary-only` (needs `cargo-llvm-cov` and the
-  `llvm-tools-preview` component).
+- Platform code: gate the glue, never the logic. Logic builds on every host so Linux CI tests
+  it; only thin FFI/OS glue sits behind `cfg`, with a stub elsewhere that returns a typed
+  `Unavailable` error (pattern: `rb_tls::keyfile`). A platform-only crate gates itself with
+  `#![cfg(target_os = "…")]`; callers depend on it under `[target.'cfg(…)'.dependencies]`. Run
+  `scripts/cross-clippy.sh <target>` when you touch `cfg`-gated code.
+- Sizes from outside (network, files, CLI) use checked math (`usize` is 32 bits on some
+  targets): a module that parses them sets `#![deny(clippy::arithmetic_side_effects)]`
+  (`rb_tunnel::target`) and uses `checked_*`/`try_from`; the `i686` workflow tests on 32 bits.
+- Rust line coverage has a floor (`COVERAGE_FLOOR` in the `Makefile`, CI `coverage` job, locally
+  `make coverage`): raise the floor with coverage, never lower it.
 - No `unsafe` outside the crates in "Unsafe boundaries" below; the workspace forbids it. A new
   boundary crate follows `docs/unsafe-boundaries.md` and is listed there in the same PR
   (`scripts/check-unsafe.sh`, CI `fmt` job, enforces both).
@@ -75,8 +66,8 @@ Rust port of golang-build: API server, CLI clients, TLS tunnel, and a Rune deskt
 
 ## Layout
 
-Parallel PRs conflict on shared append points and long multi-item lines, not on code. Keep files
-shaped so two changes touch different lines:
+Parallel PRs conflict on shared append points and long lines, not on code. Shape files so two
+changes touch different lines:
 
 - One item per line, sorted where order doesn't matter (dependency lists, `mod` lines, enum
   variants, table rows). Don't grow a line that lists many items; give each its own line.
@@ -158,4 +149,5 @@ safe crates.
 - `web/` — TypeScript SPA (bun 1.4.5): `src/routes/` (TanStack file routes), `src/api/` (client behind
   an `ApiClient` interface; `gen/` is ts-rs output, never hand-edited), `src/components/ui/` (vendored
   shadcn, `-b radix`), `test/` (bun:test + fakes), `e2e/` (Playwright + axe against `rb serve`).
+- `fuzz/` — cargo-fuzz targets for the network parsers: own workspace, pinned nightly (docs/fuzzing.md).
 - `desktop/` — Rune app: `backend.rs` (network on a shared tokio runtime), `view.rs`, `main.rs` (state, actions, poll, tests).
