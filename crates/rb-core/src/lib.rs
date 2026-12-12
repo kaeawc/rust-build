@@ -14,6 +14,7 @@ pub mod random;
 pub mod ratelimit;
 pub mod retry;
 pub mod stats;
+pub mod wait;
 
 #[cfg(test)]
 pub(crate) mod testutil {

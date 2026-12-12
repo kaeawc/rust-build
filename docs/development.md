@@ -117,10 +117,10 @@ processes or sockets run on shared CI runners and on laptops building several wo
   It is often a real bug (work scheduled from a fixed offset bunches up after a late wake-up), and
   loosening the bound would hide it.
 
-`make stress` (`scripts/stress.sh`) runs the suite with a CPU burner per core and four test
-threads per core, without retries, so load-only failures show up on purpose. CI retries a failed
-test once, and `scripts/ci/flaky.sh` lists every test that passed only on retry as a warning on
-the PR and in the job summary. A heavy test joins a nextest test group (`.config/nextest.toml`)
+`make stress` (`scripts/stress.sh`) runs the suite under a CPU and fork burner, so load-only
+failures show up on purpose (docs/timing-tests.md). CI does not retry a failed test; should a
+retry ever be configured, `scripts/ci/flaky.sh` lists every test that passed only on retry as a
+warning on the PR and in the job summary. A heavy test joins a nextest test group (`.config/nextest.toml`)
 with a reason; a slow test gets an override with a reason, never a global timeout bump.
 
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Surfaces tests that failed and then passed on retry (nextest JUnit: a <testcase> holding
-# <flakyFailure>). CI retries once so a flake doesn't block a merge; this keeps it visible: a
-# warning annotation per flaky test and a list in the job summary.
+# <flakyFailure>). CI's profile does not retry (docs/timing-tests.md); should a retry ever be
+# configured, this keeps it visible: a warning annotation per flaky test and a list in the job summary.
 #
 #   scripts/ci/flaky.sh [junit.xml]     (default: target/nextest/ci/junit.xml)
 #

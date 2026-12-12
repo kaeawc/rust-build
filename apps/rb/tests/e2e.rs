@@ -765,13 +765,16 @@ impl Running {
     }
 
     /// Waits until no connection is open on this end, so byte and stream counts are final.
+    /// Fails the test by name if connections are still open when the wait's cap runs out.
     async fn settle(&self) {
-        for _ in 0..300 {
-            if self.stats.snapshot().active == 0 {
-                return;
-            }
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
+        let idle = rb_core::wait::until(
+            &rb_core::clock::System,
+            &rb_client::TokioSleeper,
+            "tunnel connections to close",
+            rb_core::wait::Budget::TEST,
+            || (self.stats.snapshot().active == 0).then_some(()),
+        );
+        idle.await.unwrap_or_else(|e| panic!("{e}"));
     }
 }
 
@@ -1027,6 +1030,7 @@ async fn test_database() -> Option<TestDb> {
 }
 
 #[cfg(not(feature = "postgres"))]
+#[expect(clippy::unused_async, reason = "matches the `postgres` variant, which awaits; callers `.await` either one")]
 async fn test_database() -> Option<TestDb> {
     if rb_db::testdb::url_from_env().is_some() {
         eprintln!("{} is set but feature `postgres` is off: running on the fakes", rb_db::testdb::ENV);

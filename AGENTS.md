@@ -17,6 +17,13 @@ Rust port of golang-build: API server, CLI clients, TLS tunnel, and a Rune deskt
   X.Y.Z` (`make release VERSION=X.Y.Z`) opens the release PR, and merging it publishes.
 - Time goes through `rb_core::clock::Clock`, sleeps in retry through `Sleeper`: tests use fakes,
   never real waits.
+- Tests that need real threads, sockets or processes follow `docs/timing-tests.md`: no assertion
+  on absolute wall time unless timing is the feature; wait on the event or resource
+  (`rb_core::wait::until`, deadline by the clock, fails by name) with wall time only as the cap;
+  bound durations relative to each other, not to a constant; a call expected to succeed gets a
+  generous cap. A timing test that fails only under load: first ask whether the code assumes
+  prompt scheduling, before touching the bound. nextest retries stay off; `make stress` reproduces
+  load flakes (one-process libtest + nextest under a CPU/fork burner; weekly `stress` workflow).
 - A new operation is a `METHODS` entry in `rb-server/src/methods.rs` first (name, help, `Safety`,
   params, handler); `/api/methods`, `/api/call/{name}`, `rb call` and
   `rb mcp` pick it up with no front code.
@@ -85,6 +92,7 @@ Require only the `ci` job. Main red: read the run summary's merge range, then bi
 cargo c                      # check --all-targets
 cargo t                      # nextest run (or: cargo test)
 make coverage                # line coverage; fails below the floor
+make stress                  # tests under a CPU/fork burner, oversubscribed (ARGS="-p crate")
 cargo lint                   # clippy --all-targets -D warnings
 cargo fmt --all
 cargo deny check             # dependency policy (cargo binstall cargo-deny)
@@ -111,7 +119,7 @@ safe crates.
 
 ## Map
 
-- `crates/rb-core` — clock, idgen, random, retry, circuitbreaker, ratelimit, kv, eventbus, paginator, stats.
+- `crates/rb-core` — clock, idgen, random, retry, circuitbreaker, ratelimit, kv, eventbus, paginator, stats, wait.
 - `crates/rb-tokens` — HS256 tokens.
 - `crates/rb-tls` — rustls (ring) server/client configs, self-signed certs, key file permissions (`keyfile`: the `cfg`-gating example).
 - `crates/rb-server` — axum router (`api.rs`), capability table (`methods.rs`) and its MCP front (`mcp.rs`), serve loop (`serve.rs`), state/probes, traffic recorder, `UserStore`.
