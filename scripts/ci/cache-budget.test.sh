@@ -11,7 +11,7 @@ list=$(printf '%s\t%s\t%s\t%s\t%s\n' \
   12 v0-rust-test-Linux-x64-0a1b2c3d-9e8f7a6b $((2 * gb)) refs/heads/main 2026-12-10T00:00:00Z \
   13 v0-rust-lint-Linux-x64-0a1b2c3d-9e8f7a6b $((1 * gb)) refs/heads/main 2026-12-10T00:00:00Z \
   14 v0-rust-test-Linux-x64-0a1b2c3d-9e8f7a6b $((1 * gb)) refs/pull/7/merge 2026-12-11T00:00:00Z \
-  15 fuzz-corpus-tunnel_path-12345678901 1000 refs/heads/main 2026-12-11T00:00:00Z \
+  15 fuzz-corpus-codec-12345678901 1000 refs/heads/main 2026-12-11T00:00:00Z \
   16 v0-rust-lint-Linux-x64-ffffffff-9e8f7a6b 1000 refs/heads/main 2026-12-01T00:00:00Z)
 
 out=$("$here/cache-budget.sh" <<<"$list") || no "under the default 8 GB budget, want exit 0: $out"

@@ -49,9 +49,15 @@ patch=$(printf '%s\n' $'diff --git a/crates/rb-core/src/lib.rs b/crates/rb-core/
   python3 scripts/template/init.py --filter --name acme --bin ac --repo example/acme-tools)
 want=$'diff --git a/crates/acme-core/src/lib.rs b/crates/acme-core/src/lib.rs\n+use acme_core::clock; // ac serve, ACME_PORT\n'"$own"
 [[ "$patch" == "$want" ]] || { printf 'check: --filter gave\n%s\nwant\n%s\n' "$patch" "$want" >&2; exit 1; }
-((run_tests)) || exit 0
+if ((run_tests)); then
+  echo "== build and test"
+  cargo check --locked --all-targets --all-features
+  cargo nextest run --locked --all-features
+  cargo deny --locked check
+fi
 
-echo "== build and test"
-cargo check --locked --all-targets --all-features
-cargo nextest run --locked --all-features
-cargo deny --locked check
+# Last, since it changes the tree: strip.py knows the renamed paths (strip-check.sh tests it fully).
+echo "== strip.py on the renamed tree"
+all=$(python3 scripts/template/strip.py --list | grep -v '^[[:space:]]' | cut -d' ' -f1 | paste -sd, -)
+python3 scripts/template/strip.py --drop "$all" --no-cargo
+python3 scripts/template/strip.py --drop "$all" --no-cargo --check

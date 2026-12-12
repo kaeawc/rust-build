@@ -116,7 +116,7 @@ Throwaway prototypes in `tools/ci-spikes` (its own workspace, not built by CI): 
 ## Where an operation's time goes
 
 `scripts/profile-op.sh` ([how it works](development.md#where-an-operations-time-goes)): one release
-`rb serve` with line tables, seeded with `-u` users; per operation, 200 timed calls over one
+`rb serve` (named frames from its symbols; release strips line tables), seeded with `-u` users; per operation, 200 timed calls over one
 keep-alive connection from a Python client (the client's time is included, the same for every
 operation), then 2 s of `perf record` on the server while the operation runs back to back. Shares
 are of on-CPU samples, by the first categorized frame from the leaf; the four largest are listed.

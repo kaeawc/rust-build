@@ -13,11 +13,12 @@ check() {
   fi
 }
 check 0 "" "" docs/ci.md scripts/lint.sh .github/workflows/ci.yml
-check 0 "" "" apps/rb/tests/e2e.rs web/test/x.test.ts web/e2e/a.spec.ts
+check 0 "" "" apps/rb/tests/e2e.rs
+check 0 "" "" web/test/x.test.ts web/e2e/a.spec.ts # strip:web
 check 0 "" "" crates/rb-testkit/src/lib.rs
 check 1 "" "" crates/rb-core/src/retry.rs
-check 1 "" "" web/src/routes/index.tsx
-check 1 "" "" desktop/src/main.rs
+check 1 "" "" web/src/routes/index.tsx # strip:web
+check 1 "" "" desktop/src/main.rs # strip:desktop
 check 1 "" "" apps/rb/src/main.rs changelog.d/README.md
 check 0 "" "" crates/rb-core/src/retry.rs changelog.d/retry.fixed.md
 check 0 "" "" crates/rb-core/Cargo.toml CHANGELOG.md

@@ -8,8 +8,9 @@
 # OPs are defined in scripts/profile/drive.py; categories in scripts/profile/categories.tsv.
 # For each OP it prints the median and p90 of CALLS timed calls (one keep-alive connection from
 # a Python client, after one warm-up call), the load average, and the category table. One
-# `rb serve` (release build with line tables, in target/profiling) serves every OP, seeded with
-# USERS users first. -t TOP also lists the TOP frames behind each category, to check the map. Linux only: needs `perf` (linux-tools) and perf_event_paranoid <= 2.
+# `rb serve` (the normal release build; perf names frames from its symbols) serves every OP, seeded
+# with USERS users first. -t TOP also lists the TOP frames behind each category, to check the map.
+# Linux only: needs `perf` (linux-tools) and perf_event_paranoid <= 2.
 # See docs/development.md, "Where an operation's time goes".
 set -euo pipefail
 
@@ -30,10 +31,10 @@ done
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/.." && pwd)
 
-# Line tables name the frames; a separate target dir keeps the normal release build untouched.
-target=${CARGO_TARGET_DIR:-$root/target}/profiling
-CARGO_TARGET_DIR=$target CARGO_PROFILE_RELEASE_DEBUG=line-tables-only \
-  cargo build --release --locked -q -p rb --manifest-path "$root/Cargo.toml"
+# The release profile keeps symbols and strips debuginfo (`strip = "debuginfo"`), so frames are
+# named by function, not line; .eh_frame stays, which is what DWARF unwinding needs.
+target=${CARGO_TARGET_DIR:-$root/target}
+cargo build --release --locked -q -p rb --manifest-path "$root/Cargo.toml"
 
 work=$(mktemp -d)
 port=$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
@@ -56,7 +57,13 @@ for op in "$@"; do
   python3 "$here/profile/drive.py" loop "$addr" "$op" "$users" "$(python3 -c "print($secs + 1)")" &
   driver=$!
   sleep 0.5
-  "$perf" record -q -F 999 --call-graph dwarf,16384 -p "$server" -o "$work/perf.data" -- sleep "$secs" 2>/dev/null
+  if ! "$perf" record -q -F 999 --call-graph dwarf,16384 -p "$server" -o "$work/perf.data" -- sleep "$secs" 2>"$work/perf.err"; then
+    kill $driver 2>/dev/null
+    wait $driver 2>/dev/null || true
+    echo "perf record failed (perf needs perf_event_paranoid at 2 or below; it is $(cat /proc/sys/kernel/perf_event_paranoid 2>/dev/null || echo unknown)):" >&2
+    cat "$work/perf.err" >&2
+    exit 1
+  fi
   wait $driver
   python3 - "$work/time.json" "$users" "$load" <<'EOF'
 import json, sys
