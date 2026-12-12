@@ -1,0 +1,99 @@
+name: Audit
+
+# Advisories published after a push: a daily check of main's lockfiles, so a new RustSec or npm
+# advisory shows up as an issue within a day instead of failing some unrelated PR. Covers the root
+# workspace, desktop/ (its own Cargo.lock, which the `deny` job doesn't check) and web/.
+on:
+  schedule:
+    - cron: "23 5 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: audit
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_NET_RETRY: 10
+  # Bump together with web/package.json "packageManager" (web.yml).
+  BUN_VERSION: 1.4.5
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      root: ${{ steps.root.outcome }}
+      desktop: ${{ steps.desktop.outcome }}
+      web: ${{ steps.web.outcome }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: tools
+        run: echo "list=$(scripts/ci/tools.sh install-action cargo-deny)" >> "$GITHUB_OUTPUT"
+      - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
+        with:
+          tool: ${{ steps.tools.outputs.list }}
+      - id: root
+        continue-on-error: true
+        run: set -o pipefail; cargo deny --locked check advisories 2>&1 | tee -a "$RUNNER_TEMP/report.txt"
+      # The root deny.toml's advisory policy, applied to the desktop workspace's lockfile.
+      - id: desktop
+        continue-on-error: true
+        run: set -o pipefail; cargo deny --locked --manifest-path desktop/Cargo.toml check --config deny.toml advisories 2>&1 | tee -a "$RUNNER_TEMP/report.txt"
+      - name: Install bun
+        run: npm install --global "bun@${BUN_VERSION}" && bun --version
+      - id: web
+        continue-on-error: true
+        working-directory: web
+        run: set -o pipefail; bun audit 2>&1 | tee -a "$RUNNER_TEMP/report.txt"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: audit-report
+          path: ${{ runner.temp }}/report.txt
+          retention-days: 14
+
+  # One open issue with a fixed title, updated by each failing run and closed by the next clean one.
+  report:
+    needs: audit
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          ROOT: ${{ needs.audit.outputs.root }}
+          DESKTOP: ${{ needs.audit.outputs.desktop }}
+          WEB: ${{ needs.audit.outputs.web }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          title="Security advisories against main's lockfiles"
+          existing=$(gh api "repos/$REPO/issues?state=open&per_page=100" \
+            --jq ".[] | select(.title == \"$title\") | .number" | head -1)
+          failing=()
+          [[ "$ROOT" == success ]] || failing+=("root workspace (Cargo.lock)")
+          [[ "$DESKTOP" == success ]] || failing+=("desktop (desktop/Cargo.lock)")
+          [[ "$WEB" == success ]] || failing+=("web (web/bun.lock)")
+          if [[ ${#failing[@]} -eq 0 ]]; then
+            if [[ -n "$existing" ]]; then
+              gh api -X POST "repos/$REPO/issues/$existing/comments" -f body="Clean as of $RUN_URL; closing." >/dev/null
+              gh api -X PATCH "repos/$REPO/issues/$existing" -f state=closed >/dev/null
+            fi
+            exit 0
+          fi
+          body=$(printf "The daily audit found advisories in:\n\n%s\n\nReport: %s (artifact \`audit-report\`).\n\nFix by updating the dependency, or add an \`ignore\` with a reason in \`deny.toml\`.\n" \
+            "$(printf -- '- %s\n' "${failing[@]}")" "$RUN_URL")
+          if [[ -n "$existing" ]]; then
+            gh api -X POST "repos/$REPO/issues/$existing/comments" -f body="$body" >/dev/null
+          else
+            gh api -X POST "repos/$REPO/issues" -f title="$title" -f body="$body" >/dev/null
+          fi
+          exit 1

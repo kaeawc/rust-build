@@ -125,7 +125,7 @@ impl Metrics {
         f(&mut self.registry.lock().unwrap_or_else(std::sync::PoisonError::into_inner))
     }
 
-    /// OpenMetrics text exposition.
+    /// `OpenMetrics` text exposition.
     pub fn render(&self) -> String {
         let mut out = String::new();
         let registry = self.registry.lock().unwrap_or_else(std::sync::PoisonError::into_inner);

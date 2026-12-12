@@ -43,7 +43,7 @@ pub struct ServerOptions {
     pub allow: Allowlist,
     /// Advertise ALPN `h2` and accept multiplexed connections.
     pub multiplex: bool,
-    /// Deadline for the whole TLS handshake (ClientHello included).
+    /// Deadline for the whole TLS handshake (`ClientHello` included).
     pub handshake_timeout: Duration,
     pub connect_timeout: Duration,
     pub drain_timeout: Duration,
@@ -71,7 +71,7 @@ impl ServerOptions {
     }
 }
 
-/// What a connection resolved to after the ClientHello.
+/// What a connection resolved to after the `ClientHello`.
 struct Endpoint {
     tls: Arc<ServerConfig>,
     upstream: Option<Arc<str>>,
@@ -102,7 +102,7 @@ fn endpoint(tls: &Arc<ServerConfig>, upstream: Option<String>, allow: &Allowlist
 }
 
 /// Accepts TLS on `listener`. Raw connections go to the route's or default upstream; h2
-/// connections carry one CONNECT stream per tunnelled TCP connection, checked against the
+/// connections carry one CONNECT stream per tunneled TCP connection, checked against the
 /// allowlist.
 pub async fn run_server(
     listener: tokio::net::TcpListener,

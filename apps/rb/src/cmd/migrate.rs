@@ -3,7 +3,7 @@
 use crate::backend::DbArgs;
 
 #[derive(clap::Args)]
-pub struct Args {
+pub(crate) struct Args {
     #[command(subcommand)]
     action: Action,
     /// Use an in-memory migrator (no database), for demos and CI.
@@ -29,7 +29,7 @@ enum Action {
     List,
 }
 
-pub async fn run(a: Args) -> anyhow::Result<()> {
+pub(crate) async fn run(a: Args) -> anyhow::Result<()> {
     if let Action::List = a.action {
         for m in rb_db::migrate::MIGRATIONS {
             println!("{:06} {}", m.version, m.name);
