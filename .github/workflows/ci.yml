@@ -14,7 +14,7 @@ on:
   workflow_dispatch:
     inputs:
       jobs:
-        description: "Comma-separated job ids (fmt,scripts,lint,features,deny,test,coverage,build) or all"
+        description: "Comma-separated job ids (fmt,scripts,lint,features,deny,semver,test,integration,coverage,build) or all"
         required: false
         default: all
         type: string
@@ -278,6 +278,7 @@ jobs:
   # The Postgres and Valkey backends against real servers: migrations up/down/up, PgUserStore,
   # TLS to Postgres (self-signed cert from `rb cert`, trusted through RB_PG_CA) and ValkeyCache.
   integration:
+    if: contains(format(',{0},', inputs.jobs || github.event.client_payload.jobs || 'all'), ',integration,') || (inputs.jobs || github.event.client_payload.jobs || 'all') == 'all'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     services:
@@ -304,18 +305,34 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: rustup show active-toolchain || rustup toolchain install
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+          ref: ${{ inputs.ref || github.event.client_payload.ref }}
+          fetch-depth: 2
+      # Docs- or web-only PR: the steps below skip and the check stays green.
+      - id: changes
+        run: scripts/ci/changes.sh
+        env:
+          EVENT: ${{ github.event_name }}
+      - if: steps.changes.outputs.rust == 'true'
+        run: rustup show active-toolchain || rustup toolchain install
+      - if: steps.changes.outputs.rust == 'true'
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: integration
-          cache-on-failure: true
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
+          save-if: ${{ github.event_name == 'push' }}
+      - id: tools
+        if: steps.changes.outputs.rust == 'true'
+        shell: bash
+        # Pinned in ci/tools.txt (one version for CI and `make tools`).
+        run: echo "list=$(scripts/ci/tools.sh install-action cargo-nextest)" >> "$GITHUB_OUTPUT"
+      - if: steps.changes.outputs.rust == 'true'
+        uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
         with:
-          tool: cargo-nextest
-      - run: cargo build --locked --profile ci -p rb --features postgres,valkey
+          tool: ${{ steps.tools.outputs.list }}
+      - if: steps.changes.outputs.rust == 'true'
+        run: cargo build --locked --profile ci -p rb --features postgres,valkey
       # The service starts without TLS: install a cert for `localhost` and turn ssl on (reload only).
       - name: Enable TLS on Postgres
+        if: steps.changes.outputs.rust == 'true'
         env:
           PG: ${{ job.services.postgres.id }}
         run: |
@@ -332,7 +349,8 @@ jobs:
             sleep 0.5
           done
           echo "Postgres did not turn ssl on" >&2; docker logs "$PG" | tail -20; exit 1
-      - run: cargo nextest run --locked --cargo-profile ci --profile ci -p rb --features postgres,valkey --test e2e -E 'test(/postgres|valkey/)'
+      - if: steps.changes.outputs.rust == 'true'
+        run: cargo nextest run --locked --cargo-profile ci --profile ci -p rb --features postgres,valkey --test e2e -E 'test(/postgres|valkey/)'
 
   # Line coverage under nextest. llvm-cov instruments every crate, so it can't share `test`'s
   # build: its own cache key. Fails below COVERAGE_FLOOR (Makefile), a floor that only rises.
@@ -413,7 +431,7 @@ jobs:
   # passed or were skipped. On main it also lists the merges this run covers.
   ci:
     if: always()
-    needs: [fmt, scripts, lint, features, deny, semver, test, coverage, build]
+    needs: [fmt, scripts, lint, features, deny, semver, test, integration, coverage, build]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
