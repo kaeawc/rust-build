@@ -14,7 +14,8 @@
 # Env: GITHUB_REPOSITORY (owner/name), GH_TOKEN; CRATES_INDEX and CARGO as for publish.sh.
 set -euo pipefail
 
-level=${1:?usage: preflight.sh error|warning}
+level=${1:-}
+[[ "$level" == error || "$level" == warning ]] || { echo "usage: preflight.sh error|warning" >&2; exit 2; }
 here=$(dirname "$0")
 repo=${GITHUB_REPOSITORY:?GITHUB_REPOSITORY is not set}
 problems=()

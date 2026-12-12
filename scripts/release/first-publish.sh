@@ -4,8 +4,9 @@
 #
 #   scripts/release/first-publish.sh
 #
-# Lists the crates crates.io has never seen, publishes them (publish.sh: already-published ones
-# are skipped, so rerun it after a rate limit), then prints each crate's trusted-publisher page and
+# Lists the crates crates.io has never seen and publishes those only (a new version of a crate that
+# is already there waits for the release; rerun this after a rate limit: published crates drop off
+# the list), then prints each crate's trusted-publisher page and
 # the values to enter. Afterwards revoke the token, then merge the release PR.
 #
 # The token: a crates.io API token with the publish-new scope, in CARGO_REGISTRY_TOKEN or from
@@ -27,10 +28,12 @@ else
   fi
   log=$(mktemp)
   trap 'rm -f "$log"' EXIT
-  if ! bash "$here/publish.sh" publish 2>&1 | tee "$log"; then
+  args=()
+  while read -r c; do args+=(-p "$c"); done <<<"$new"
+  if ! "${CARGO:-cargo}" publish --locked "${args[@]}" 2>&1 | tee "$log"; then
     if grep -q '429' "$log"; then
       echo
-      echo "Rate limited: $(grep -o 'try again after [^"]*' "$log" | head -1). Run this again then."
+      echo "Rate limited: $(grep -oE 'try again after [^.]*GMT' "$log" | head -1). Run this again then."
     fi
     exit 1
   fi

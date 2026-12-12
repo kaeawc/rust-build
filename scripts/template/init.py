@@ -2,6 +2,7 @@
 """Rename this template to your project: crate prefix, binary, repository and owner.
 
     scripts/template/init.py --name acme [--bin acme] --repo you/acme-tools [--dry-run] [--strict]
+        [--no-cargo]
 
 --name is the crate prefix (rb-core -> acme-core, rb_core:: -> acme_core::, RB_* -> ACME_*).
 --bin is the CLI binary and its package (rb -> acme; default: --name). --repo is owner/name on
@@ -10,7 +11,8 @@ GitHub (kaeawc/rust-build, the image, the Homebrew tap, CODEOWNERS, the advisory
 Rewrites every tracked text file and renames tracked paths (crates/rb-core -> crates/acme-core,
 apps/rb -> apps/acme), then lists anything that still names the template. Refuses a dirty tree, so
 `git diff` shows exactly what it did; --dry-run only reports; --strict fails (exit 1) if anything
-still names the template. Running it again is a no-op. Then follow docs/template.md.
+still names the template or a re-lock fails; --no-cargo skips the re-lock and rustfmt (no toolchain
+or network: a rename check only). Running it again is a no-op. Then follow docs/template.md.
 """
 import argparse
 import os
@@ -88,6 +90,7 @@ def main():
     ap.add_argument("--repo", required=True, help="owner/name on GitHub")
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--strict", action="store_true", help="exit 1 if anything still names the template")
+    ap.add_argument("--no-cargo", action="store_true", help="skip the Cargo.lock re-lock and rustfmt")
     a = ap.parse_args()
     bin_ = a.bin or a.name
     ident = re.compile(r"[a-z][a-z0-9]*")
@@ -144,7 +147,8 @@ def main():
                 os.rmdir(d)
                 d = os.path.dirname(d)
 
-    if not a.dry_run and changed and shutil.which("cargo"):
+    failed = False
+    if not a.dry_run and changed and not a.no_cargo and shutil.which("cargo"):
         # Renamed packages move in Cargo.lock's order, and the binary's package keeps its old name
         # there (lockfiles get no bare-name rule): re-lock the workspace members, nothing else.
         # From the root, so fuzz/ doesn't switch to its nightly toolchain for this.
@@ -154,6 +158,7 @@ def main():
                 cmd = ["cargo", "update", "--workspace", "--quiet", "--manifest-path", manifest]
                 if subprocess.run(cmd, check=False).returncode:
                     print(f"init: re-lock failed: run `{' '.join(cmd)}`", file=sys.stderr)
+                    failed = True
         # Renames change line lengths: restore rustfmt's layout. rustfmt directly for desktop/ and
         # fuzz/ (their own workspaces), as CI's fmt job does, so nothing is fetched.
         subprocess.run(["cargo", "fmt", "--all"], check=False)
@@ -167,17 +172,23 @@ def main():
     if left:
         print("Still naming the template (check each, then edit or keep):")
         print(left)
-        if a.strict:
-            sys.exit(1)
+        failed = True
+    if failed and a.strict:
+        sys.exit(1)
     print("Next: docs/template.md (settings, secrets, what to strip).")
+
+
+LEFT_PATTERN = rf"{OLD_REPO}|{OLD_OWNER}|\b{OLD_PREFIX}[-_][a-z]|\bRB_[A-Z]"
+LEFT = re.compile(LEFT_PATTERN, re.IGNORECASE)
 
 
 def leftovers():
     out = subprocess.run(
-        ["git", "grep", "-nIi", "-E", rf"{OLD_REPO}|{OLD_OWNER}|\b{OLD_PREFIX}[-_][a-z]|\bRB_[A-Z]", "--", ".", *(f":!{o}" for o in OWN)],
+        ["git", "grep", "-nIi", "-E", LEFT_PATTERN, "--", ".", *(f":!{o}" for o in OWN)],
         text=True, capture_output=True, check=False,
     ).stdout
-    return "\n".join(l for l in out.splitlines() if not KEEP.search(l))
+    # A line keeps its outside links, but anything else on it that names the template is reported.
+    return "\n".join(l for l in out.splitlines() if LEFT.search(KEEP.sub("", l.split(":", 2)[-1])))
 
 
 if __name__ == "__main__":

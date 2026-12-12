@@ -5,11 +5,12 @@
 # its dependency policy. CI's Template workflow runs this; locally it checks HEAD, not the
 # working tree.
 #
-#   scripts/template/check.sh [--no-test]     --no-test: rename and leftover checks only
+#   scripts/template/check.sh [--no-test]     --no-test: rename and leftover checks only (no cargo)
 set -euo pipefail
 
-run_tests=1
-[[ "${1:-}" == "--no-test" ]] && run_tests=0
+run_tests=1 cargo_flag=()
+# Without the tests, nothing needs a toolchain: skip init's re-lock and rustfmt too.
+[[ "${1:-}" == "--no-test" ]] && run_tests=0 cargo_flag=(--no-cargo)
 
 root=$(git rev-parse --show-toplevel)
 dir=$(mktemp -d "${TMPDIR:-/tmp}/template-check.XXXXXX")
@@ -22,7 +23,7 @@ cd "$dir/acme"
 commit() { git add -A && git -c user.name=template-check -c user.email=template-check@example.invalid commit -qm "$1"; }
 git init -q && commit template
 
-init() { python3 scripts/template/init.py --name acme --bin ac --repo example/acme-tools --strict; }
+init() { python3 scripts/template/init.py --name acme --bin ac --repo example/acme-tools --strict ${cargo_flag[@]+"${cargo_flag[@]}"}; }
 
 echo "== init"
 init

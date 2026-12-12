@@ -1490,19 +1490,26 @@ fn script(name: &str) -> std::path::PathBuf {
 /// except `metadata`. Returns (success, stdout, recorded cargo calls).
 #[cfg(unix)]
 fn publish_sh(ws: &std::path::Path, index: &std::path::Path, cmd: &str) -> (bool, String, String) {
+    release_sh_with_fake_cargo("publish.sh", ws, index, &[cmd])
+}
+
+/// Runs the release script `name` with `args`, as `publish_sh` does.
+#[cfg(unix)]
+fn release_sh_with_fake_cargo(name: &str, ws: &std::path::Path, index: &std::path::Path, args: &[&str]) -> (bool, String, String) {
     let calls = ws.join("calls");
     let _ = std::fs::remove_file(&calls);
     let fake = ws.join("fake-cargo");
     write(&fake, &format!("#!/bin/sh\nif [ \"$1\" = metadata ]; then exec cargo \"$@\"; fi\necho \"$*\" >> '{}'\n", calls.display()));
     std::fs::set_permissions(&fake, std::os::unix::fs::PermissionsExt::from_mode(0o755)).expect("chmod fake cargo");
     let out = std::process::Command::new("bash")
-        .arg(script("publish.sh"))
-        .arg(cmd)
+        .arg(script(name))
+        .args(args)
         .current_dir(ws)
         .env("CARGO", &fake)
         .env("CRATES_INDEX", index)
+        .env("GITHUB_REPOSITORY", "owner/repo")
         .output()
-        .expect("run publish.sh");
+        .expect("run a release script");
     let recorded = std::fs::read_to_string(&calls).unwrap_or_default();
     (out.status.success(), String::from_utf8_lossy(&out.stdout).into_owned(), recorded)
 }
@@ -1639,6 +1646,26 @@ fn release_preflight_fails_on_unpublished_crates_and_warns_on_missing_environmen
     let (ok, out) = preflight_sh(&ws, &index, "error", &[]);
     assert!(ok, "{out}");
     assert!(out.starts_with("release setup: ok (release crates-io;"), "{out}");
+
+    let (ok, out) = preflight_sh(&ws, &index, "Error", &[]);
+    assert!(!ok && out.is_empty(), "an unknown level is a usage error, not a silent pass: {out}");
+}
+
+#[test]
+#[cfg(unix)]
+fn first_publish_publishes_only_crates_the_index_has_never_seen() {
+    let ws = publish_workspace("first-publish");
+    let index = ws.join("index");
+    // `ab` is up to date and `abc` has an older release: neither is new, so neither goes up with
+    // the personal token (abc 0.2.0 waits for the release). `beta` was never published.
+    write(&index.join("2/ab"), &index_line("ab", "0.2.0"));
+    write(&index.join("3/a/abc"), &index_line("abc", "0.1.0"));
+    let (ok, out, calls) = release_sh_with_fake_cargo("first-publish.sh", &ws, &index, &[]);
+    assert!(ok, "{out}");
+    assert_eq!(calls, "publish --locked -p beta\n");
+    assert!(out.contains("Never published (1): beta "), "{out}");
+    assert!(out.contains("https://crates.io/crates/beta/settings/new-trusted-publisher"), "{out}");
+    assert!(out.contains("Repository owner: owner   Repository name: repo"), "{out}");
 }
 
 #[test]
