@@ -905,6 +905,195 @@ async fn sni_routes_pick_upstream_and_certificate_and_metrics_are_served() {
     srv.shutdown().await;
 }
 
+// ---------------------------------------------------------------------------------------------
+// Postgres 17 / Valkey 8 (features `postgres` / `valkey`). Each test skips unless its
+// `RB_TEST_*` variable points at a server; CI's `integration` job sets them all.
+// ---------------------------------------------------------------------------------------------
+
+#[cfg(any(feature = "postgres", feature = "valkey"))]
+fn test_env(var: &str) -> Option<String> {
+    let v = std::env::var(var).ok().filter(|v| !v.is_empty());
+    if v.is_none() {
+        eprintln!("skipping: {var} is not set");
+    }
+    v
+}
+
+/// Migrations up → down → up, then `PgUserStore` on the migrated schema. One test, because
+/// migrating down drops the tables any concurrent test would use.
+#[cfg(feature = "postgres")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn postgres_migrations_round_trip_and_user_store() {
+    use rb_db::migrate::{MIGRATIONS, Migrator};
+    use rb_server::{NewUser, PgUserStore, UserStore};
+
+    let Some(url) = test_env("RB_TEST_DATABASE_URL") else { return };
+    let pool = rb_db::pg::pool(&url, 4).expect("pool");
+    let m = rb_db::pg::PgMigrator::new(pool.clone());
+    let users_table = async || -> bool {
+        let c = pool.get().await.expect("conn");
+        let row = c.query_one("SELECT to_regclass('users') IS NOT NULL", &[]).await.expect("to_regclass");
+        row.get(0)
+    };
+    let versions: Vec<i64> = MIGRATIONS.iter().map(|m| m.version).collect();
+    let last = versions.last().copied();
+
+    // Start from an empty schema, whatever an earlier local run left behind.
+    while m.down_one().await.expect("reset").is_some() {}
+
+    assert_eq!(m.up_all().await, Ok(versions.clone()));
+    let st = m.status().await.expect("status");
+    assert_eq!((st.current, st.dirty, st.pending()), (last, false, vec![]));
+    assert_eq!(m.up_one().await, Ok(None), "nothing left to apply");
+    assert!(users_table().await);
+
+    let mut downs = Vec::new();
+    while let Some(v) = m.down_one().await.expect("down") {
+        downs.push(v);
+    }
+    let expected: Vec<i64> = versions.iter().rev().skip(1).copied().collect();
+    assert_eq!(downs, expected, "each down reports the version that becomes current");
+    assert_eq!(m.status().await.map(|s| (s.current, s.dirty)), Ok((None, false)));
+    assert!(!users_table().await, "down files drop what up files create");
+
+    assert_eq!(m.up_one().await, Ok(versions.first().copied()));
+    assert_eq!(m.up_all().await, Ok(versions[1..].to_vec()));
+
+    let store = PgUserStore(pool.clone());
+    store.ping().await.expect("ping");
+    let ada = store.create(NewUser { name: "ada".into() }).await.expect("create");
+    let grace = store.create(NewUser { name: "grace".into() }).await.expect("create");
+    assert_eq!((ada.name.as_str(), grace.name.as_str()), ("ada", "grace"));
+    assert!(grace.id > ada.id, "ids ascend");
+    assert_eq!(store.list(None, 10).await.expect("list"), vec![ada.clone(), grace.clone()]);
+    assert_eq!(store.list(Some(ada.id), 10).await.expect("list after"), vec![grace.clone()]);
+    assert_eq!(store.list(None, 1).await.expect("list limit"), vec![ada]);
+    assert_eq!(store.list(Some(grace.id), 10).await.expect("list past end"), vec![]);
+}
+
+/// TLS to Postgres: `RB_TEST_DATABASE_TLS_URL` (`sslmode=require`) to a server whose self-signed
+/// certificate is in `RB_PG_CA`. The connection must be encrypted, and must fail without that CA.
+#[cfg(feature = "postgres")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn postgres_over_tls_trusts_rb_pg_ca_only() {
+    let Some(url) = test_env("RB_TEST_DATABASE_TLS_URL") else { return };
+    assert!(std::env::var_os("RB_PG_CA").is_some(), "RB_TEST_DATABASE_TLS_URL needs RB_PG_CA");
+
+    let pool = rb_db::pg::pool(&url, 1).expect("pool");
+    let c = pool.get().await.expect("connect over TLS");
+    let row = c.query_one("SELECT ssl FROM pg_stat_ssl WHERE pid = pg_backend_pid()", &[]).await.expect("pg_stat_ssl");
+    assert!(row.get::<_, bool>(0), "connection is encrypted");
+
+    let cfg: rb_db::pg::tokio_postgres::Config = url.parse().expect("url");
+    let webpki_only =
+        rb_tls::client_config(rb_tls::ClientOptions { trust: rb_tls::Trust::WebPki, alpn: vec![b"postgresql".to_vec()], identity: None })
+            .expect("client config");
+    let r = cfg.connect(rb_db::pg::MakeRustls::new(webpki_only)).await;
+    assert!(r.is_err(), "a self-signed server certificate is rejected without RB_PG_CA");
+}
+
+/// `PgStore` against the same `Store` contract suite `MemStore` runs in-module (claims under
+/// contention, uniqueness, retries, rescue, periodic exactly-once, clean, LISTEN wakeups), plus
+/// transactional enqueue. Runs in its own schema: the migrations test drops the public tables.
+#[cfg(feature = "postgres")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn postgres_job_store_meets_the_store_contract() {
+    use rb_core::cache::BoxFut;
+    use rb_db::migrate::Migrator;
+    use rb_jobs::conformance::{Harness, run_all};
+    use rb_jobs::{NewJob, PgStore, PingArgs, Store};
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    struct Pg {
+        pool: rb_db::pg::Pool,
+        store: Arc<dyn Store>,
+    }
+    impl Harness for Pg {
+        fn fresh(&self) -> BoxFut<'_, Arc<dyn Store>> {
+            Box::pin(async {
+                let c = self.pool.get().await.expect("conn");
+                c.batch_execute("TRUNCATE rb_job, rb_periodic").await.expect("truncate");
+                self.store.clone()
+            })
+        }
+        fn now(&self) -> SystemTime {
+            UNIX_EPOCH + rb_core::clock::Clock::unix(&rb_core::clock::System)
+        }
+        // Moving every stored time back is moving the database's clock forward.
+        fn advance(&self, d: Duration) -> BoxFut<'_, ()> {
+            Box::pin(async move {
+                let c = self.pool.get().await.expect("conn");
+                let back = d.as_secs_f64();
+                c.execute(
+                    "UPDATE rb_job SET scheduled_at = scheduled_at - make_interval(secs => $1),
+                         attempted_at = attempted_at - make_interval(secs => $1),
+                         finalized_at = finalized_at - make_interval(secs => $1),
+                         created_at = created_at - make_interval(secs => $1)",
+                    &[&back],
+                )
+                .await
+                .expect("shift jobs");
+                c.execute("UPDATE rb_periodic SET next_run_at = next_run_at - make_interval(secs => $1)", &[&back])
+                    .await
+                    .expect("shift periodic");
+            })
+        }
+    }
+
+    let Some(url) = test_env("RB_TEST_DATABASE_URL") else { return };
+    let schema = format!("rb_jobs_e2e_{}", std::process::id());
+    let admin = rb_db::pg::pool(&url, 1).expect("pool");
+    admin.get().await.expect("conn").batch_execute(&format!("CREATE SCHEMA {schema}")).await.expect("create schema");
+    let sep = if url.contains('?') { '&' } else { '?' };
+    let url = format!("{url}{sep}options=-c%20search_path%3D{schema}");
+    let pool = rb_db::pg::pool(&url, 16).expect("pool");
+    rb_db::pg::PgMigrator::new(pool.clone()).up_all().await.expect("migrate");
+
+    let store: Arc<dyn Store> = Arc::new(PgStore::new(pool.clone(), Some(&url)).await.expect("store with LISTEN"));
+    let h = Pg { pool: pool.clone(), store: store.clone() };
+    run_all(&h).await;
+
+    // insert_in: the job (and its wakeup) exist only if the caller's transaction commits.
+    h.fresh().await;
+    let job = || NewJob::from_args(&PingArgs { message: "tx".into() }, h.now()).expect("job");
+    let mut c = pool.get().await.expect("conn");
+    let tx = c.transaction().await.expect("begin");
+    assert!(PgStore::insert_in(&*tx, &job()).await.expect("insert_in").is_some());
+    tx.rollback().await.expect("rollback");
+    assert_eq!(store.counts().await.expect("counts").available, 0, "rolled back: no job");
+    let tx = c.transaction().await.expect("begin");
+    let id = PgStore::insert_in(&*tx, &job()).await.expect("insert_in");
+    tx.commit().await.expect("commit");
+    assert!(id.is_some());
+    assert_eq!(store.counts().await.expect("counts").available, 1, "committed: one job");
+    drop(c);
+
+    admin.get().await.expect("conn").batch_execute(&format!("DROP SCHEMA {schema} CASCADE")).await.expect("drop schema");
+}
+
+#[cfg(feature = "valkey")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn valkey_cache_get_set_incr() {
+    use rb_core::cache::Cache;
+
+    let Some(url) = test_env("RB_TEST_VALKEY_URL") else { return };
+    let cache = rb_db::valkey::ValkeyCache::connect(&url).await.expect("connect");
+    cache.ping().await.expect("ping");
+    // Per-process keys: reruns against the same server don't see each other's values.
+    let key = |name: &str| format!("rb-e2e:{}:{name}", std::process::id());
+
+    assert_eq!(cache.get(&key("missing")).await, Ok(None));
+    cache.set(&key("plain"), "v1".into(), None).await.expect("set");
+    assert_eq!(cache.get(&key("plain")).await, Ok(Some("v1".into())));
+    cache.set(&key("plain"), "v2".into(), None).await.expect("overwrite");
+    assert_eq!(cache.get(&key("plain")).await, Ok(Some("v2".into())));
+    cache.set(&key("ttl"), "x".into(), Some(Duration::from_secs(60))).await.expect("set with ttl");
+    assert_eq!(cache.get(&key("ttl")).await, Ok(Some("x".into())));
+    assert_eq!(cache.incr(&key("gen")).await, Ok(1));
+    assert_eq!(cache.incr(&key("gen")).await, Ok(2));
+    assert_eq!(cache.get(&key("gen")).await, Ok(Some("2".into())));
+}
+
 // docs/benchmarks.md is the one source of published numbers (AGENTS.md, "Benchmarks and public
 // docs"): every measured row is dated, names a known machine and a command, and the README only
 // quotes rows that exist.
@@ -1330,6 +1519,7 @@ fn release_script(dir: &std::path::Path, name: &str, args: &[&str], env: &[(&str
     (out.status.code(), String::from_utf8_lossy(&out.stdout).into_owned(), String::from_utf8_lossy(&out.stderr).into_owned())
 }
 
+#[cfg(unix)]
 const CHANGELOG: &str = "# Changelog\n\n## [Unreleased]\n\n### Fixed\n\n- the thing\n\n## [0.1.0] - 2026-01-01\n\n- first\n";
 
 /// A repository holding this checkout's Cargo.toml and desktop/Cargo.toml plus `changelog`, with
@@ -1376,6 +1566,42 @@ fn changelog_cut_moves_unreleased_entries_under_the_version() {
     let (code, _, err) = release_script(&dir, "changelog.sh", &["cut", "0.2.0", "2026-12-12"], &[]);
     assert_eq!(code, Some(1));
     assert!(err.contains("already has a [0.2.0]"), "{err}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// apps/rb/Cargo.toml's `cargo binstall` templates name the archive package-cli.sh builds and the
+/// binary inside it; a template that drifts from the archive layout fails the check.
+#[test]
+#[cfg(unix)]
+fn binstall_metadata_names_the_packaged_archive() {
+    let dir = scratch("binstall");
+    let target = "x86_64-unknown-linux-gnu";
+    write(&dir.join(format!("target/{target}/dist/rb")), "rb");
+    write(&dir.join("README.md"), "readme");
+    write(&dir.join("LICENSE"), "license");
+    let (code, _, err) = release_script(&dir, "package-cli.sh", &["0.2.0", target], &[]);
+    assert_eq!(code, Some(0), "{err}");
+
+    let manifest = repo_root().join("apps/rb/Cargo.toml");
+    let manifest = manifest.to_str().expect("utf-8 path");
+    let env = [("MANIFEST", manifest), ("TARGETS", target)];
+    let (code, out, err) = release_script(&dir, "check-binstall.sh", &["dist", "0.2.0"], &env);
+    assert_eq!(code, Some(0), "{err}");
+    assert!(out.contains(&format!("rb-0.2.0-{target}.tar.gz → rb-0.2.0-{target}/rb")), "{out}");
+
+    // A `v` in the archive's directory (the tag has one, the archive doesn't) is caught.
+    let drifted = dir.join("drifted.toml");
+    write(&drifted, &repo_file("apps/rb/Cargo.toml").replace("bin-dir = \"rb-", "bin-dir = \"rb-v"));
+    let env = [("MANIFEST", drifted.to_str().expect("utf-8 path")), ("TARGETS", target)];
+    let (code, _, err) = release_script(&dir, "check-binstall.sh", &["dist", "0.2.0"], &env);
+    assert_eq!(code, Some(1));
+    assert!(err.contains(&format!("bin-dir rb-v0.2.0-{target}/rb is not in")), "{err}");
+
+    // A target with no archive in dist is caught too.
+    let env = [("MANIFEST", manifest), ("TARGETS", "aarch64-apple-darwin")];
+    let (code, _, err) = release_script(&dir, "check-binstall.sh", &["dist", "0.2.0"], &env);
+    assert_eq!(code, Some(1));
+    assert!(err.contains("rb-0.2.0-aarch64-apple-darwin.tar.gz, which is not in dist"), "{err}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
