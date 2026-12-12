@@ -11,6 +11,8 @@ release's heading.
 - `rb mcp`: an MCP server over stdio with one tool per capability-table method. Tool annotations
   come from each method's safety class, and results carry the full JSON as text (plus
   `structuredContent` on protocol revision 2025-06-18).
+- `cargo binstall` metadata on `rb`: `cargo binstall --git https://github.com/kaeawc/rust-build rb`
+  installs the prebuilt release binary for Linux, macOS or Windows instead of compiling it.
 - Table walk (e2e test): every capability-table method is called through HTTP `/api/call`,
   `rb mcp` and `rb call`, and judged against `apps/rb/tests/table-walk/baseline.json`. A new
   method that needs parameters and has no entry in `fixtures.json` fails it as a gap. Each run
