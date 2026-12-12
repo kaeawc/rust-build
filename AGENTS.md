@@ -4,7 +4,8 @@ Rust port of golang-build: API server, CLI clients, TLS tunnel, and a Rune deskt
 
 ## Working rules
 
-- Push directly to `main`.
+- Work on a branch and open a pull request: it squash-merges once the `ci` check is green and
+  the review has no blocking finding. Never push to `main`.
 - New dependencies go in root `[workspace.dependencies]` with `default-features = false` and only
   the features used; crates reference them with `{ workspace = true }`. Never add a crate that
   pulls `aws-lc-rs`/`aws-lc-sys` — TLS stays on `ring` (`cargo tree -i aws-lc-rs` must fail).

@@ -151,3 +151,12 @@ PR CI runs them at a fixed seed (`PBT_SEED` in `ci.yml`). The nightly `Propertie
 `make props` run 50,000 cases per property at a random seed. A bug they find gets a named minimal
 regression test beside the fix (see `a_cancelled_probe_frees_the_slot`). Local failures are saved
 in `.tear-failures/` (ignored by git) and replayed first on the next run.
+
+## AGENTS.md
+
+Every coding agent reads AGENTS.md on every turn (CLAUDE.md includes it), so each byte costs
+tokens all session, and its long multi-item lines were the most conflicted file in parallel work.
+It keeps a fixed skeleton, in order: Working rules, Layout, Benchmarks and public docs, CI, Build &
+validate, Unsafe boundaries, Map. The e2e test `agents_md_keeps_its_sections_and_size_budget`
+holds the rules to 9,000 bytes and the Map to 3,000 (one line per crate). A rule that needs more
+than a few lines links to a doc here instead; the budget doesn't rise.

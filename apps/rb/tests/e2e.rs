@@ -1748,6 +1748,25 @@ fn changelog_cut_moves_unreleased_entries_under_the_version() {
     assert!(err.contains("already has a [0.2.0]"), "{err}");
 }
 
+/// AGENTS.md is read on every agent turn, so its size is a cost on every turn: it keeps its
+/// sections in order and within a byte budget (issue #36). Grow the rules by moving detail into
+/// docs/, not by raising the budget.
+#[test]
+fn agents_md_keeps_its_sections_and_size_budget() {
+    let agents = repo_file("AGENTS.md");
+    let sections: Vec<&str> = agents.lines().filter_map(|l| l.strip_prefix("## ")).collect();
+    assert_eq!(
+        sections,
+        ["Working rules", "Layout", "Benchmarks and public docs", "CI", "Build & validate", "Unsafe boundaries", "Map"],
+        "AGENTS.md sections changed: update this list and docs/development.md together"
+    );
+    let map = agents.find("\n## Map\n").expect("a Map section");
+    let (rules, map) = agents.split_at(map);
+    assert!(rules.len() <= 9_000, "AGENTS.md rules are {} bytes, over the 9,000 budget", rules.len());
+    assert!(map.len() <= 3_000, "AGENTS.md Map is {} bytes, over the 3,000 budget: one line per crate", map.len());
+    assert!(!agents.contains("Push directly to `main`"), "branch and PR, never push to main");
+}
+
 /// The rows of the README table under `heading`: each row's first cell.
 fn readme_table_keys(heading: &str) -> Vec<String> {
     let readme = repo_file("README.md");
