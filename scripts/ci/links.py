@@ -18,15 +18,20 @@ import urllib.parse
 
 INLINE = re.compile(r"!?\[(?:[^\[\]]|\[[^\]]*\])*\]\(\s*<?([^)\s>]+)>?(?:\s+[\"'(][^)]*)?\)")
 REFDEF = re.compile(r"^\s{0,3}\[[^\]]+\]:\s*<?(\S+?)>?(?:\s+.*)?$")
-HEADING = re.compile(r"^\s{0,3}(#{1,6})\s+(.*?)\s*#*\s*$")
+# ATX: a closing run of # goes only when a space precedes it (`# C#` keeps its #).
+HEADING = re.compile(r"^\s{0,3}(#{1,6})\s+(.*?)(?:\s+#+)?\s*$")
+# Setext: a paragraph line underlined with === (h1) or --- (h2).
+SETEXT = re.compile(r"^\s{0,3}(=+|-+)\s*$")
+PARAGRAPH = re.compile(r"^\s{0,3}[^\s#>|<*+\-=`~]")
 EXPLICIT = re.compile(r"""<a\s+[^>]*(?:id|name)\s*=\s*["']([^"']+)["']""", re.IGNORECASE)
 FENCE = re.compile(r"^\s{0,3}(`{3,}|~{3,})")
 FRAGMENT = re.compile(r"^changelog\.d/(?!README\.md$)[^/]+\.md$")
 CODE = re.compile(r"(`+)(?:(?!\1).)+?\1")
 
 
-def lines_outside_code(text):
-    """(line number, line) for lines outside fenced blocks, with inline code spans blanked."""
+def lines_outside_code(text, blank_code=True):
+    """(line number, line) for lines outside fenced blocks, with inline code spans blanked unless
+    blank_code is false (headings keep their code text: GitHub's slug does)."""
     fence = None
     for n, line in enumerate(text.splitlines(), 1):
         m = FENCE.match(line)
@@ -37,7 +42,7 @@ def lines_outside_code(text):
         if m:
             fence = m.group(1)
             continue
-        yield n, CODE.sub(lambda c: " " * len(c.group(0)), line)
+        yield n, CODE.sub(lambda c: " " * len(c.group(0)), line) if blank_code else line
 
 
 def slug(heading):
@@ -56,10 +61,15 @@ def anchors(path):
         found, seen = set(), {}
         with open(path, encoding="utf-8") as f:
             text = f.read()
-        for _, line in lines_outside_code(text):
+        prev = ""
+        for _, line in lines_outside_code(text, blank_code=False):
             m = HEADING.match(line)
-            if m:
-                s = slug(m.group(2))
+            title = m.group(2) if m else None
+            if title is None and SETEXT.match(line) and PARAGRAPH.match(prev):
+                title = prev.strip()
+            prev = line
+            if title is not None:
+                s = slug(title)
                 k = seen.get(s, 0)
                 seen[s] = k + 1
                 found.add(s if k == 0 else f"{s}-{k}")

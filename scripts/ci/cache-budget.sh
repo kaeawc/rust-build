@@ -9,8 +9,8 @@
 #   scripts/ci/cache-budget.sh [budget-bytes]     report; exit 1 above the budget (default 8 GB)
 #   scripts/ci/cache-budget.sh --stale            print the ids of superseded entries
 #
-# Entries are grouped by key with its trailing hash segments removed (rust-cache keys end in an
-# environment hash and a lockfile hash), per ref. A group with more than one entry holds stale
+# Entries are grouped by key without its last segment (rust-cache keys end in an environment hash,
+# kept, and a lockfile hash, dropped; fuzz corpus keys end in a run id), per ref. A group with more than one entry holds stale
 # copies: the newest stays, the rest are superseded. Report goes to stdout and, in Actions, to the
 # step summary; a superseded entry is a warning, an over-budget total an error.
 set -euo pipefail
@@ -26,7 +26,7 @@ esac
 # id key size ref accessed -> group ref accessed id size, newest first within a group.
 rows=$(awk -F'\t' 'NF >= 5 {
   g = $2
-  while (match(g, /-[0-9a-f]+$/) && RLENGTH > 8) g = substr(g, 1, RSTART - 1)
+  if (match(g, /-[0-9a-f]+$/) && RLENGTH > 8) g = substr(g, 1, RSTART - 1)
   print g "\t" $4 "\t" $5 "\t" $1 "\t" $3
 }' | sort -t$'\t' -k1,1 -k2,2 -k3,3r)
 

@@ -42,9 +42,11 @@ up=$(TEMPLATE_URL="$root" TEMPLATE_REF=HEAD scripts/template/update.sh 2>&1)
 echo "$up"
 grep -qx "commit = \"$head\"" .template.toml || { echo "check: .template.toml should record $head" >&2; exit 1; }
 grep -q '^Up to date with ' <<<"$up" || { echo "check: nothing to take from the commit it came from" >&2; exit 1; }
-patch=$(printf 'diff --git a/crates/rb-core/src/lib.rs b/crates/rb-core/src/lib.rs\n+use rb_core::clock; // rb serve, RB_PORT\n' |
+# A template diff is renamed file by file; the template's own machinery keeps its names.
+own=$'diff --git a/scripts/template/init.py b/scripts/template/init.py\n OLD = "kaeawc", "rust-build", "rb"'
+patch=$(printf '%s\n' $'diff --git a/crates/rb-core/src/lib.rs b/crates/rb-core/src/lib.rs\n+use rb_core::clock; // rb serve, RB_PORT' "$own" |
   python3 scripts/template/init.py --filter --name acme --bin ac --repo example/acme-tools)
-want=$(printf 'diff --git a/crates/acme-core/src/lib.rs b/crates/acme-core/src/lib.rs\n+use acme_core::clock; // ac serve, ACME_PORT')
+want=$'diff --git a/crates/acme-core/src/lib.rs b/crates/acme-core/src/lib.rs\n+use acme_core::clock; // ac serve, ACME_PORT\n'"$own"
 [[ "$patch" == "$want" ]] || { printf 'check: --filter gave\n%s\nwant\n%s\n' "$patch" "$want" >&2; exit 1; }
 ((run_tests)) || exit 0
 

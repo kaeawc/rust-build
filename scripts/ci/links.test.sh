@@ -18,12 +18,22 @@ cat >docs/guide.md <<'MD'
 ## Build loop
 
 <a id="row-b1"></a>
+
+## Frontend (`web/`)
+
+Usage notes
+-----------
+
+# C#
+
+## Closed ##
 MD
 cat >README.md <<'MD'
 # Readme
 
 Good: [guide](docs/guide.md), [anchor](docs/guide.md#build-loop), [second](docs/guide.md#build-loop-1),
 [explicit](docs/guide.md#row-b1), [dir](docs/), [self](#readme), [root](/docs/guide.md),
+[code](docs/guide.md#frontend-web) [setext](docs/guide.md#usage-notes) [sharp](docs/guide.md#c) [closed](docs/guide.md#closed),
 [site](https://example.com/missing), ![img](docs/guide.md "title"), `[code](missing.md)`.
 
 ```
@@ -38,8 +48,8 @@ printf -- '[up](../README.md)\n' >changelog.d/README.md
 git add -A
 
 out=$(python3 -I "$here/links.py") && no "broken links pass"
-want="README.md:12: docs/missing.md: no such file
-README.md:12: docs/guide.md#nope: no heading #nope in docs/guide.md"
+want="README.md:13: docs/missing.md: no such file
+README.md:13: docs/guide.md#nope: no heading #nope in docs/guide.md"
 [[ "$out" == "$want" ]] || no "got:
 $out
 want:

@@ -14,8 +14,11 @@ repo=${1:-${GITHUB_REPOSITORY:-$(gh repo view --json nameWithOwner --jq .nameWit
 file="$(dirname "$0")/../../.github/labels.tsv"
 
 have="" page=1
-while rows=$(gh api "repos/$repo/labels?per_page=100&page=$page" \
-  --jq '.[] | [.name, .color, (.description // "")] | @tsv') && [[ -n "$rows" ]]; do
+while :; do
+  # An API error stops here: an empty list would make every label look missing.
+  rows=$(gh api "repos/$repo/labels?per_page=100&page=$page" \
+    --jq '.[] | [.name, .color, (.description // "")] | @tsv')
+  [[ -n "$rows" ]] || break
   have+="$rows"$'\n'
   page=$((page + 1))
 done
@@ -23,13 +26,16 @@ done
 while IFS=$'\t' read -r name color desc; do
   [[ -z "$name" || "$name" == \#* ]] && continue
   [[ "$name" =~ ^[a-z0-9:-]+$ && "$color" =~ ^[0-9a-f]{6}$ ]] || { echo "labels.tsv: bad line: $name" >&2; exit 2; }
-  current=$(awk -F'\t' -v n="$name" '$1 == n' <<<"$have")
+  # GitHub label names are case-insensitive: `Bug` is the label `bug`.
+  current=$(awk -F'\t' -v n="$name" 'tolower($1) == n' <<<"$have")
   if [[ -z "$current" ]]; then
     echo "create $name"
     $dry || gh api -X POST "repos/$repo/labels" --silent -f name="$name" -f color="$color" -f description="$desc"
   elif [[ "$current" != "$name"$'\t'"$color"$'\t'"$desc" ]]; then
     echo "update $name"
-    $dry || gh api -X PATCH "repos/$repo/labels/${name//:/%3A}" --silent -f color="$color" -f description="$desc"
+    old=${current%%$'\t'*}
+    old=${old// /%20}
+    $dry || gh api -X PATCH "repos/$repo/labels/${old//:/%3A}" --silent -f new_name="$name" -f color="$color" -f description="$desc"
   else
     echo "ok $name"
   fi

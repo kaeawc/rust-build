@@ -109,7 +109,7 @@ A copy from a template keeps no link to the template's history, so fixes to the 
 
 ```bash
 scripts/template/update.sh                          # template commits you haven't taken, one line each
-scripts/template/update.sh --patch | git apply -3   # their diff, with your crate prefix and binary
+scripts/template/update.sh --patch | git apply --reject   # their diff, with your names
 scripts/template/update.sh --mark                   # after committing: record them as taken
 ```
 
@@ -118,6 +118,9 @@ records it in `.template.toml`; commit that. The list covers only the paths a de
 shares with the template (`paths` in `update.sh`): build and lint config, `.github`, `ci/`,
 `scripts/`, `rb-testkit` and the development docs. Each template commit there says in its subject
 what changed, so the list reads as the changes to consider. `--patch` renames the diff with the
-same rules as `init.py`; `git apply -3` leaves a conflict where your copy has moved on. Take what
+same rules as `init.py` (the template's own files in `scripts/template/` keep its names, as
+`init.py` left them); `git apply --reject` applies what fits and leaves a `.rej` file for each
+hunk where your copy has moved on (a 3-way `-3` can't work: the patch's blob ids are the
+template's, its text is renamed). Take what
 fits, skip the rest, and `--mark` either way so the next list starts after it.
 

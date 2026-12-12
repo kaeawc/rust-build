@@ -75,6 +75,18 @@ def rewrite(text, path, table, bin_):
     return text
 
 
+def filter_diff(text, table, bin_):
+    """Rename a template diff for this project, file by file: a file of the template machinery
+    (OWN) keeps the template's names, as init.py left it."""
+    out, own = [], False
+    for line in text.splitlines(keepends=True):
+        m = re.match(r"diff --git a/(\S+) b/", line)
+        if m:
+            own = m.group(1).startswith(OWN)
+        out.append(line if own else rewrite(line, "", table, bin_))
+    return "".join(out)
+
+
 def new_path(path, name, bin_, repo):
     parts = []
     for p in path.split("/"):
@@ -107,7 +119,7 @@ def main():
     owner, repo = a.repo.split("/")
     table = rules(a.name, bin_, owner, repo)
     if a.filter:
-        sys.stdout.write(rewrite(sys.stdin.read(), "", table, bin_))
+        sys.stdout.write(filter_diff(sys.stdin.read(), table, bin_))
         return
     os.chdir(git("rev-parse", "--show-toplevel").strip())
     if not a.dry_run and git("status", "--porcelain").strip():

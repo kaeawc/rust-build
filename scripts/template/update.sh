@@ -4,7 +4,7 @@
 # the test kit, the development docs.
 #
 #   scripts/template/update.sh               list the template commits since the recorded one
-#   scripts/template/update.sh --patch       their diff, renamed to this project: | git apply -3
+#   scripts/template/update.sh --patch       their diff, renamed to this project: | git apply --reject
 #   scripts/template/update.sh --mark [REF]  record REF (default: the template's main) as taken
 #
 # Reads .template.toml (written by init.py). The first run turns its `tree` into the template
@@ -17,8 +17,9 @@ cd "$(git rev-parse --show-toplevel)"
 f=.template.toml
 [[ -f "$f" ]] || { echo "update: no $f here (scripts/template/init.py writes it)" >&2; exit 2; }
 get() { sed -n "s/^$1 = \"\(.*\)\"\$/\1/p" "$f"; }
-set_line() { # set_line key value: replace the `tree` or `commit` line
-  awk -v k="$1" -v v="$2" '/^(tree|commit) = / { print k " = \"" v "\""; next } { print }' "$f" >"$f.tmp"
+set_line() { # set_line key value: replace the `tree` or `commit` line, or add one
+  awk -v k="$1" -v v="$2" '/^(tree|commit) = / { if (!done) print k " = \"" v "\""; done = 1; next }
+    { print } END { if (!done) print k " = \"" v "\"" }' "$f" >"$f.tmp"
   mv "$f.tmp" "$f"
 }
 template=$(get template) name=$(get name) bin=$(get bin) repo=$(get repo)
@@ -41,12 +42,32 @@ fi
 
 # Template-side paths: the diff is between two template commits, so they carry its names.
 paths=(
-  .cargo .config .github ci scripts crates/rb-testkit
-  .editorconfig .gitattributes .gitignore .shellcheckrc _typos.toml bacon.toml clippy.toml deny.toml
-  rustfmt.toml rust-toolchain.toml Cargo.toml Makefile
-  docs/ci.md docs/development.md docs/fuzzing.md docs/timing-tests.md docs/unsafe-boundaries.md
+  .cargo
+  .config
+  .editorconfig
+  .gitattributes
+  .github
+  .gitignore
+  .shellcheckrc
+  Cargo.toml
+  Makefile
+  _typos.toml
+  bacon.toml
+  ci
+  clippy.toml
+  crates/rb-testkit
+  deny.toml
+  docs/ci.md
+  docs/development.md
+  docs/fuzzing.md
+  docs/timing-tests.md
+  docs/unsafe-boundaries.md
+  rust-toolchain.toml
+  rustfmt.toml
+  scripts
   # Only the template itself uses these.
-  ':!.github/workflows/template.yml' ':!scripts/template/check.sh'
+  ':!.github/workflows/template.yml'
+  ':!scripts/template/check.sh'
 )
 
 case "${1:-}" in
@@ -57,7 +78,7 @@ case "${1:-}" in
     else
       echo "$log"
       echo
-      echo "Take them: scripts/template/update.sh --patch | git apply -3, review, commit, then --mark."
+      echo "Take them: scripts/template/update.sh --patch | git apply --reject, review, commit, then --mark."
     fi
     ;;
   --patch)
