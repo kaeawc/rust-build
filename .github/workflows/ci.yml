@@ -71,6 +71,46 @@ jobs:
           tool: cargo-deny
       - run: cargo deny --locked check
 
+  # crates.io semver: a PR must not break the public API of a crate that is already published
+  # (scripts/release/publish.sh api; README "Releases → crates.io"). A no-op until a crate has a
+  # release. An intended break: label the PR `breaking-change` and re-run this job (the label is
+  # read at run time, so a re-run sees it).
+  semver:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Released crates
+        id: released
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          crates=$(bash scripts/release/publish.sh released)
+          echo "${crates:-none}"
+          labels=$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR/labels" --jq '.[].name')
+          if grep -qxF breaking-change <<<"$labels"; then
+            echo "::notice::labelled breaking-change: semver check skipped"
+            check=false
+          elif [[ -n "$crates" ]]; then check=true; else check=false; fi
+          echo "check=$check" >> "$GITHUB_OUTPUT"
+      - if: steps.released.outputs.check == 'true'
+        run: rustup show active-toolchain || rustup toolchain install
+      - if: steps.released.outputs.check == 'true'
+        uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
+        with:
+          tool: cargo-semver-checks
+      - name: No accidental breaking change
+        if: steps.released.outputs.check == 'true'
+        run: bash scripts/release/publish.sh api
+
   # Tests through nextest: one process per test, parallel across binaries, JUnit output.
   test:
     runs-on: ubuntu-latest

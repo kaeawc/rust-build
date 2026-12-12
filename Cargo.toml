@@ -10,22 +10,29 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.99"
 license = "MIT"
+repository = "https://github.com/kaeawc/rust-build"
+keywords = ["http", "tls", "tunnel", "server", "cli"]
+categories = ["network-programming", "web-programming::http-server", "command-line-utilities"]
+# Opt-in crates.io publishing: a crate that drops `publish.workspace = true` is published by the
+# release workflow (scripts/release/publish.sh; README "Releases → crates.io").
 publish = false
 
 # Every crate inherits deps from here, so each dependency is built with one feature set no matter
 # which `-p` subset you build: switching between `cargo test -p rb-core` and a full build doesn't
 # recompile shared deps. TLS uses `ring` everywhere: no aws-lc-sys (cmake + a large C build).
+# Internal crates carry an exact `=X.Y.Z` pin: crates.io resolves a published crate's internal deps
+# by it. scripts/release/set-version.sh (run by bump.sh) rewrites the pins with the version.
 [workspace.dependencies]
-rb-core = { path = "crates/rb-core" }
-rb-tokens = { path = "crates/rb-tokens" }
-rb-tls = { path = "crates/rb-tls" }
-rb-server = { path = "crates/rb-server" }
-rb-client = { path = "crates/rb-client" }
-rb-tunnel = { path = "crates/rb-tunnel" }
-rb-telemetry = { path = "crates/rb-telemetry" }
-rb-db = { path = "crates/rb-db" }
-rb-jobs = { path = "crates/rb-jobs" }
-rb-web = { path = "crates/rb-web" }
+rb-core = { path = "crates/rb-core", version = "=0.1.0" }
+rb-tokens = { path = "crates/rb-tokens", version = "=0.1.0" }
+rb-tls = { path = "crates/rb-tls", version = "=0.1.0" }
+rb-server = { path = "crates/rb-server", version = "=0.1.0" }
+rb-client = { path = "crates/rb-client", version = "=0.1.0" }
+rb-tunnel = { path = "crates/rb-tunnel", version = "=0.1.0" }
+rb-telemetry = { path = "crates/rb-telemetry", version = "=0.1.0" }
+rb-db = { path = "crates/rb-db", version = "=0.1.0" }
+rb-jobs = { path = "crates/rb-jobs", version = "=0.1.0" }
+rb-web = { path = "crates/rb-web", version = "=0.1.0" }
 
 anyhow = "1"
 axum = { version = "0.8", default-features = false, features = ["http1", "http2", "json", "query", "tokio", "ws", "matched-path"] }

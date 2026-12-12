@@ -35,7 +35,9 @@ mod tests {
     }
 
     fn read(path: &str) -> String {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(path);
+        // Run time, not `env!`: a reused worktree's fresh binary would point at the old checkout.
+        let dir = std::env::var_os("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR");
+        let path = std::path::Path::new(&dir).join(path);
         std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()))
     }
 

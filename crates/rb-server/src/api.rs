@@ -1,17 +1,19 @@
 use crate::error::ApiError;
+use crate::methods;
 use crate::state::AppState;
 use crate::store::{NewUser, User};
 use axum::Json;
 use axum::Router;
+use axum::body::Bytes;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use axum::extract::{ConnectInfo, MatchedPath, Query, Request, State};
+use axum::extract::{ConnectInfo, MatchedPath, Path, Query, Request, State};
 use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{any, get, post};
-use rb_core::paginator::{self, Page};
 use rb_tokens::StandardClaims;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::net::SocketAddr;
 use tower::ServiceBuilder;
 use tower_http::catch_panic::CatchPanicLayer;
@@ -21,7 +23,6 @@ use tower_http::set_header::SetResponseHeaderLayer;
 use tower_http::timeout::TimeoutLayer;
 use tower_http::trace::TraceLayer;
 
-const USERS_GEN: &str = "users:gen";
 const REQUEST_ID: HeaderName = HeaderName::from_static("x-request-id");
 
 /// Builds the full application router.
@@ -31,6 +32,7 @@ const REQUEST_ID: HeaderName = HeaderName::from_static("x-request-id");
 /// - `GET|POST /api/users` cursor-paginated list (cached) / create
 /// - `POST /api/token`, `GET /api/me` HS256 bearer tokens
 /// - `GET /api/admin/traffic`, `GET /api/admin/healthchecks`
+/// - `GET /api/methods` the capability table, `POST /api/call/{name}` call one of its methods
 /// - `/ws` WebSocket echo (HTTP/1.1 upgrade or HTTP/2 extended CONNECT)
 /// - `GET /metrics` Prometheus/OpenMetrics exposition
 ///
@@ -55,6 +57,8 @@ fn build(state: AppState, fallback: Option<Router>) -> Router {
         .route("/me", get(me))
         .route("/admin/traffic", get(admin_traffic))
         .route("/admin/healthchecks", get(admin_healthchecks))
+        .route("/methods", get(list_methods))
+        .route("/call/{name}", post(call_method))
         .route_layer(middleware::from_fn_with_state(state.clone(), track_traffic))
         // Unknown `/api/*` paths stay JSON 404s even when a fallback serves everything else.
         .fallback(|| async { ApiError::not_found() });
@@ -190,42 +194,13 @@ struct ListQuery {
 }
 
 async fn list_users(State(s): State<AppState>, Query(q): Query<ListQuery>) -> Result<Response, ApiError> {
-    let size = paginator::clamp_page_size(q.page_size.as_deref(), 20, 100);
-    let after = match q.cursor.as_deref() {
-        Some(c) => Some(paginator::decode::<i64>(c).map_err(|e| ApiError::bad_request(e.to_string()))?),
-        None => None,
-    };
-    // Generation-keyed: a write bumps `users:gen`, so older pages are simply never read again.
-    let generation = s.0.cache.get(USERS_GEN).await.ok().flatten().unwrap_or_default();
-    let key = format!("users:{generation}:{size}:{after:?}");
-    if let Ok(Some(body)) = s.0.cache.get(&key).await {
-        return Ok(([(header::CONTENT_TYPE, "application/json")], [(HeaderName::from_static("x-cache"), "hit")], body).into_response());
-    }
-    let rows = s.0.store.list(after, size + 1).await.map_err(|e| ApiError::internal(e.0))?;
-    let page = Page::from_fetch(rows, size, |u: &User| paginator::encode(&u.id));
-    let body = serde_json::to_string(&page).map_err(|e| ApiError::internal(e.to_string()))?;
-    if let Err(e) = s.0.cache.set(&key, body.clone(), Some(s.0.cfg.users_cache_ttl)).await {
-        tracing::warn!(error = %e, "cache write failed");
-    }
-    Ok(([(header::CONTENT_TYPE, "application/json")], [(HeaderName::from_static("x-cache"), "miss")], body).into_response())
+    let (body, hit) = methods::list_users(&s, q.page_size.as_deref(), q.cursor.as_deref()).await?;
+    let cache = if hit { "hit" } else { "miss" };
+    Ok(([(header::CONTENT_TYPE, "application/json")], [(HeaderName::from_static("x-cache"), cache)], body).into_response())
 }
 
 async fn create_user(State(s): State<AppState>, Json(new): Json<NewUser>) -> Result<(StatusCode, Json<User>), ApiError> {
-    let name = new.name.trim();
-    if name.is_empty() || name.len() > 100 {
-        return Err(ApiError::bad_request("name must be 1-100 characters"));
-    }
-    let user = s.0.store.create(NewUser { name: name.to_string() }).await.map_err(|e| ApiError::internal(e.0))?;
-    if let Some(jobs) = &s.0.jobs
-        && let Err(e) = jobs.insert(&crate::UserCreated { user_id: user.id, name: user.name.clone() }).await
-    {
-        tracing::warn!(error = %e, user_id = user.id, "enqueueing user_created failed");
-    }
-    // Any write invalidates every cached page.
-    if let Err(e) = s.0.cache.incr(USERS_GEN).await {
-        tracing::warn!(error = %e, "cache invalidation failed");
-    }
-    Ok((StatusCode::CREATED, Json(user)))
+    Ok((StatusCode::CREATED, Json(methods::create_user(&s, &new.name).await?)))
 }
 
 /// Body of `POST /api/token`.
@@ -247,15 +222,7 @@ pub struct TokenResponse {
 }
 
 async fn issue_token(State(s): State<AppState>, Json(req): Json<TokenRequest>) -> Result<Json<TokenResponse>, ApiError> {
-    if req.sub.is_empty() {
-        return Err(ApiError::bad_request("sub is required"));
-    }
-    let now = s.tokens().now_unix();
-    let exp = now + req.ttl_secs.unwrap_or(3600).min(86_400);
-    let claims =
-        StandardClaims { sub: Some(req.sub), iat: Some(now), exp: Some(exp), iss: Some("rust-build".into()), ..Default::default() };
-    let token = s.tokens().sign(&claims).map_err(|e| ApiError::internal(e.to_string()))?;
-    Ok(Json(TokenResponse { token, expires_at: exp }))
+    methods::issue_token(&s, &req.sub, req.ttl_secs).map(Json)
 }
 
 async fn me(State(s): State<AppState>, headers: HeaderMap) -> Result<Json<StandardClaims>, ApiError> {
@@ -273,6 +240,45 @@ async fn admin_traffic(State(s): State<AppState>) -> impl IntoResponse {
 
 async fn admin_healthchecks(State(s): State<AppState>) -> impl IntoResponse {
     Json(s.probe_all().await)
+}
+
+async fn list_methods() -> Json<Vec<methods::MethodInfo>> {
+    Json(methods::METHODS.iter().map(methods::Method::info).collect())
+}
+
+/// `POST /api/call/{name}`: the body (a JSON object, or empty for no params) goes to the
+/// capability table; the result is the method's JSON.
+///
+/// A body, and any call to a method that changes state, must be `Content-Type: application/json`:
+/// browsers send that type cross-site only after a CORS preflight, which this server never grants,
+/// so a page on another origin can't call `write`/`destructive` methods with a simple POST.
+async fn call_method(
+    State(s): State<AppState>,
+    Path(name): Path<String>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Json<Value>, ApiError> {
+    let empty = body.iter().all(u8::is_ascii_whitespace);
+    let changes_state = methods::find(&name).is_some_and(|m| m.safety != methods::Safety::ReadOnly);
+    if (!empty || changes_state) && !is_json(&headers) {
+        return Err(ApiError::new(
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            "unsupported_media_type",
+            "send the params with Content-Type: application/json",
+        ));
+    }
+    let params =
+        if empty { Value::Null } else { serde_json::from_slice(&body).map_err(|_| ApiError::bad_request("body must be a JSON object"))? };
+    methods::call(&s, &name, params).await.map(Json)
+}
+
+/// True when `Content-Type` is `application/json` (parameters such as `charset` allowed).
+fn is_json(headers: &HeaderMap) -> bool {
+    headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.split(';').next())
+        .is_some_and(|t| t.trim().eq_ignore_ascii_case("application/json"))
 }
 
 async fn ws(State(s): State<AppState>, up: WebSocketUpgrade) -> Response {
