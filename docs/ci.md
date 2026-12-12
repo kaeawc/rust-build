@@ -58,6 +58,12 @@ Every tool CI installs is pinned in `ci/tools.txt`; `scripts/ci/tools.sh` turns 
 `scripts/lint.sh` run the same versions. A tool missing from the file fails the step instead of
 installing the latest. Bump by editing the line.
 
+System packages go through `scripts/ci/apt-install.sh <package>...`, never a bare
+`apt-get install`: no recommends, no fsync per file, no man-db index rebuild, and a timing line
+in the log. On simee the same flags took apt steps from 40–48 s to 7–14 s per job (kaeawc/simee#2647,
+a shared CI runner). A large tool with a deep dependency tree is better as a pinned static download
+with a SHA-256 check, its version in `ci/tools.txt`.
+
 ## Non-Rust lint
 
 `scripts/lint.sh` (`make lint-scripts`, CI job `scripts`): actionlint (with shellcheck over every
