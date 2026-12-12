@@ -14,13 +14,13 @@ is() {
   [[ "$got" == "$want" ]] || no "want '$want', got '$got'"
 }
 
-is "stale-crate serde rb_core" <<'EOF'
-   Compiling rb-core v0.1.0 (/w/crates/rb-core)
-error[E0460]: found possibly newer version of crate `serde` which `rb_core` depends on
-  --> crates/rb-server/src/lib.rs:3:5
+is "stale-crate serde demo_core" <<'EOF'
+   Compiling demo-core v0.1.0 (/w/crates/demo-core)
+error[E0460]: found possibly newer version of crate `serde` which `demo_core` depends on
+  --> crates/demo-server/src/lib.rs:3:5
    |
    = note: perhaps that crate needs to be recompiled?
-error: could not compile `rb-server` (lib) due to 1 previous error
+error: could not compile `demo-server` (lib) due to 1 previous error
 EOF
 
 is "stale-crate tokio" <<'EOF'
@@ -48,7 +48,7 @@ error: internal compiler error: encountered incremental compilation error with m
 EOF
 
 is incremental <<'EOF'
-error: failed to write bytecode to /w/target/debug/deps/rb_core-9a1.rb_core.3c2-cgu.0.rcgu.bc: No such file or directory (os error 2)
+error: failed to write bytecode to /w/target/debug/deps/demo_core-9a1.demo_core.3c2-cgu.0.rcgu.bc: No such file or directory (os error 2)
 EOF
 
 is "missing-target aarch64-apple-darwin" <<'EOF'
@@ -72,7 +72,7 @@ error: failed to create or modify "/w/target/ci/doc/search-index.js": Permission
 EOF
 
 is no-space <<'EOF'
-error: failed to write /w/target/debug/deps/librb_core-1.rmeta: No space left on device (os error 28)
+error: failed to write /w/target/debug/deps/libdemo_core-1.rmeta: No space left on device (os error 28)
 EOF
 
 is lock <<'EOF'
@@ -83,8 +83,8 @@ EOF
 # Ordinary failures are not a cache's fault: never retried.
 is none <<'EOF'
 error[E0308]: mismatched types
- --> crates/rb-core/src/lib.rs:1:14
-error: could not compile `rb-core` (lib) due to 1 previous error
+ --> crates/demo-core/src/lib.rs:1:14
+error: could not compile `demo-core` (lib) due to 1 previous error
 EOF
 
 is none <<'EOF'
@@ -92,7 +92,7 @@ error[E0463]: can't find crate for `serde_json`
 EOF
 
 is none <<'EOF'
-        FAIL [   0.012s] rb-core clock::tests::advances
+        FAIL [   0.012s] demo-core clock::tests::advances
 error: test run failed
 EOF
 
@@ -101,13 +101,13 @@ is none </dev/null
 # The loop: a step that fails once with a signature, then passes; a cargo that records `clean`.
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-mkdir -p "$tmp/bin" "$tmp/target/debug/incremental/rb_core-1" "$tmp/target/x86_64-unknown-linux-gnu/ci/incremental" \
+mkdir -p "$tmp/bin" "$tmp/target/debug/incremental/demo_core-1" "$tmp/target/x86_64-unknown-linux-gnu/ci/incremental" \
   "$tmp/target/debug/deps" "$tmp/target/doc/trait.impl" "$tmp/outside/incremental"
 cat >"$tmp/bin/cargo" <<'STUB'
 #!/usr/bin/env bash
 echo "cargo $*" >>"$CALLS"
-# The package is `rb-core`; its crate, `rb_core`.
-[[ "$*" != "clean -p rb_core" ]]
+# The package is `demo-core`; its crate, `demo_core`.
+[[ "$*" != "clean -p demo_core" ]]
 STUB
 # Fails with the stderr in $STEP_ERR while $STEP_ERR exists (removing it), then passes.
 cat >"$tmp/step" <<'STUB'
@@ -129,11 +129,11 @@ step() {
     "$here/recover.sh" "$tmp/step" 2>"$tmp/stderr"
 }
 
-out=$(step 'error[E0460]: found possibly newer version of crate `serde` which `rb_core` depends on') ||
+out=$(step 'error[E0460]: found possibly newer version of crate `serde` which `demo_core` depends on') ||
   no "stale-crate: the retry passed, want exit 0"
 [[ "$out" == built ]] || no "stale-crate: the retry's stdout, got '$out'"
-[[ $(cat "$tmp/calls") == $'step\ncargo clean -p serde\ncargo clean -p rb_core\ncargo clean -p rb-core\nstep' ]] ||
-  no "stale-crate: want clean of serde and rb_core (as rb-core), one retry: $(cat "$tmp/calls")"
+[[ $(cat "$tmp/calls") == $'step\ncargo clean -p serde\ncargo clean -p demo_core\ncargo clean -p demo-core\nstep' ]] ||
+  no "stale-crate: want clean of serde and demo_core (as demo-core), one retry: $(cat "$tmp/calls")"
 grep -q '^recover: stale-crate: retrying once' "$tmp/stderr" || no "stale-crate: says what it did: $(cat "$tmp/stderr")"
 grep -q 'E0460' "$tmp/stderr" || no "the step's own stderr is still shown"
 
