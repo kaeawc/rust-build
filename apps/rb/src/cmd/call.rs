@@ -13,7 +13,7 @@ use serde_json::{Map, Value};
 
 #[derive(clap::Args)]
 #[command(after_help = "Run `rb call` with no method to list every method with its parameters and safety class.")]
-pub struct Args {
+pub(crate) struct Args {
     /// Method name, e.g. `users.list`. Omit to list the methods.
     method: Option<String>,
     /// Parameters as `key=value` (typed by the method's table entry).
@@ -33,7 +33,7 @@ pub struct Args {
     secret: String,
 }
 
-pub async fn run(a: Args) -> anyhow::Result<()> {
+pub(crate) async fn run(a: Args) -> anyhow::Result<()> {
     let client = || -> anyhow::Result<_> {
         Ok(rb_client::HttpClient::new(rb_client::ClientOptions { tls: a.tls.options()?, ..Default::default() })?)
     };
@@ -47,12 +47,11 @@ pub async fn run(a: Args) -> anyhow::Result<()> {
         return Ok(());
     };
     let params = parse_params(name, a.json.as_deref(), &a.params)?;
-    let result: Value = match &base {
-        Some(base) => client()?.post_json(&format!("{base}/api/call/{name}"), &params).await?,
-        None => {
-            let state = local_state(&a.db, a.secret).await?;
-            methods::call(&state, name, params).await.map_err(|e| anyhow::anyhow!("{}: {}", e.code, e.message))?
-        }
+    let result: Value = if let Some(base) = &base {
+        client()?.post_json(&format!("{base}/api/call/{name}"), &params).await?
+    } else {
+        let state = local_state(&a.db, a.secret).await?;
+        methods::call(&state, name, params).await.map_err(|e| anyhow::anyhow!("{}: {}", e.code, e.message))?
     };
     println!("{}", serde_json::to_string_pretty(&result)?);
     Ok(())
@@ -60,7 +59,7 @@ pub async fn run(a: Args) -> anyhow::Result<()> {
 
 /// In-process state for the table's handlers (also used by `rb mcp`): no job queue, the store and
 /// cache from `db`.
-pub async fn local_state(db: &DbArgs, secret: String) -> anyhow::Result<rb_server::AppState> {
+pub(crate) async fn local_state(db: &DbArgs, secret: String) -> anyhow::Result<rb_server::AppState> {
     let cfg = rb_server::Config {
         store: crate::backend::user_store(db)?,
         cache: crate::backend::cache(db).await?,

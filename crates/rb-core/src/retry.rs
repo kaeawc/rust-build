@@ -51,11 +51,23 @@ impl Default for Policy {
 }
 
 impl Policy {
-    /// The delay before retry number `retry` (0-based), before jitter.
+    /// The delay before retry number `retry` (0-based), before jitter. Never panics and never
+    /// exceeds `max_delay`: the product is capped in float space, and a non-finite or negative
+    /// multiplier is treated as the cap.
     pub fn base_delay(&self, retry: u32) -> Duration {
-        let factor = self.multiplier.powi(retry as i32);
-        self.initial.mul_f64(factor).min(self.max_delay)
+        let factor = self.multiplier.powf(f64::from(retry));
+        scale_capped(self.initial, factor, self.max_delay)
     }
+}
+
+/// `base * factor`, at most `cap`. A factor that is NaN, infinite or overflows gives `cap`; a
+/// negative product gives zero. `Duration::mul_f64` panics on all of those instead.
+pub fn scale_capped(base: Duration, factor: f64, cap: Duration) -> Duration {
+    let secs = base.as_secs_f64() * factor;
+    if secs.is_nan() {
+        return cap;
+    }
+    Duration::try_from_secs_f64(secs.max(0.0)).map_or(cap, |d| d.min(cap))
 }
 
 /// Outcome classification for an attempt's error.
@@ -76,6 +88,7 @@ impl<S: Sleeper> Executor<S> {
         Executor { policy, sleeper, rng: Mutex::new(Pcg32::from_entropy()) }
     }
 
+    #[must_use]
     pub fn with_seed(mut self, seed: u64) -> Self {
         self.rng = Mutex::new(Pcg32::seeded(seed));
         self
@@ -90,7 +103,10 @@ impl<S: Sleeper> Executor<S> {
             return base;
         }
         let u = crate::clock::lock(&self.rng).next_f64() * 2.0 - 1.0; // [-1, 1)
-        base.mul_f64((1.0 + u * self.policy.jitter.min(1.0)).max(0.0))
+        // `jitter <= 0.0` above is false for NaN; treat it as no jitter.
+        let jitter = if self.policy.jitter.is_nan() { 0.0 } else { self.policy.jitter.min(1.0) };
+        // Jitter may push the delay past `max_delay` by up to `jitter`; cap at Duration::MAX.
+        scale_capped(base, 1.0 + u * jitter, Duration::MAX)
     }
 
     /// Calls `op` until it succeeds, `classify` says stop, or attempts run out.
@@ -134,6 +150,47 @@ mod tests {
     }
 
     #[test]
+    fn base_delay_never_panics_or_exceeds_the_cap() {
+        let p = Policy {
+            max_attempts: 40,
+            initial: Duration::from_secs(1),
+            max_delay: Duration::from_secs(3600),
+            multiplier: 4.0,
+            jitter: 0.2,
+        };
+        // The rb-jobs runner case: attempt 32 is 4^32 s, past Duration::MAX.
+        assert_eq!(p.base_delay(32), p.max_delay);
+        assert_eq!(p.base_delay(u32::MAX), p.max_delay);
+        for multiplier in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, -2.0, 0.0, 1e300, f64::MIN_POSITIVE] {
+            let q = Policy { multiplier, ..p.clone() };
+            for retry in [0, 1, 2, 31, 32, 1000, u32::MAX] {
+                assert!(q.base_delay(retry) <= q.max_delay, "multiplier {multiplier} retry {retry}");
+            }
+        }
+    }
+
+    #[test]
+    fn jitter_never_panics() {
+        for jitter in [f64::NAN, f64::INFINITY, -1.0, 0.5, 1.0, 1e300] {
+            let p = Policy { max_attempts: 3, initial: Duration::MAX, max_delay: Duration::MAX, multiplier: 2.0, jitter };
+            let ex = Executor::new(p, Instant::default()).with_seed(7);
+            let r: Result<(), &str> = block_on(ex.run(|_| async { Err("x") }, |_| Verdict::Retry));
+            assert_eq!(r, Err("x"));
+            assert_eq!(ex.sleeper().recorded().len(), 2);
+        }
+    }
+
+    #[test]
+    fn scale_capped_handles_edges() {
+        let cap = Duration::from_secs(5);
+        assert_eq!(scale_capped(Duration::from_secs(1), 2.0, cap), Duration::from_secs(2));
+        assert_eq!(scale_capped(Duration::from_secs(1), f64::NAN, cap), cap);
+        assert_eq!(scale_capped(Duration::from_secs(1), f64::INFINITY, cap), cap);
+        assert_eq!(scale_capped(Duration::from_secs(1), -1.0, cap), Duration::ZERO);
+        assert_eq!(scale_capped(Duration::MAX, 2.0, Duration::MAX), Duration::MAX);
+    }
+
+    #[test]
     fn stops_on_success_and_on_stop_verdict() {
         let ex = Executor::new(policy(0.0), Instant::default());
         let r: Result<u32, &str> = block_on(ex.run(|n| async move { if n < 2 { Err("x") } else { Ok(n) } }, |_| Verdict::Retry));
@@ -143,16 +200,38 @@ mod tests {
         let ex = Executor::new(policy(0.0), Instant::default());
         let r: Result<(), &str> = block_on(ex.run(|_| async { Err("fatal") }, |_| Verdict::Stop));
         assert_eq!(r, Err("fatal"));
-        assert!(ex.sleeper().recorded().is_empty());
+        assert_eq!(ex.sleeper().recorded(), [] as [std::time::Duration; 0]);
     }
 
     #[test]
     fn jitter_stays_within_bounds() {
         let ex = Executor::new(policy(0.2), Instant::default()).with_seed(9);
-        let _: Result<(), ()> = block_on(ex.run(|_| async { Err(()) }, |_| Verdict::Retry));
+        let _: Result<(), ()> = block_on(ex.run(|_| async { Err(()) }, |()| Verdict::Retry));
         for (i, d) in ex.sleeper().recorded().iter().enumerate() {
-            let base = policy(0.0).base_delay(i as u32).as_secs_f64();
+            let base = policy(0.0).base_delay(u32::try_from(i).expect("few retries")).as_secs_f64();
             assert!((d.as_secs_f64() - base).abs() <= base * 0.2 + 1e-9, "{d:?} vs {base}");
+        }
+    }
+
+    /// Property (tear-pbt): for any policy and attempt, the delay never panics and never exceeds
+    /// `max_delay` (the #94 class of bug: multiply-then-cap past `Duration`'s range).
+    mod props {
+        use super::*;
+        use tear_pbt::prelude::*;
+        use tear_pbt::property;
+
+        #[test]
+        fn base_delay_is_total_and_capped() {
+            let millis = gens::u64_range(0..=u64::MAX).map(Duration::from_millis);
+            let multiplier = gens::one_of(vec![gens::f64(), gens::f64_range(0.0..=10.0)]);
+            property(
+                (millis.clone(), millis, multiplier, gens::u32_range(0..=u32::MAX)),
+                |_cx, (initial, max_delay, multiplier, retry): (Duration, Duration, f64, u32)| {
+                    let p = Policy { max_attempts: 3, initial, max_delay, multiplier, jitter: 0.2 };
+                    prop_assert!(p.base_delay(retry) <= max_delay);
+                },
+            )
+            .check();
         }
     }
 }

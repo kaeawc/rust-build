@@ -129,9 +129,9 @@ mod otel {
     use opentelemetry_sdk::Resource;
     use opentelemetry_sdk::trace::SdkTracerProvider;
 
-    pub type Layer<S> = tracing_opentelemetry::OpenTelemetryLayer<S, opentelemetry_sdk::trace::SdkTracer>;
+    pub(crate) type Layer<S> = tracing_opentelemetry::OpenTelemetryLayer<S, opentelemetry_sdk::trace::SdkTracer>;
 
-    pub fn layer<S>(endpoint: &str, service: &str) -> Result<(Layer<S>, SdkTracerProvider), Error>
+    pub(crate) fn layer<S>(endpoint: &str, service: &str) -> Result<(Layer<S>, SdkTracerProvider), Error>
     where
         S: tracing::Subscriber + for<'a> tracing_subscriber::registry::LookupSpan<'a>,
     {

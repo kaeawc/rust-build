@@ -4,7 +4,7 @@ use anyhow::{Context as _, bail};
 use std::path::{Path, PathBuf};
 
 #[derive(clap::Args)]
-pub struct Args {
+pub(crate) struct Args {
     #[command(subcommand)]
     kind: Kind,
     /// Repository root.
@@ -90,7 +90,7 @@ fn plan(kind: &Kind) -> anyhow::Result<(Vec<(PathBuf, String)>, String)> {
     })
 }
 
-pub fn run(a: Args) -> anyhow::Result<()> {
+pub(crate) fn run(a: Args) -> anyhow::Result<()> {
     let (files, next) = plan(&a.kind)?;
     for (rel, _) in &files {
         let path = a.root.join(rel);

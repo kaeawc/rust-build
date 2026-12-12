@@ -17,6 +17,13 @@ Rust port of golang-build: API server, CLI clients, TLS tunnel, and a Rune deskt
   X.Y.Z` (`make release VERSION=X.Y.Z`) opens the release PR, and merging it publishes.
 - Time goes through `rb_core::clock::Clock`, sleeps in retry through `Sleeper`: tests use fakes,
   never real waits.
+- Tests that need real threads, sockets or processes follow `docs/timing-tests.md`: no assertion
+  on absolute wall time unless timing is the feature; wait on the event or resource
+  (`rb_core::wait::until`, deadline by the clock, fails by name) with wall time only as the cap;
+  bound durations relative to each other, not to a constant; a call expected to succeed gets a
+  generous cap. A timing test that fails only under load: first ask whether the code assumes
+  prompt scheduling, before touching the bound. nextest retries stay off; `make stress` reproduces
+  load flakes (one-process libtest + nextest under a CPU/fork burner; weekly `stress` workflow).
 - A new operation is a `METHODS` entry in `rb-server/src/methods.rs` first (name, help, `Safety`,
   params, handler); `/api/methods`, `/api/call/{name}`, `rb call` and
   `rb mcp` pick it up with no front code.
@@ -28,7 +35,9 @@ Rust port of golang-build: API server, CLI clients, TLS tunnel, and a Rune deskt
   not); a spawned process goes through `rb_testkit::spawn_group`, which stops its whole process
   group, grandchildren included. A fake-tool script ends in `exec` so stopping it stops the tool.
   `scripts/leak-check.sh` runs the suite and fails on a leaked `rb-*` temp entry or process.
-- Data-layer behaviour is checked against the real server, not only the fake: write the test once
+- Parsers, codecs and state machines get tear property or model tests (`props`/`model` modules,
+  fake clock only); a bug they find gets a named regression test (docs/development.md).
+- Data-layer behavior is checked against the real server, not only the fake: write the test once
   as `*_on_test_backend`, opening its store through `test_database()` (the fake by default, a
   throwaway database per test from `rb_db::testdb` when `RB_TEST_DATABASE_URL` is set). CI's
   `integration` matrix runs it on every supported Postgres major. Passing on the fake but failing
@@ -54,7 +63,7 @@ Rust port of golang-build: API server, CLI clients, TLS tunnel, and a Rune deskt
 - Web: schedule through `Timer` (`web/src/lib/timer.ts`), never bare `setTimeout`; pages take the
   `ApiClient` interface, and tests use `test/fakes` instead of mocking libraries. After changing a
   serialized DTO, run `make types` and commit `web/src/api/gen`. Add shadcn components with
-  `bunx shadcn add <name>` (the project is initialised with `-b radix`).
+  `bunx shadcn add <name>` (the project is initialized with `-b radix`).
 - `desktop/` is a separate workspace. Bump the Rune `rev` and every `[patch.crates-io]` entry
   together. After changing root dependencies, run `cd desktop && cargo check` and commit
   `desktop/Cargo.lock`.
@@ -66,7 +75,7 @@ Rust port of golang-build: API server, CLI clients, TLS tunnel, and a Rune deskt
   and other docs only quote rows from it, linking the row id.
 - Compare like with like: same host, same day, both cold or both warm, median of at least 3
   runs. Name the tool (`hyperfine`, `rb loadgen`, a script). A number from a shared or CI machine
-  is labelled so.
+  is labeled so.
 - A change that moves a published number updates its row in the same PR. A performance PR with no
   row adds one, or says why the win isn't user-visible.
 - Never publish an estimate or a number from memory: an unmeasured claim goes under "Not yet
@@ -75,12 +84,19 @@ Rust port of golang-build: API server, CLI clients, TLS tunnel, and a Rune deskt
 - `cargo t` checks that every measured row has a date, a machine and a command, and that the
   README's row links resolve.
 
+## CI
+
+PRs get fast, change-scoped feedback; main is checked after the merge, with coalesced runs.
+Require only the `ci` job. Main red: read the run summary's merge range, then bisect with
+`scripts/ci/dispatch.sh ci <job> <sha>` and fix forward (docs/ci.md).
+
 ## Build & validate
 
 ```bash
 cargo c                      # check --all-targets
 cargo t                      # nextest run (or: cargo test)
 make coverage                # line coverage; fails below the floor
+make stress                  # tests under a CPU/fork burner, oversubscribed (ARGS="-p crate")
 cargo lint                   # clippy --all-targets -D warnings
 cargo fmt --all
 cargo deny check             # dependency policy (cargo binstall cargo-deny)
@@ -107,7 +123,7 @@ safe crates.
 
 ## Map
 
-- `crates/rb-core` — clock, idgen, random, retry, circuitbreaker, ratelimit, kv, eventbus, paginator, stats.
+- `crates/rb-core` — clock, idgen, random, retry, circuitbreaker, ratelimit, kv, eventbus, paginator, stats, wait.
 - `crates/rb-tokens` — HS256 tokens.
 - `crates/rb-testkit` — test support (dev-dependency only): `TempDir`, `spawn_group`; `scripts/leak-check.sh` checks a run.
 - `crates/rb-tls` — rustls (ring) server/client configs, self-signed certs, key file permissions (`keyfile`: the `cfg`-gating example).

@@ -84,7 +84,7 @@ Three findings decided it:
 | Framework (Nov 2026) | Rendering | Component story | Notes |
 | --- | --- | --- | --- |
 | **Leptos** 0.8.23 (0.9.0-rc1 since 2026-10-31) | CSR, SSR + hydration, islands; `leptos_axum` | rust-ui/ui (Tailwind copy-paste registry, 832★, active); leptos-shadcn-ui 0.9.0 (last release 2025-09); radix-leptos-primitives 0.9.0 (2025-09, 73 recent downloads); leptix-ui 0.1.6; singlestage 0.4.1 (Basecoat-based); thaw 0.4.8 (Fluent-style) | Smallest WASM of the Rust options. Code splitting via `--split`, `#[lazy]` and `#[lazy_route]` (2025). [Binary size guide](https://book.leptos.dev/deployment/binary_size.html). `leptos_axum` 0.8 uses tower-http **0.6**; 0.9-rc1 moves to 0.7. |
-| **Dioxus** 0.7.10 (0.8.0-alpha.3) | Web (CSR), fullstack SSR on axum, desktop, mobile | **DioxusLabs/components**: 28 Radix-modelled, ARIA-aware primitives installed with `dx components add` (357★, 30 open issues) | Subsecond hot-patching of Rust code, including WASM ([0.7 release](https://github.com/DioxusLabs/dioxus/releases/tag/v0.7.0)). Largest bundle in the benchmark. `dioxus-server` pulls tower-http 0.6, tokio-tungstenite 0.28 and reqwest 0.12. |
+| **Dioxus** 0.7.10 (0.8.0-alpha.3) | Web (CSR), fullstack SSR on axum, desktop, mobile | **DioxusLabs/components**: 28 Radix-modeled, ARIA-aware primitives installed with `dx components add` (357★, 30 open issues) | Subsecond hot-patching of Rust code, including WASM ([0.7 release](https://github.com/DioxusLabs/dioxus/releases/tag/v0.7.0)). Largest bundle in the benchmark. `dioxus-server` pulls tower-http 0.6, tokio-tungstenite 0.28 and reqwest 0.12. |
 | **Yew** 0.23.0 | CSR, SSR | RustForWeb shadcn-ui and radix (**archived 2026-02-02**) | Mature but slower development. Slowest create times among the Rust frameworks in the benchmark. |
 | **Sycamore** 0.9.4 (0.10.0-beta.1) | CSR, SSR | None of note | Small community (about 22k crates.io downloads per window, against 2.06M for Leptos). |
 
@@ -116,7 +116,7 @@ Scale: ●●● strong · ●● adequate · ● weak. "A" means the recommende
 | SSR / hydration in the `rb` binary | ● SPA only. Prerendering the shell is possible; real SSR needs a JS sidecar | ● | ●●● in-process with axum | ●●● in-process (`dioxus::serve`) | ●● | ●●● |
 | Accessibility primitives | ●●● Radix: WAI-ARIA patterns, focus management, keyboard, typeahead; very widely used | ● ports young, unmaintained or archived | ● | ●● 28 first-party primitives, young | ● the RustForWeb ports these relied on are archived | ●● native elements, Basecoat; hand-rolled ARIA for complex widgets |
 | Component ecosystem depth | ●●● shadcn (blocks, charts, data table, sonner, cmdk), TanStack Table/Virtual, Recharts | ● | ● | ●● | ● | ● |
-| shadcn/ui + Radix integration | ●●● first-party (`shadcn init -b radix`) | ● look-alikes | ● | ●● look-alike, Radix-modelled | ● | ● Basecoat look-alike |
+| shadcn/ui + Radix integration | ●●● first-party (`shadcn init -b radix`) | ● look-alikes | ● | ●● look-alike, Radix-modeled | ● | ● Basecoat look-alike |
 | Dev loop | ●●● Vite HMR with React Fast Refresh (state kept, ms); Tailwind v4 Vite plugin | ● view-macro hot reload for markup only; any logic change rebuilds wasm32 | ● rebuilds server and WASM in parallel | ●● Subsecond hot-patch; full rebuild on struct or dependency changes | ● rebuild | ● template change → recompile |
 | Rust → frontend types | ●● codegen (ts-rs or OpenAPI), checked by CI diff | ●●● same structs | ●●● plus server functions | ●●● plus server functions | ●●● | ●●● |
 | Testing | ●●● bun:test + happy-dom, Playwright + axe, Vitest browser mode if needed | ●● wasm-bindgen-test (headless browser) + Playwright | ●● | ●● | ●● | ●● Rust tests on HTML + Playwright |
@@ -181,7 +181,7 @@ Why these choices:
   cost.
 - **No Vitest at first**, to follow typescript-build's bun:test rule. Use Vitest 5.1 browser mode
   (`@vitest/browser-playwright`) only if component tests need a real browser beyond what Playwright
-  e2e covers. Radix positioning and pointer-capture behaviour is unreliable in happy-dom.
+  e2e covers. Radix positioning and pointer-capture behavior is unreliable in happy-dom.
 - **Turbo and lefthook are optional.** A single package in a cargo repo gains little from turbo,
   and the CI path filter gives coarse caching. rust-build has no git hooks, and a root
   `lefthook.yml` would make strip-out messier. Keep the script names identical to
@@ -293,7 +293,7 @@ fn main() {
   - Expose `router_with_fallback(state, fallback: Router)`, which attaches the SPA as the top-level
     `fallback_service` *before* `.layer(...)`. Request ids, tracing, timeouts and the security
     headers then cover SPA responses too.
-  - `router(state)` keeps today's behaviour: a JSON 404 everywhere.
+  - `router(state)` keeps today's behavior: a JSON 404 everywhere.
 - **Headers for HTML.**
   - Keep `nosniff`, `X-Frame-Options: DENY` and `Referrer-Policy`.
   - Add a CSP: `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline';

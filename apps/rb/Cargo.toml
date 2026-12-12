@@ -35,7 +35,6 @@ workspace = true
 anyhow.workspace = true
 bytes.workspace = true
 clap.workspace = true
-futures-util.workspace = true
 http.workspace = true
 rb-client.workspace = true
 rb-core.workspace = true
@@ -57,6 +56,7 @@ tracing.workspace = true
 rb-testkit.workspace = true
 # The e2e suite mounts a stand-in fallback router (what `--features web` mounts).
 axum.workspace = true
+futures-util.workspace = true
 # The Store contract suite, run against PgStore in the integration job.
 rb-jobs = { workspace = true, features = ["conformance"] }
 

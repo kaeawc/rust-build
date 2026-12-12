@@ -105,4 +105,54 @@ mod tests {
         assert_eq!(clamp_page_size(Some("500"), 20, 100), 100);
         assert_eq!(clamp_page_size(Some("7"), 20, 100), 7);
     }
+
+    /// Property tests (tear-pbt). A failure prints a `PBT_REPLAY=tpbt2_...` line that replays it.
+    mod props {
+        use super::*;
+        use tear_pbt::prelude::*;
+        use tear_pbt::property;
+
+        #[test]
+        fn cursor_round_trips_and_garbage_never_panics() {
+            property(
+                (gens::vec(gens::i64_range(i64::MIN..=i64::MAX), 0..=4), gens::string().max_len(16), gens::string().max_len(80)),
+                |_cx, (ids, name, garbage): (Vec<i64>, String, String)| {
+                    let cursor = encode(&(ids.clone(), name.clone()));
+                    prop_assert_eq!(decode::<(Vec<i64>, String)>(&cursor), Ok((ids, name)));
+                    let _ = decode::<(Vec<i64>, String)>(&garbage);
+                },
+            )
+            .check();
+        }
+
+        /// Keyset pagination over sorted, unique ids with fetch-N+1 pages visits every item exactly
+        /// once, in order, for any page size, and the last page says there is no more.
+        #[test]
+        fn walking_pages_visits_every_item_once() {
+            let items = gens::btree_set(gens::u32_range(0..=1_000), 0..=60);
+            property((items, gens::usize_range(1..=25)), |cx, (items, page_size): (std::collections::BTreeSet<u32>, usize)| {
+                let all: Vec<u32> = items.into_iter().collect();
+                let mut seen: Vec<u32> = Vec::new();
+                let mut cursor: Option<String> = None;
+                let mut pages = 0;
+                loop {
+                    let after = cursor.as_deref().map(|c| decode::<u32>(c).expect("our own cursor"));
+                    let fetched: Vec<u32> = all.iter().copied().filter(|id| after.is_none_or(|a| *id > a)).take(page_size + 1).collect();
+                    let page = Page::from_fetch(fetched, page_size, encode);
+                    prop_assert!(page.items.len() <= page_size);
+                    prop_assert_eq!(page.has_more, page.next_cursor.is_some());
+                    seen.extend(&page.items);
+                    pages += 1;
+                    prop_assert!(pages <= all.len() + 1, "no progress");
+                    match page.next_cursor {
+                        Some(c) => cursor = Some(c),
+                        None => break,
+                    }
+                }
+                cx.collect(if pages > 1 { "several pages" } else { "one page" });
+                prop_assert_eq!(seen, all);
+            })
+            .check();
+        }
+    }
 }
