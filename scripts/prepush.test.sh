@@ -40,13 +40,13 @@ expect_plan "" normal .github/workflows/web.yml # strip:web
 expect_plan "fmt unsafe shear clippy clippy-all-features doc test" normal crates/rb-tls/src/lib.rs
 expect_plan "fmt unsafe shear clippy clippy-all-features doc test" normal apps/rb/src/cmd/serve.rs
 
-# The ts-rs DTO crates also check web/src/api/gen for drift.
+# The ts-rs DTO crates also check web/src/api/gen for drift. # strip:web
 expect_plan "fmt unsafe shear clippy clippy-all-features doc types test" normal crates/rb-server/src/api.rs # strip:web
 
 # Dependency changes add the dependency policy.
 expect_plan "fmt unsafe deny shear clippy clippy-all-features doc types test" normal Cargo.lock # strip:web
 expect_plan "fmt unsafe deny shear clippy clippy-all-features doc test" normal crates/rb-tls/Cargo.toml
-# A DTO crate's manifest plans both deny and the ts-rs drift check.
+# A DTO crate's manifest plans both deny and the ts-rs drift check. # strip:web
 expect_plan "fmt unsafe deny shear clippy clippy-all-features doc types test" normal crates/rb-server/Cargo.toml # strip:web
 expect_plan "fmt unsafe deny shear clippy clippy-all-features doc types test" normal crates/rb-core/Cargo.toml # strip:web
 expect_plan "fmt unsafe deny shear clippy clippy-all-features doc types test" normal crates/rb-tokens/Cargo.toml # strip:web
