@@ -176,8 +176,8 @@ scripts/profile-op.sh -u 500000 -t 5 users-deep     # -t: the 5 frames behind ea
 
 For each operation the script:
 
-1. Builds a release `rb` with line tables (in `target/profiling`, so your normal release build
-   isn't touched).
+1. Builds the release `rb`. perf names frames from its symbols; the release profile strips line
+   tables (`strip = "debuginfo"`), so a frame is a function, not a line.
 2. Starts one `rb serve` and seeds it with `-u` users. This is the large-state fixture.
 3. Makes 1 warm-up call and `-n` timed calls (default 200) over one keep-alive connection from a
    Python client, and prints the median, the p90 and the load average. The client's own time is in
@@ -198,7 +198,14 @@ What it can't see:
   above the CPU the samples account for, look for waits.
 - `users-page` is served from the users cache after its first call (30 s TTL). A tight loop of one
   URL measures the cache. `users-deep` uses a different cursor on every call, so every call misses
-  and reaches the store.
+  and reaches the store. There are only `-u`/2 cursors, though: with a small `-u` or a long `-s`
+  the loop reuses them and hits the cache, and the script warns when it does.
+- `users-deep`'s timed calls page from the end of the list, but its profiling loop starts about
+  three quarters of the way in, past the cursors the timed calls used. A cost that grows with depth
+  is a little smaller in the profile than in the timing: the "before" store shares in O3 and O5
+  understate it.
+- A failed `perf record` stops the script with perf's message. The usual cause is
+  `perf_event_paranoid` above 2.
 
 It needs Linux, `perf` and `perf_event_paranoid` ≤ 2. On Ubuntu, install `linux-tools-generic`.
 On a cloud VM, `/usr/bin/perf` refuses the kernel; the script then uses the versioned binary under

@@ -33,9 +33,11 @@ enum Command {
     Ws(cmd::ws::Args),
     /// Generate load against a URL and report throughput and latency percentiles.
     Loadgen(cmd::loadgen::Args),
+    // strip:tunnel begin
     /// TLS tunnel: `server` wraps a TCP service in TLS, `client` reaches one through TLS.
     #[command(subcommand)]
     Tunnel(cmd::tunnel::Command),
+    // strip:tunnel end
     /// Write a self-signed development certificate and key.
     Cert(cmd::cert::Args),
     /// Issue or verify HS256 tokens.
@@ -93,7 +95,7 @@ fn main() -> anyhow::Result<()> {
             Command::Get(a) => cmd::get::run(a).await,
             Command::Ws(a) => cmd::ws::run(a).await,
             Command::Loadgen(a) => cmd::loadgen::run(a).await,
-            Command::Tunnel(c) => cmd::tunnel::run(c).await,
+            Command::Tunnel(c) => cmd::tunnel::run(c).await, // strip:tunnel
             Command::Migrate(a) => cmd::migrate::run(a).await,
             Command::Jobs(c) => cmd::jobs::run(c).await,
             Command::Admin(a) => cmd::admin::run(a).await,

@@ -16,6 +16,7 @@ updates:
     groups:
       cargo:
         patterns: ["*"]
+  # strip:desktop begin
   # The desktop app is its own workspace (desktop/Cargo.lock). Rune's `rev` and every
   # [patch.crates-io] entry move together by hand (AGENTS.md), so Rune's crates are not proposed.
   - package-ecosystem: cargo
@@ -25,6 +26,9 @@ updates:
     cooldown:
       default-days: 3
     ignore:
+      # A path dependency brings the root manifest in, so this entry needs the pin above too.
+      - dependency-name: tokio-tungstenite
+        update-types: ["version-update:semver-minor", "version-update:semver-major"]
       - dependency-name: rune
       - dependency-name: winit
       - dependency-name: sctk-adwaita
@@ -35,6 +39,8 @@ updates:
     groups:
       desktop:
         patterns: ["*"]
+  # strip:desktop end
+  # strip:web begin
   - package-ecosystem: bun
     directory: /web
     schedule:
@@ -44,8 +50,12 @@ updates:
     groups:
       web:
         patterns: ["*"]
-  # rust-toolchain.toml. The pin matches Rune's toolchain (desktop/): treat this PR as a prompt to
+  # strip:web end
+  # rust-toolchain.toml.
+  # strip:desktop begin
+  # The pin matches Rune's toolchain (desktop/): treat this PR as a prompt to
   # bump Rune and `rust-version` with it, not as something to merge alone.
+  # strip:desktop end
   - package-ecosystem: rust-toolchain
     directory: /
     schedule:

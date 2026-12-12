@@ -51,9 +51,9 @@ pub(crate) async fn run(a: Args) -> anyhow::Result<()> {
         metrics,
         ..Default::default()
     });
-    #[cfg(feature = "web")]
-    let app = rb_server::router_with_fallback(state.clone(), rb_web::router());
-    #[cfg(not(feature = "web"))]
+    #[cfg(feature = "web")] // strip:web
+    let app = rb_server::router_with_fallback(state.clone(), rb_web::router()); // strip:web
+    #[cfg(not(feature = "web"))] // strip:web
     let app = rb_server::router(state.clone());
     let listener = tokio::net::TcpListener::bind(&a.addr).await?;
     let scheme = if tls.is_some() { "https" } else { "http" };

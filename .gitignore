@@ -1,5 +1,7 @@
 /target
+# strip:desktop begin
 /desktop/target
+# strip:desktop end
 /certs
 .env
 junit.xml

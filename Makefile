@@ -1,5 +1,5 @@
 # Fast paths for the inner loop. Everything is plain cargo underneath.
-.PHONY: check test stress coverage props lint lint-scripts fmt deny unsafe ci watch worktree run serve serve-tls desktop desktop-test desktop-snap dist docker docker-dev tools web web-dev web-test web-e2e serve-web types release
+.PHONY: check test stress coverage props lint lint-scripts fmt deny unsafe ci watch worktree run serve serve-tls dist docker docker-dev tools release
 
 check:            ## type-check everything (no codegen, no link): the inner loop
 	cargo check --all-targets
@@ -50,6 +50,8 @@ serve:
 serve-tls:
 	cargo run -p rb -- serve --addr 127.0.0.1:8443 --self-signed
 
+# strip:web begin
+.PHONY: web web-dev web-test serve-web web-e2e types
 web:              ## build the web UI into web/dist (embedded by `--features web`)
 	cd web && bun install --frozen-lockfile && bun run build
 
@@ -70,10 +72,13 @@ types:            ## regenerate web/src/api/gen from the Rust DTOs (ts-rs); CI f
 	rm -rf web/src/api/gen
 	TS_RS_EXPORT_DIR=$(CURDIR)/web/src/api/gen TS_RS_LARGE_INT=number cargo test -q -p rb-server -p rb-core -p rb-tokens --features ts export_bindings
 
+# strip:web end
 release:          ## open the release PR for VERSION; merging it publishes (manual tag: scripts/release/bump.sh)
 	@test -n "$(VERSION)" || { echo "usage: make release VERSION=x.y.z" >&2; exit 2; }
 	scripts/release/release.sh $(VERSION)
 
+# strip:desktop begin
+.PHONY: desktop desktop-test desktop-snap
 desktop:
 	cd desktop && cargo run
 
@@ -83,6 +88,7 @@ desktop-test:
 desktop-snap:     ## render the desktop app headless to panel.png
 	cd desktop && cargo run -- --snap ../panel.png --scene demo
 
+# strip:desktop end
 dist:             ## smallest, fastest binary (thin LTO, 1 CGU)
 	cargo build --profile dist -p rb
 

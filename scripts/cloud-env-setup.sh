@@ -10,7 +10,7 @@
 #   --plan     print the tools and versions it would install, change nothing
 #   --strict   exit 1 if any step failed (default: warn and exit 0, so a setup hook still boots)
 #   --no-warm  skip `cargo fetch`, `cargo check --all-targets` and `cargo nextest run --no-run`
-#   --desktop  also install the desktop app's system libraries (Rune on Linux)
+#   --desktop  also install the desktop app's system libraries (Rune on Linux) strip:desktop
 #
 # On a small VM (scripts/low-disk.sh: RB_LOW_DISK=1, or under 20 GB free or 8 GB of RAM) it
 # switches on low-disk mode: it exports RB_LOW_DISK=1 from ~/.profile and ~/.bashrc, writes the
@@ -29,7 +29,7 @@ for a in "$@"; do
     --plan) plan=true ;;
     --strict) strict=true ;;
     --no-warm) warm=false ;;
-    --desktop) desktop=true ;;
+    --desktop) desktop=true ;; # strip:desktop
     *) sed -n '8,13s/^# \{0,1\}//p' "$0" >&2; exit 2 ;;
   esac
 done
@@ -45,7 +45,8 @@ mapfile -t crates < <(awk '!/^#/ && NF >= 2 && $3 != "-" && $1 != "cargo-binstal
 
 if $plan; then
   echo "rust $toolchain"
-  for t in cargo-binstall "${crates[@]}" shellcheck actionlint-py bun; do echo "$t $(version "$t")"; done
+  for t in cargo-binstall "${crates[@]}" shellcheck actionlint-py; do echo "$t $(version "$t")"; done
+  echo "bun $(version bun)" # strip:web
   scripts/low-disk.sh status | head -1
   exit 0
 fi
@@ -53,8 +54,8 @@ fi
 # The downloads below are Linux builds; `arm64` alone would also match a Mac.
 [[ "$(uname -s)" == Linux ]] || { echo "cloud-env-setup: Linux only; on macOS use \`make tools\`" >&2; exit 1; }
 case "$(uname -m)" in
-  x86_64) arch=x86_64 bun_arch=x64 ;;
-  aarch64 | arm64) arch=aarch64 bun_arch=aarch64 ;;
+  x86_64) arch=x86_64 ;;
+  aarch64 | arm64) arch=aarch64 ;;
   *) echo "cloud-env-setup: no pinned downloads for $(uname -m)" >&2; exit 1 ;;
 esac
 
@@ -83,7 +84,7 @@ system_packages() {
   # A C compiler for ring, git and curl for everything else, xz and unzip for the tarballs, pip
   # for actionlint.
   local want=(build-essential pkg-config git curl ca-certificates xz-utils unzip python3-pip)
-  $desktop && want+=(libxkbcommon-dev libwayland-dev)
+  $desktop && want+=(libxkbcommon-dev libwayland-dev) # strip:desktop
   local missing=() p
   for p in "${want[@]}"; do
     dpkg-query -W -f='${Status}' "$p" 2>/dev/null | grep -q 'install ok installed' || missing+=("$p")
@@ -145,8 +146,9 @@ actionlint_py() {
     python3 -m pip install -q --user --no-deps --break-system-packages "actionlint-py==$v"
 }
 
+# strip:web begin
 bun_bin() {
-  local v
+  local v bun_arch=${arch/x86_64/x64}
   v=$(version bun)
   [[ "$(bun --version 2>/dev/null)" == "$v" ]] && { echo "bun $v"; return 0; }
   local name="bun-$v-linux-$bun_arch.zip"
@@ -155,6 +157,7 @@ bun_bin() {
     install -m 755 "$tmp/bun-linux-$bun_arch/bun" "$bin/bun" &&
     echo "bun $(bun --version)"
 }
+# strip:web end
 
 low_disk() {
   scripts/low-disk.sh status || return 1
@@ -192,7 +195,7 @@ echo "== cargo-binstall"; binstall || warn cargo-binstall
 echo "== cargo tools"; cargo_tools || warn "cargo tools"
 echo "== shellcheck"; shellcheck_bin || warn shellcheck
 echo "== actionlint"; actionlint_py || warn actionlint
-echo "== bun"; bun_bin || warn bun
+echo "== bun"; bun_bin || warn bun # strip:web
 echo "== low-disk mode"; low_disk || warn "low-disk mode"
 if $warm; then echo "== warm caches"; warm || warn "warm caches"; fi
 echo
