@@ -120,8 +120,9 @@ jobs:
         working-directory: web
       - run: cargo build --locked --profile ci -p rb --features web
       # The browser download is cached by Playwright version (it changes only when bun.lock moves
-      # Playwright); the system packages it needs come from apt on every run, so a runner image
-      # change can't leave them missing behind a cache hit.
+      # Playwright). apt runs only when the browser can't load: install-deps (apt-get update and
+      # install) was most of this step's time, and ubuntu-latest already ships the libraries, so
+      # `ldd` decides rather than an assumption about the image.
       - name: Playwright version
         id: playwright
         working-directory: web
@@ -131,13 +132,18 @@ jobs:
         with:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright.outputs.version }}
-      - name: Playwright system packages
-        working-directory: web
-        run: bunx playwright install-deps chromium
       - name: Playwright browser
         working-directory: web
         run: bunx playwright install chromium
-      - if: steps.browser.outputs.cache-hit != 'true' && (github.event_name == 'push' || github.event_name == 'pull_request')
+      - name: Playwright system packages
+        working-directory: web
+        run: |
+          missing=$(find ~/.cache/ms-playwright -type f \( -name chrome -o -name chrome-headless-shell -o -name headless_shell \) \
+            -exec ldd {} + | grep 'not found' || true)
+          if [[ -z "$missing" ]]; then echo "the browser's libraries are present: no apt"; exit 0; fi
+          echo "$missing"
+          bunx playwright install-deps chromium
+      - if: steps.browser.outputs.cache-hit != 'true' && github.event_name == 'push'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/ms-playwright
