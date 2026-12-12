@@ -63,7 +63,8 @@ jobs:
       - run: scripts/check-unsafe.sh
 
   # Workflows (actionlint + shellcheck over run: blocks), shell scripts, spelling, workflow
-  # security (zizmor) and the scripts' own tests: no Rust build, seconds (scripts/lint.sh).
+  # security (zizmor) and the scripts' own tests: no Rust build, seconds (scripts/lint.sh). Also
+  # TLC on the TLA+ safety configs when a spec changed (docs/verification.md).
   scripts:
     if: contains(format(',{0},', inputs.jobs || github.event.client_payload.jobs || 'all'), ',scripts,') || (inputs.jobs || github.event.client_payload.jobs || 'all') == 'all'
     runs-on: ubuntu-latest
@@ -73,6 +74,11 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ inputs.ref || github.event.client_payload.ref }}
+          fetch-depth: 2
+      - id: changes
+        run: scripts/ci/changes.sh
+        env:
+          EVENT: ${{ github.event_name }}
       - id: tools
         run: echo "list=$(scripts/ci/tools.sh install-action shellcheck typos zizmor)" >> "$GITHUB_OUTPUT"
       - uses: taiki-e/install-action@ddbdb3c12fbe943b2930a6348dda5ca57d70454f # v2.90.18
@@ -81,6 +87,11 @@ jobs:
       - name: actionlint (PyPI wheel, pinned in ci/tools.txt)
         run: pip install --user --no-deps "actionlint-py==$(scripts/ci/tools.sh version actionlint-py)"
       - run: scripts/lint.sh --require
+      # The runner image has Java; the pinned tla2tools.jar is downloaded and checksummed. The
+      # liveness and other slow configs run nightly (properties.yml).
+      - name: TLA+ safety
+        if: steps.changes.outputs.tla == 'true'
+        run: scripts/verify.sh --require tla
 
   # Clippy runs in check mode (metadata only, no codegen or linking) with its own cache.
   lint:
@@ -121,6 +132,17 @@ jobs:
         run: cargo doc --locked --workspace --no-deps --all-features --profile ci
         env:
           RUSTDOCFLAGS: -D warnings
+      # Kani harnesses of the crates whose source changed (docs/verification.md); every harness
+      # runs nightly (properties.yml). Kani brings its own pinned nightly toolchain and bundle.
+      - name: Kani (${{ steps.changes.outputs.kani }})
+        if: steps.changes.outputs.kani != ''
+        env:
+          CRATES: ${{ steps.changes.outputs.kani }}
+        run: |
+          cargo install --locked "kani-verifier@$(scripts/ci/tools.sh version kani-verifier)"
+          cargo kani setup
+          # shellcheck disable=SC2086 # one argument per crate
+          scripts/verify.sh --require kani $CRATES
 
   # Each feature on its own, per package (cargo-hack, check mode): a feature-gated import that only
   # compiles under --all-features, or a crate that leans on a feature another crate turned on
@@ -270,6 +292,11 @@ jobs:
         env:
           PBT_SEED: "20261212"
           PBT_FAILURE_DIR: none
+      # loom model tests (docs/verification.md), when a file with loom tests changed: under
+      # --cfg loom, in their own target dir so they don't evict this job's build.
+      - name: loom
+        if: steps.changes.outputs.rust == 'true' && steps.changes.outputs.loom == 'true'
+        run: scripts/verify.sh --require loom
       # A test that passed only on retry: a warning on the PR and a line in the summary.
       - if: always() && steps.changes.outputs.rust == 'true'
         run: scripts/ci/flaky.sh

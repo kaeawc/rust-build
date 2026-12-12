@@ -32,6 +32,7 @@ Rust port of golang-build: API server, CLI clients, TLS tunnel, and a Rune deskt
 - Keep integration tests in `apps/rb/tests/e2e.rs` (one binary). Prefer unit tests in-module.
 - Parsers, codecs and state machines get tear property or model tests (`props`/`model` modules,
   fake clock only); a bug they find gets a named regression test (docs/development.md).
+  TLA+, loom, Kani: docs/verification.md.
 - Data-layer behavior is checked against the real server, not only the fake: write the test once
   as `*_on_test_backend`, opening its store through `test_database()` (the fake, or a throwaway
   Postgres database when `RB_TEST_DATABASE_URL` is set); CI's `integration` matrix runs it on
@@ -135,7 +136,7 @@ safe crates.
 
 ## Map
 
-- `crates/rb-core` — clock, idgen, random, retry, circuitbreaker, ratelimit, kv, eventbus, paginator, stats, wait.
+- `crates/rb-core` — clock, idgen, random, retry, circuitbreaker, ratelimit, kv, eventbus, paginator, quota, stats, wait.
 - `crates/rb-tokens` — HS256 tokens.
 - `crates/rb-testkit` — test support (dev-dependency only): `Scratch` directories removed on drop.
 - `crates/rb-tls` — rustls (ring) server/client configs, self-signed certs, key file permissions (`keyfile`: the `cfg`-gating example).

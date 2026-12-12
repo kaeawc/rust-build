@@ -6,9 +6,15 @@
 #   EVENT=pull_request scripts/ci/changes.sh   # PR checkout (fetch-depth: 2): diffs HEAD^1..HEAD
 #   scripts/ci/changes.sh --stdin < paths      # classify a list of paths (tests)
 #
-# Prints and appends to $GITHUB_OUTPUT: rust=true|false. Anything but a pull request (push to
-# main, merge queue, dispatch, schedule) runs everything.
+# Prints and appends to $GITHUB_OUTPUT:
+#   rust=true|false   the Rust jobs' steps
+#   tla=true|false    TLC on the TLA+ safety configs (docs/verification.md)
+#   loom=true|false   the loom model tests
+#   kani=<crates>     the crates whose Kani harnesses to run (space-separated; empty: none)
+# Anything but a pull request (push to main, merge queue, dispatch, schedule) runs everything,
+# except Kani: the nightly Properties workflow runs every harness.
 set -euo pipefail
+cd "$(dirname "$0")/../.."
 
 # A path that can't affect the Rust jobs (lint, test, coverage, build). Everything else can: when
 # unsure, a path is Rust. Tests read README.md and docs/benchmarks.md.
@@ -34,13 +40,37 @@ not_rust() {
   esac
 }
 
+# The formal checks run only when their own files change (docs/verification.md): a spec or its
+# configs for TLC, a file with `cfg(loom)` tests (dependency-free by rule) for loom, any source of
+# a crate with `cfg(kani)` harnesses for that crate's Kani. Their runner and the CI wiring rerun
+# the cheap two; dependency bumps rerun loom.
+formal() {
+  case "$1" in
+    scripts/verify.sh | .github/workflows/ci.yml) echo tla loom ;;
+    docs/verification/* | ci/tools.txt | ci/tools.sha256) echo tla ;;
+    Cargo.toml | Cargo.lock) echo loom ;;
+  esac
+  if [[ "$1" == *.rs || "$1" == */Cargo.toml ]] && grep -qsE 'cfg\(.*\bloom\b' "$1"; then echo loom; fi
+  if [[ "$1" =~ ^(crates|apps)/([^/]+)/src/ ]] && grep -rqsE 'cfg\(.*\bkani\b' "${1%%/src/*}/src"; then
+    echo "kani:${BASH_REMATCH[2]}"
+  fi
+  return 0
+}
+
 classify() {
-  local rust=false path
+  local rust=false tla=false loom=false kani="" path f
   while IFS= read -r path; do
     [[ -n "$path" ]] || continue
     if ! not_rust "$path"; then rust=true; fi
+    for f in $(formal "$path"); do
+      case "$f" in
+        tla) tla=true ;;
+        loom) loom=true ;;
+        kani:*) [[ " $kani " == *" ${f#kani:} "* ]] || kani="${kani:+$kani }${f#kani:}" ;;
+      esac
+    done
   done
-  echo "rust=$rust"
+  printf 'rust=%s\ntla=%s\nloom=%s\nkani=%s\n' "$rust" "$tla" "$loom" "$kani"
 }
 
 if [[ "${1:-}" == --stdin ]]; then
@@ -52,7 +82,7 @@ if [[ "${EVENT:-}" == pull_request ]]; then
   # A PR checkout is the merge commit; its first parent is the base branch tip.
   out=$(git diff --name-only HEAD^1 HEAD | classify)
 else
-  out=rust=true
+  out=$(printf 'rust=true\ntla=true\nloom=true\nkani=\n')
 fi
 echo "$out"
 [[ -z "${GITHUB_OUTPUT:-}" ]] || echo "$out" >>"$GITHUB_OUTPUT"

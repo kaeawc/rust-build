@@ -96,6 +96,9 @@ include_dir = { version = "0.7", default-features = false }
 # replay tokens (docs/development.md#property-and-model-tests). Not on crates.io: pinned to a
 # commit, and Dependabot bumps the rev. Dev-dependencies without a version are dropped on publish.
 tear-pbt = { git = "https://github.com/anomalyco/tear", rev = "74fd1de97271b8ad097bddf847905281b6650e6b" }
+# Model checking of the few lock-free protocols (docs/verification.md): a dev-dependency only under
+# RUSTFLAGS="--cfg loom", so ordinary builds never compile it.
+loom = { version = "0.7", default-features = false }
 # strip:web begin
 # Rust → TypeScript types for web/src/api/gen (feature `ts`, only for `make types`).
 ts-rs = { version = "12", default-features = false, features = ["serde-compat"] }
@@ -103,6 +106,8 @@ ts-rs = { version = "12", default-features = false, features = ["serde-compat"] 
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
+# `cfg(loom)`: loom model tests; `cfg(kani)`: Kani proof harnesses (docs/verification.md).
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(kani)", "cfg(loom)"] }
 unused_must_use = "deny"
 # Inside an unsafe function, each operation still needs its own block and SAFETY comment.
 unsafe_op_in_unsafe_fn = "deny"

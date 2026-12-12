@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# Table test for changes.sh: each row is the expected output, then the changed paths.
+# Table test for changes.sh: each row is one expected output line (key=value), then the changed
+# paths. The formal-check rows read the checkout: rb-core's quota.rs has loom tests, rb-tunnel has
+# Kani harnesses.
 set -euo pipefail
 here=$(dirname "$0")
 fail=0
@@ -7,7 +9,7 @@ check() {
   local want=$1
   shift
   local got
-  got=$(printf '%s\n' "$@" | "$here/changes.sh" --stdin)
+  got=$(printf '%s\n' "$@" | "$here/changes.sh" --stdin | grep "^${want%%=*}=")
   if [[ "$got" != "$want" ]]; then
     echo "FAIL: $* -> $got, want $want" >&2
     fail=1
@@ -35,5 +37,14 @@ check rust=true scripts/ci/changes.sh
 check rust=true desktop/src/main.rs # strip:desktop
 check rust=true docs/ci.md crates/rb-core/src/lib.rs
 check rust=false
+check tla=true docs/verification/JobLease.cfg
+check tla=true scripts/verify.sh
+check tla=false docs/ci.md crates/rb-jobs/src/mem.rs
+check loom=true crates/rb-core/src/quota.rs
+check loom=true Cargo.lock
+check loom=false crates/rb-core/src/retry.rs docs/verification/JobLease.tla
+check kani=rb-tunnel crates/rb-tunnel/src/target.rs crates/rb-tunnel/src/allow.rs crates/rb-core/src/quota.rs
+check kani= crates/rb-core/src/retry.rs crates/rb-tunnel/Cargo.toml scripts/verify.sh
+check kani=
 [[ $fail == 0 ]] && echo "changes.sh: ok"
 exit $fail
