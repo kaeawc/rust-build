@@ -154,6 +154,10 @@ so it is named outside the `props`/`model` filter and runs at 1,000. A bug they 
 regression test beside the fix (see `a_cancelled_probe_frees_the_slot`). Local failures are saved
 in `.tear-failures/` (ignored by git) and replayed first on the next run.
 
+Past what a test can reach, [verification.md](verification.md) places the formal checks: TLA+
+for a design with crash exits, loom for a lock-free protocol, Kani for arithmetic on untrusted
+input.
+
 ## AGENTS.md
 
 Every coding agent reads AGENTS.md on every turn (CLAUDE.md includes it), so each byte costs

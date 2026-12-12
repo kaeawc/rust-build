@@ -23,6 +23,7 @@ unsafe_code = "deny"
 unused_must_use = "deny"
 unsafe_op_in_unsafe_fn = "deny"
 unreachable_pub = "warn"
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(kani)", "cfg(loom)"] }
 
 [lints.rustdoc]
 broken_intra_doc_links = "deny"

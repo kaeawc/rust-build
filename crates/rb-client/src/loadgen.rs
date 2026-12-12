@@ -5,10 +5,10 @@
 
 use crate::HttpClient;
 use rb_core::clock::lock;
+use rb_core::quota::Quota;
 use rb_core::stats::Latencies;
 use std::collections::BTreeMap;
 use std::future::Future;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -63,15 +63,15 @@ pub struct Run {
     finished: Mutex<Option<Instant>>,
     stats: Mutex<Latencies>,
     last_error: Mutex<Option<String>>,
-    issued: AtomicU64,
-    done: AtomicBool,
+    /// The request budget (`max_requests`) and the done flag, shared by the workers.
+    quota: Quota,
     finished_tx: tokio::sync::watch::Sender<bool>,
 }
 
 impl Run {
     pub fn snapshot(&self) -> Snapshot {
         let mut stats = lock(&self.stats).clone();
-        let done = self.done.load(Ordering::SeqCst);
+        let done = self.quota.is_stopped();
         let end = lock(&self.finished).unwrap_or_else(Instant::now);
         let elapsed = end.saturating_duration_since(self.started);
         let total = stats.count() as u64;
@@ -91,7 +91,7 @@ impl Run {
     }
 
     pub fn is_done(&self) -> bool {
-        self.done.load(Ordering::SeqCst)
+        self.quota.is_stopped()
     }
 
     /// Waits for every worker, then returns the final snapshot.
@@ -103,11 +103,11 @@ impl Run {
 
     /// Stops issuing new requests; in-flight ones still complete.
     pub fn stop(&self) {
-        self.done.store(true, Ordering::SeqCst);
+        self.quota.stop();
     }
 
     fn finish(&self) {
-        self.done.store(true, Ordering::SeqCst);
+        self.quota.stop();
         lock(&self.finished).get_or_insert_with(Instant::now);
         self.finished_tx.send_replace(true);
     }
@@ -120,21 +120,17 @@ pub fn start<T: Target>(target: Arc<T>, cfg: Config) -> Arc<Run> {
         finished: Mutex::new(None),
         stats: Mutex::default(),
         last_error: Mutex::new(None),
-        issued: AtomicU64::new(0),
-        done: AtomicBool::new(false),
+        quota: Quota::new(cfg.max_requests),
         finished_tx: tokio::sync::watch::channel(false).0,
     });
     let deadline = run.started + cfg.duration;
     let handles: Vec<_> = (0..cfg.concurrency.max(1))
         .map(|_| {
-            let (run, target, max) = (run.clone(), target.clone(), cfg.max_requests);
+            let (run, target) = (run.clone(), target.clone());
             tokio::spawn(async move {
                 // Batch samples locally and merge periodically: one lock per batch, not per request.
                 let mut local = Latencies::default();
-                while !run.done.load(Ordering::Relaxed) && Instant::now() < deadline {
-                    if max.is_some_and(|m| run.issued.fetch_add(1, Ordering::Relaxed) >= m) {
-                        break;
-                    }
+                while Instant::now() < deadline && run.quota.take() {
                     let t = Instant::now();
                     let result = target.hit().await;
                     let elapsed = t.elapsed();
@@ -167,6 +163,7 @@ pub fn start<T: Target>(target: Arc<T>, cfg: Config) -> Arc<Run> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicU64, Ordering};
 
     struct Scripted {
         n: AtomicU64,

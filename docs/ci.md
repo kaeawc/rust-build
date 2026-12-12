@@ -8,7 +8,9 @@ How CI is laid out, what a red main means and how to forward-fix it.
   decides as its first step whether the PR touched anything Rust can see
   (`scripts/ci/changes.sh`); a docs- or web-only PR skips the steps, and the job still reports
   success, so required checks stay green. The decision is a step, not a separate `changes` job: a
-  `needs:` would put a whole job in front of `test`, the critical path.
+  `needs:` would put a whole job in front of `test`, the critical path. The same step gates the
+  formal checks (TLC in `scripts`, loom in `test`, Kani in `lint`) on their own files
+  ([verification.md](verification.md#placement)).
 - **Main** is checked after the merge, and runs are **coalesced**. Every push to main joins one
   concurrency group that never cancels a running run. While a run is going, the next push waits;
   a newer push replaces the waiting one. So one run covers every merge since the last finished
