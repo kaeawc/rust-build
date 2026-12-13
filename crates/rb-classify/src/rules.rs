@@ -22,40 +22,56 @@ impl Pat {
     }
 }
 
-/// Paths the Rust jobs always need, though a rule below would skip them: tests read them.
-const ALWAYS_RUST: &[&str] = &[
-    "AGENTS.md",          // e2e checks its size
-    "CONTRIBUTING.md",    // e2e checks its license sentence
-    "README.md",          // e2e checks its command and route tables
-    "docs/benchmarks.md", // e2e checks every measured row
+/// Paths the Rust jobs always need, though a rule below would skip them: tests read them, or a
+/// Rust job runs them (`rust_jobs_scripts_are_rust`).
+const ALWAYS_RUST: &[Pat] = &[
+    Pat::Exact("AGENTS.md"),                     // e2e checks its size
+    Pat::Exact("CONTRIBUTING.md"),               // e2e checks its license sentence
+    Pat::Exact("README.md"),                     // e2e checks its command and route tables
+    Pat::Exact("docs/benchmarks.md"),            // e2e checks every measured row
+    Pat::Exact(".github/workflows/ci.yml"),      // the Rust jobs themselves
+    Pat::Exact(".github/workflows/release.yml"), // e2e checks what it diffs
+    Pat::Prefix("scripts/release/"),             // e2e runs them
+    Pat::Exact("scripts/leak-check.sh"),         // e2e runs it, and so does `test`
+    Pat::Exact("scripts/ci/changes.sh"),
+    Pat::Exact("scripts/ci/recover.sh"),
+    Pat::Exact("scripts/ci/target-cap.sh"),
+    Pat::Exact("scripts/ci/tools.sh"),
+    Pat::Exact("scripts/ci/flaky.sh"),
+    Pat::Exact("scripts/cross-clippy.sh"),
+    Pat::Exact("scripts/stub-cc.sh"),
+    Pat::Exact("scripts/verify.sh"),
+    Pat::Exact("scripts/ci/workspace-cache.sh"),
+    // What a VM of the pool installs before a Rust job.
+    Pat::Exact("scripts/ci/vm-tools.sh"),
+    Pat::Exact("scripts/cloud-env-setup.sh"),
+    Pat::Exact("scripts/low-disk.sh"),
+    Pat::Exact("scripts/ci/actionlint.sh"),
+    Pat::Exact("scripts/ci/stale-base.py"),
 ];
 
-/// Paths that can't affect the Rust jobs (lint, test, coverage, build). Workflows a Rust test
-/// reads (the `BUN_VERSION` pins) are not here: `rb-classify audit` finds such reads.
+/// Paths that can't affect the Rust jobs a PR runs (lint, cross, test), unless
+/// [`ALWAYS_RUST`] names them. `rb-classify audit` finds a test that reads one.
 const NOT_RUST: &[Pat] = &[
     Pat::Prefix("docs/"),
     Pat::Prefix(".claude/"),
     Pat::Prefix(".github/ISSUE_TEMPLATE/"),
     Pat::Prefix("changelog.d/"),
-    Pat::Prefix("web/"),                         // strip:web
-    Pat::Exact(".github/workflows/desktop.yml"), // strip:desktop
-    Pat::Exact(".github/workflows/miri.yml"),    // strip:boundary-example
-    Pat::Exact(".github/workflows/strip.yml"),
-    Pat::Exact(".github/workflows/ci-tick.yml"),
-    Pat::Exact(".github/workflows/app-broker.yml"),
-    Pat::Exact(".github/workflows/interaction-limits.yml"),
+    Pat::Prefix("web/"),           // strip:web
+    Pat::Prefix("fuzz/"),          // strip:fuzz
+    Pat::Prefix(".bazel"),         // strip:bazel
+    Pat::Exact("buildbuddy.yaml"), // strip:bazel
+    Pat::Prefix("bazel/"),         // strip:bazel
+    Pat::Prefix(".github/workflows/"),
+    Pat::Prefix("scripts/"),
+    Pat::Prefix("ci/vm/"),
+    Pat::Exact("ci/Dockerfile"),
+    Pat::Prefix(".githooks/"),
+    Pat::Exact("Makefile"),
+    Pat::Exact("repo-rules.toml"),
+    Pat::Exact("bacon.toml"),
     Pat::Exact(".github/dependabot.yml"),
     Pat::Exact(".github/CODEOWNERS"),
-    Pat::Exact(".github/workflows/changelog.yml"),
-    Pat::Exact(".github/workflows/hosts.yml"),
-    Pat::Prefix("fuzz/"),                     // strip:fuzz
-    Pat::Exact(".github/workflows/fuzz.yml"), // strip:fuzz
-    Pat::Prefix(".bazel"),                    // strip:bazel
-    Pat::Exact("buildbuddy.yaml"),            // strip:bazel
-    Pat::Prefix("bazel/"),                    // strip:bazel
-    Pat::Prefix("scripts/template/"),
-    Pat::Exact(".github/workflows/template.yml"),
-    Pat::Prefix("scripts/repo/"),
     Pat::Exact(".github/labels.tsv"),
     Pat::Exact(".github/home-repository"),
     Pat::Exact("_typos.toml"),
@@ -67,7 +83,7 @@ const NOT_RUST: &[Pat] = &[
 /// Cargo.toml is: e2e's license test reads them all, a separate workspace's too.
 #[expect(clippy::case_sensitive_file_extension_comparisons, reason = "changes.sh matches `*.md` case-sensitively; the port must agree")]
 pub fn not_rust(path: &str) -> bool {
-    if ALWAYS_RUST.contains(&path) || path == "Cargo.toml" || path.ends_with("/Cargo.toml") {
+    if ALWAYS_RUST.iter().any(|p| p.matches(path)) || path == "Cargo.toml" || path.ends_with("/Cargo.toml") {
         return false;
     }
     if NOT_RUST.iter().any(|p| p.matches(path)) {
@@ -241,8 +257,14 @@ mod tests {
         check("rust=false", &["CHANGELOG.md", "LICENSE-MIT"]);
         check("rust=true", &["CONTRIBUTING.md"]);
         check("rust=false", &["web/src/main.tsx"]); // strip:web
-        check("rust=true", &[".github/workflows/web.yml"]); // strip:web
-        check("rust=true", &[".github/workflows/audit.yml"]);
+        check("rust=false", &[".github/workflows/web.yml"]); // strip:web
+        check("rust=false", &[".github/workflows/audit.yml", ".github/workflows/new.yml"]);
+        check("rust=true", &[".github/workflows/release.yml"]);
+        check("rust=false", &["scripts/ci/vm.py", "scripts/ci/vm.test.sh", "ci/vm/provision.sh"]);
+        check("rust=false", &["scripts/prepush.sh", ".githooks/pre-push", "Makefile", "repo-rules.toml"]);
+        check("rust=true", &["scripts/ci/recover.sh"]);
+        check("rust=true", &["scripts/release/version.sh"]);
+        check("rust=true", &["scripts/ci/vm.py", "crates/rb-core/src/lib.rs"]);
         check("rust=false", &[".github/ISSUE_TEMPLATE/bug.yml", ".github/pull_request_template.md"]);
         check("rust=false", &["fuzz/fuzz_targets/token_verify.rs", ".github/workflows/fuzz.yml"]); // strip:fuzz
         check("rust=true", &["fuzz/Cargo.toml"]); // strip:fuzz
