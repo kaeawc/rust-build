@@ -121,6 +121,15 @@ class Group:
         raise SystemExit(f"{self.path}: something still runs")
 
 
+def clear() -> None:
+    """Stops whatever a failed command left running, a Bazel server say, and removes its group."""
+    for group in (p for p in CGROUPS.iterdir() if p.is_dir()):
+        (group / "cgroup.kill").write_text("1")
+        while (group / "cgroup.procs").read_text():
+            time.sleep(0.1)
+        group.rmdir()
+
+
 def disk(path: Path) -> int:
     if not path.exists():
         return 0
@@ -237,6 +246,7 @@ def main() -> None:
     for parent in (CGROUPS.parent, CGROUPS):
         parent.mkdir(exist_ok=True)
         (parent / "cgroup.subtree_control").write_text("+cpu +memory +io")
+    clear()  # a run that was killed leaves its groups and servers
     work = Path(tempfile.mkdtemp(prefix="bazel-bench.", dir="/var/tmp"))
     os.chown(work, UID, GID)
     bench = Bench(work, opts.rounds)
@@ -245,6 +255,7 @@ def main() -> None:
             bench.op(op)
     finally:
         restore()
+        clear()
         if opts.out:
             opts.out.write_text(json.dumps(bench.results, indent=1) + "\n")
         shutil.rmtree(work, ignore_errors=True)
