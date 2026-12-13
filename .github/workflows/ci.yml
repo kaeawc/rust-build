@@ -219,14 +219,16 @@ jobs:
         if: runner.environment == 'github-hosted'
         with:
           tool: ${{ steps.tools.outputs.list }}
-      # It reads manifests and compiles nothing, so GitHub's preinstalled Rust does: the pinned one
-      # takes 8 s to install. A VM of the pool has only the pinned one (empty means no override).
+      # These two read manifests and compile nothing, so GitHub's preinstalled Rust does: the pinned
+      # one takes 8 s to install. A VM of the pool has only the pinned one (empty means no override).
       - run: cargo deny --locked check
         env:
           RUSTUP_TOOLCHAIN: ${{ runner.environment == 'github-hosted' && 'stable' || '' }}
       # Unused dependencies, from the manifests and sources, without a build. A false positive
       # goes in [package.metadata.cargo-shear] ignored = [...], with a reason.
       - run: cargo shear
+        env:
+          RUSTUP_TOOLCHAIN: ${{ runner.environment == 'github-hosted' && 'stable' || '' }}
 
   # crates.io semver: a PR must not break the public API of a crate that is already published
   # (scripts/release/publish.sh api; README "Releases → crates.io"). A no-op until a crate has a

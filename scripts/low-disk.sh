@@ -188,7 +188,7 @@ prune)
     # Output for a target triple other than the host: what `scripts/cross-clippy.sh` leaves.
     # Only names rustc knows as triples: other tools' directories look alike
     # (`cargo llvm-cov` writes `target/llvm-cov-target`).
-    triples=$(rustc --print target-list)
+    triples=$(cd / && rustc --print target-list)
     for d in "$target"/*-*-*/; do
         d=${d%/}
         t=$(basename "$d")

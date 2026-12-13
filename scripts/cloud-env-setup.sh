@@ -19,7 +19,7 @@
 #
 # Versions: the toolchain from rust-toolchain.toml, every other tool from ci/tools.txt (the file
 # CI reads), and the SHA-256 of each downloaded tarball from ci/tools.sha256. Binaries go in
-# $CARGO_HOME/bin (rustup puts it on PATH), except actionlint, which pip puts in ~/.local/bin.
+# $CARGO_HOME/bin (rustup puts it on PATH).
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
 
