@@ -51,7 +51,7 @@ class FakeGitHub:
         return [{"status": "queued", "labels": labels}]
 
     def runner(self, run, job):
-        if self.broken:
+        if self.broken and job == "ci":
             raise RuntimeError("no")
         self.made.append(vm.label(run, job))
         return len(self.made), f"config-{job}"
@@ -71,7 +71,7 @@ class FakeLima:
         return self.at
 
     def build(self, commit, fresh):
-        self.at = commit
+        self.at = commit[:12]
 
     def boot(self):
         self.booted += 1
@@ -152,6 +152,7 @@ class Serve(unittest.TestCase):
         self.pool.step()
         self.assertEqual(self.pool.busy, {})
         self.assertEqual(self.lima.alive, {"vm2"})
+        self.assertEqual(len(self.github.forgotten), len(vm.JOBS) - 1)
         self.github.broken = False
         self.pool.step()
         self.assertEqual(list(self.lima.started), ["vm2"])

@@ -167,9 +167,15 @@ class Lima:
             [*prefix, "limactl", "shell", "--workdir", "/", name, *command], check=True, text=True, **options
         )
 
+    def script(self, name, file, *args, user="root", **options):
+        """Run one of ci/vm's scripts in the VM. Read whole first, so its commands can't eat it."""
+        read = 'script=$(cat) && exec bash -c "$script" "$0" "$@"'
+        text = (ROOT / "ci/vm" / file).read_text()
+        self.shell(name, "sudo", "-u", user, "-H", "bash", "-c", read, file, *args, input=text, **options)
+
     def build(self, commit, fresh):
         """A base at this commit: from the Ubuntu image, or from the last base."""
-        old, new = self.base(), f"{self.prefix}-base-{commit}"
+        old, new = self.base(), f"{self.prefix}-base-{commit[:12]}"
         if new == old:
             (self.state / "base").unlink()
             old = None
@@ -177,14 +183,13 @@ class Lima:
             self.ctl("delete", "-f", new)
         try:
             if fresh or not old:
-                self.ctl("start", "--tty=false", "--timeout=3m", "--name", new, str(ROOT / "ci/vm/lima.yaml"), capture_output=False)
-                script = (ROOT / "ci/vm/provision.sh").read_text()
-                self.shell(new, "sudo", "bash", "-s", self.repo, self.login, input=script)
+                template = str(ROOT / "ci/vm/lima.yaml")
+                self.ctl("start", "--tty=false", "--timeout=3m", "--name", new, template, capture_output=False)
+                self.script(new, "provision.sh", self.repo, self.login)
             else:
                 self.ctl("clone", "--tty=false", old, new)
                 self.ctl("start", "--tty=false", new)
-            script = (ROOT / "ci/vm/warm.sh").read_text()
-            self.shell(new, "sudo", "-u", "runner", "-H", "bash", "-s", self.repo, commit, input=script, slot=True)
+            self.script(new, "warm.sh", self.repo, commit, user="runner", slot=True)
             self.ctl("stop", new)
         except BaseException:  # Ctrl-C too.
             self.delete(new)
@@ -251,8 +256,8 @@ class Pool:
         if self.building or self.busy or now - self.refreshed < REFRESH_SECONDS:
             return
         self.refreshed = now
-        main = self.github.main()[:12]
-        if main == self.lima.commit():
+        main = self.github.main()
+        if main[:12] == self.lima.commit():
             return
         self.building = True
 
@@ -260,9 +265,9 @@ class Pool:
             try:
                 self.lima.build(main, fresh=False)
                 self.stale = True
-                log(f"the base is at main's {main}")
+                log(f"the base is at main's {main[:12]}")
             except Exception as error:  # The old base still works.
-                log(f"the base didn't move to {main}: {error}")
+                log(f"the base didn't move to {main[:12]}: {error}")
             finally:
                 self.building = False
 
@@ -293,11 +298,16 @@ class Pool:
             runners = []
             self.busy[run_id] = (run["run_attempt"], vm, runners)
             log(f"run {run_id} ({run['head_branch']}): {vm}")
+
+            def register(job, run=run, runners=runners):
+                runner, config = self.github.runner(run, job)
+                runners.append(runner)
+                return config
+
             try:
                 with ThreadPoolExecutor(len(JOBS)) as pool:
-                    made = list(pool.map(lambda job, run=run: self.github.runner(run, job), JOBS))
-                runners.extend(runner for runner, _ in made)
-                self.lima.start_jobs(vm, {job: config for job, (_, config) in zip(JOBS, made)})
+                    configs = list(pool.map(register, JOBS))
+                self.lima.start_jobs(vm, dict(zip(JOBS, configs)))
             except Exception as error:
                 log(f"run {run_id}: {error}; trying again with another VM")
                 self.release(run_id)
@@ -350,7 +360,7 @@ def main():
     ).stdout.strip()
     lima = Lima(repo, login)
     if command == "bake":
-        lima.build(github.main()[:12], fresh=True)
+        lima.build(github.main(), fresh=True)
     elif command == "serve":
         serve(github, lima, login)
     elif command == "off":
