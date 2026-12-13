@@ -547,7 +547,9 @@ fn table_walk_reports_gaps_expected_errors_and_stale_baseline_entries() {
 async fn tls_negotiates_h2_by_alpn_and_falls_back_to_h1() {
     let (server_tls, client_tls) = tls_pair();
     let srv = Server::start(Some(server_tls)).await;
-    let url = format!("https://localhost:{}/api/info", srv.addr.port());
+    // The server listens on 127.0.0.1 only: `localhost` can resolve to ::1 first, where another
+    // program may hold the same port number (#199).
+    let url = srv.url("https", "/api/info");
 
     let auto = client(ClientOptions { tls: client_tls.clone(), ..Default::default() });
     let info: Value = auto.get_json(&url).await.expect("h2");
@@ -565,15 +567,13 @@ async fn tls_negotiates_h2_by_alpn_and_falls_back_to_h1() {
     assert_eq!(insecure.get(&url).await.expect("insecure").status, 200);
 
     // Tokens over TLS.
-    let tok: Value = auto
-        .post_json(&format!("https://localhost:{}/api/token", srv.addr.port()), &serde_json::json!({"sub": "ada", "ttlSecs": 60}))
-        .await
-        .expect("token");
+    let tok: Value =
+        auto.post_json(&srv.url("https", "/api/token"), &serde_json::json!({"sub": "ada", "ttlSecs": 60})).await.expect("token");
     let bearer = format!("Bearer {}", tok["token"].as_str().expect("token str"));
     let me = auto
         .send(
             http::Method::GET,
-            &format!("https://localhost:{}/api/me", srv.addr.port()),
+            &srv.url("https", "/api/me"),
             &[(http::header::AUTHORIZATION, http::HeaderValue::from_str(&bearer).expect("hv"))],
             None,
         )
@@ -581,7 +581,7 @@ async fn tls_negotiates_h2_by_alpn_and_falls_back_to_h1() {
         .expect("me");
     assert_eq!(me.status, 200);
     assert_eq!(me.json::<Value>().expect("json")["sub"], "ada");
-    let anon = auto.get(&format!("https://localhost:{}/api/me", srv.addr.port())).await.expect("anon");
+    let anon = auto.get(&srv.url("https", "/api/me")).await.expect("anon");
     assert_eq!(anon.status, 401);
 
     srv.shutdown().await;
