@@ -1,10 +1,17 @@
 [workspace]
 resolver = "3"
 members = ["crates/*", "apps/rb"]
-# The Rune desktop app is its own workspace: it pulls a ~170 MB git dependency and a GPU stack.
-# Keeping it out means `cargo check`/`test` here never fetch, resolve or feature-unify it.
-# fuzz/ is its own workspace too: it builds on nightly with libFuzzer (docs/fuzzing.md).
-exclude = ["desktop", "fuzz"]
+exclude = [
+    # strip:desktop begin
+    # The Rune desktop app is its own workspace: it pulls a ~170 MB git dependency and a GPU stack.
+    # Keeping it out means `cargo check`/`test` here never fetch, resolve or feature-unify it.
+    "desktop",
+    # strip:desktop end
+    # strip:fuzz begin
+    # fuzz/ is its own workspace too: it builds on nightly with libFuzzer (docs/fuzzing.md).
+    "fuzz",
+    # strip:fuzz end
+]
 
 [workspace.package]
 version = "0.1.0"
@@ -30,11 +37,15 @@ rb-testkit = { path = "crates/rb-testkit", version = "=0.1.0" }
 rb-tls = { path = "crates/rb-tls", version = "=0.1.0" }
 rb-server = { path = "crates/rb-server", version = "=0.1.0" }
 rb-client = { path = "crates/rb-client", version = "=0.1.0" }
+# strip:tunnel begin
 rb-tunnel = { path = "crates/rb-tunnel", version = "=0.1.0" }
+# strip:tunnel end
 rb-telemetry = { path = "crates/rb-telemetry", version = "=0.1.0" }
 rb-db = { path = "crates/rb-db", version = "=0.1.0" }
 rb-jobs = { path = "crates/rb-jobs", version = "=0.1.0" }
+# strip:web begin
 rb-web = { path = "crates/rb-web", version = "=0.1.0" }
+# strip:web end
 
 anyhow = "1"
 axum = { version = "0.8", default-features = false, features = ["http1", "http2", "json", "query", "tokio", "ws", "matched-path"] }
@@ -76,18 +87,27 @@ opentelemetry-otlp = { version = "0.33", default-features = false, features = ["
 opentelemetry-http = { version = "0.33", default-features = false }
 tracing-opentelemetry = { version = "0.34", default-features = false }
 webpki-roots = "1"
+# strip:web begin
 # Web UI: `web/dist` embedded in the binary (feature `web`). include_dir depends only on
 # proc-macro2/quote; rust-embed would pull sha2 0.11 and duplicate digest.
 include_dir = { version = "0.7", default-features = false }
+# strip:web end
 # Property and model tests (dev-dependency only): tear's engine, with shrinking and `tpbt2_`
 # replay tokens (docs/development.md#property-and-model-tests). Not on crates.io: pinned to a
 # commit, and Dependabot bumps the rev. Dev-dependencies without a version are dropped on publish.
 tear-pbt = { git = "https://github.com/anomalyco/tear", rev = "74fd1de97271b8ad097bddf847905281b6650e6b" }
+# Model checking of the few lock-free protocols (docs/verification.md): a dev-dependency only under
+# RUSTFLAGS="--cfg loom", so ordinary builds never compile it.
+loom = { version = "0.7", default-features = false }
+# strip:web begin
 # Rust → TypeScript types for web/src/api/gen (feature `ts`, only for `make types`).
 ts-rs = { version = "12", default-features = false, features = ["serde-compat"] }
+# strip:web end
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
+# `cfg(loom)`: loom model tests; `cfg(kani)`: Kani proof harnesses (docs/verification.md).
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(kani)", "cfg(loom)"] }
 unused_must_use = "deny"
 # Inside an unsafe function, each operation still needs its own block and SAFETY comment.
 unsafe_op_in_unsafe_fn = "deny"

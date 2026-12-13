@@ -4,6 +4,9 @@ A new project starts as a copy of this tree that still builds and passes its tes
 renamed in one command. The template has no `{{placeholders}}`: it stays a working project, and the
 `Template` workflow checks on every change that the rename still works.
 
+For a small command-line tool, use the `new-tool` skill (`.claude/skills/new-tool/SKILL.md`) in place
+of the steps below: it runs these scripts, then cuts the result down to one crate.
+
 ## 1. Create the repository
 
 "Use this template" on GitHub, or:
@@ -15,8 +18,8 @@ gh repo create you/acme-tools --private --template kaeawc/rust-build --clone
 ## 2. Rename
 
 ```bash
-scripts/template/init.py --name acme --bin acme --repo you/acme-tools --dry-run
-scripts/template/init.py --name acme --bin acme --repo you/acme-tools
+scripts/template/init.py --name acme --bin acme --repo you/acme-tools --license dual --dry-run
+scripts/template/init.py --name acme --bin acme --repo you/acme-tools --license dual
 ```
 
 - `--name` is the crate prefix: `rb-core` → `acme-core`, `rb_core::` → `acme_core::`, `RB_*`
@@ -26,6 +29,14 @@ scripts/template/init.py --name acme --bin acme --repo you/acme-tools
 - `--repo` replaces `kaeawc/rust-build` everywhere: the GHCR image, the Homebrew tap and formula
   (`you/homebrew-tap`), `CODEOWNERS`, `SECURITY.md`'s advisory link, the README title, the desktop
   bundle id (`com.you.`).
+- `--license` is the project's license, decided now: changing it after outside contributions needs
+  every contributor's consent. `dual` (`MIT OR Apache-2.0`, the template's) is the Rust
+  ecosystem's usual choice and what a project publishing crates usually wants: Apache-2.0 adds a
+  patent grant, MIT keeps GPLv2 compatibility. `mit` or `apache` sets that one license in every
+  manifest, removes the other `LICENSE-*` file and each crate's link to it, and rewrites the
+  README's License section and CONTRIBUTING's line. The release's image labels and Homebrew
+  formula read it from `Cargo.toml` (`scripts/release/license.sh`); an e2e test fails if any of
+  these disagree. Left out, the license stays as it is.
 
 It refuses a dirty tree, so `git diff` shows exactly what it did, and it records where the project
 came from in `.template.toml` (step 7). It rewrites every tracked text
@@ -43,22 +54,12 @@ git add -A && git commit -m "Rename from the template"
 
 ## 3. Delete what you won't use
 
-Until a strip command exists ([#7](https://github.com/kaeawc/rust-build/issues/7)), by hand. Each
-component's crate or directory, its line in root `[workspace.dependencies]`, its workflow and its
-README rows go together; `cargo c && cargo t` then names what still refers to it (the e2e tests
-check the README's command and route tables against the CLI and router). The table uses the
-template's names; after step 2 they carry your prefix and binary.
-
-| Component | Paths | Workflow |
-| --- | --- | --- |
-| Desktop app (Rune) | `desktop/` | `desktop.yml` |
-| Web UI | `web/`, `crates/rb-web`, the `web` feature on `apps/rb` | `web.yml` |
-| TLS tunnel | `crates/rb-tunnel`, `apps/rb/src/cmd/tunnel.rs` | |
-| Background jobs | `crates/rb-jobs` | |
-| Postgres and Valkey | `crates/rb-db`, `sql/`, `docker-compose.yml` | `devup.yml` |
-| Fuzzing | `fuzz/`, `docs/fuzzing.md` | `fuzz.yml` |
-| Unsafe boundary example | `crates/rb-boundary-example` (keep `docs/unsafe-boundaries.md`) | `miri.yml` |
-| waaagh agent integration | | `app-broker.yml`, `ci-tick.yml` |
+`scripts/template/strip.py --drop <components>` removes the optional parts (the desktop app,
+the web UI, the TLS tunnel, fuzzing, the `unsafe` boundary example) and everything that refers
+to them; `--list` names them and [docs/strip.md](strip.md) says what each removes. Run it on a
+clean tree, then `cargo c && cargo t` and commit. The server's database and job parts can't be
+stripped yet: delete `crates/rb-jobs` or `crates/rb-db` by hand if you must, and `cargo c` names
+what still refers to them.
 
 `app-broker.yml` and `ci-tick.yml` only work with the waaagh GitHub App (secrets `GH_APP_ID`,
 `GH_APP_PRIVATE_KEY`); delete both unless you install it.
@@ -68,6 +69,9 @@ template's names; after step 2 they carry your prefix and binary.
 - `scripts/template/check.sh` and `.github/workflows/template.yml`: they check the template
   itself and fail in a renamed tree. Keep `scripts/template/init.py` and `update.sh`,
   `.template.toml` and this file: they bring in later template changes (step 7).
+- `.claude/skills/new-tool/` and `scripts/template/new-tool-check.sh`: they make new tools from the
+  template itself.
+- `.claude/skills/dogfood/`: the template's own improvement loop.
 - `CHANGELOG.md`: keep the header, empty `## [Unreleased]`; delete the fragments in
   `changelog.d/` (keep its `README.md`).
 - `docs/research/`: the template's design notes. Delete it, or keep what you want to cite.
@@ -98,8 +102,7 @@ the new one:
 
 The README's "Releases" section, in order: `scripts/release/setup-github.sh` for the `release`
 and `crates-io` environments, the `HOMEBREW_TAP_TOKEN` secret (or the `HOMEBREW_TAP=false`
-variable), `RELEASE_DESKTOP=false` without the desktop app, and the first crates.io publish if a
-crate opts in. Then `make release VERSION=X.Y.Z`.
+variable), and the first crates.io publish if a crate opts in. Then `make release VERSION=X.Y.Z`.
 
 ## 7. Updating from the template
 
@@ -123,4 +126,23 @@ same rules as `init.py` (the template's own files in `scripts/template/` keep it
 hunk where your copy has moved on (a 3-way `-3` can't work: the patch's blob ids are the
 template's, its text is renamed). Take what
 fits, skip the rest, and `--mark` either way so the next list starts after it.
+
+## Transferring the repository
+
+A transfer or rename (to an organization, say) leaves every hard-coded `owner/name` pointing at the
+old one. GitHub redirects most web links, but not all git clients follow the redirect, and
+identity checks compare the name exactly, so they turn off without failing. Replace the old
+`owner/name` everywhere (`git grep -n old-owner/old-name`), which covers:
+
+- `.github/home-repository`: the self-hosted runner gate ([ci.md](ci.md#self-hosted-runners)).
+  Until it's updated, Hosts runs on hosted runners and warns on every run.
+- `Cargo.toml`'s `repository` (and `homepage`, if set): crates.io and docs.rs link to it.
+- The README's badges, clone URLs and install commands; `SECURITY.md`'s advisory link; `CODEOWNERS`.
+- `release.yml`'s `IMAGE` (`ghcr.io/owner/name`) and the Homebrew tap (`owner/homebrew-tap`):
+  existing users' `brew` and `docker pull` keep the old names until they switch.
+- `.template.toml`'s `repo`.
+
+Outside the tree: crates.io trusted publishers name the repository, so re-add them under the new
+name (`scripts/release/first-publish.sh` prints the values); redo the environments and secrets if
+the repository was recreated rather than moved (step 5, step 6).
 

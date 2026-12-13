@@ -7,7 +7,7 @@ name="rb-${label}-${target}"
 exe=rb; [[ "$target" == *windows* ]] && exe=rb.exe
 stage="dist/stage/$name"
 rm -rf dist/stage && mkdir -p "$stage"
-cp "target/$target/dist/$exe" README.md LICENSE-MIT LICENSE-APACHE "$stage/"
+cp "target/$target/dist/$exe" README.md LICENSE-* "$stage/"
 cd dist/stage
 if [[ "$target" == *windows* ]]; then
   7z a -tzip -bso0 "../$name.zip" "$name"

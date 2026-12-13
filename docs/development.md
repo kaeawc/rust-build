@@ -154,6 +154,10 @@ so it is named outside the `props`/`model` filter and runs at 1,000. A bug they 
 regression test beside the fix (see `a_cancelled_probe_frees_the_slot`). Local failures are saved
 in `.tear-failures/` (ignored by git) and replayed first on the next run.
 
+Past what a test can reach, [verification.md](verification.md) places the formal checks: TLA+
+for a design with crash exits, loom for a lock-free protocol, Kani for arithmetic on untrusted
+input.
+
 ## AGENTS.md
 
 Every coding agent reads AGENTS.md on every turn (CLAUDE.md includes it), so each byte costs
@@ -176,8 +180,8 @@ scripts/profile-op.sh -u 500000 -t 5 users-deep     # -t: the 5 frames behind ea
 
 For each operation the script:
 
-1. Builds a release `rb` with line tables (in `target/profiling`, so your normal release build
-   isn't touched).
+1. Builds the release `rb`. perf names frames from its symbols; the release profile strips line
+   tables (`strip = "debuginfo"`), so a frame is a function, not a line.
 2. Starts one `rb serve` and seeds it with `-u` users. This is the large-state fixture.
 3. Makes 1 warm-up call and `-n` timed calls (default 200) over one keep-alive connection from a
    Python client, and prints the median, the p90 and the load average. The client's own time is in
@@ -198,7 +202,14 @@ What it can't see:
   above the CPU the samples account for, look for waits.
 - `users-page` is served from the users cache after its first call (30 s TTL). A tight loop of one
   URL measures the cache. `users-deep` uses a different cursor on every call, so every call misses
-  and reaches the store.
+  and reaches the store. There are only `-u`/2 cursors, though: with a small `-u` or a long `-s`
+  the loop reuses them and hits the cache, and the script warns when it does.
+- `users-deep`'s timed calls page from the end of the list, but its profiling loop starts about
+  three quarters of the way in, past the cursors the timed calls used. A cost that grows with depth
+  is a little smaller in the profile than in the timing: the "before" store shares in O3 and O5
+  understate it.
+- A failed `perf record` stops the script with perf's message. The usual cause is
+  `perf_event_paranoid` above 2.
 
 It needs Linux, `perf` and `perf_event_paranoid` ≤ 2. On Ubuntu, install `linux-tools-generic`.
 On a cloud VM, `/usr/bin/perf` refuses the kernel; the script then uses the versioned binary under
@@ -358,3 +369,43 @@ and the script exits 0 so that a setup hook still boots; `--strict` exits 1 inst
   `ci/tools.sha256`, for both x86_64 and aarch64. Bun's release publishes its sums in
   `SHASUMS256.txt`. The e2e test `tool_pins_agree_across_ci_and_the_setup_script` fails when a
   hash is missing, or when the workflows' `BUN_VERSION` differs from `ci/tools.txt`.
+
+## Small VMs: low-disk mode
+
+A small VM or cloud agent (4 vCPU, 4 GiB of RAM, 10 GB of disk) can run out of disk or memory
+under the default `dev` profile: incremental output is 470 MB of the 1.19 GB a test build leaves
+in `target/` ([S3](benchmarks.md#sizes)), and every parallel rustc or linker takes its own
+memory. Low-disk mode builds without incremental output or debuginfo, runs fewer jobs, and checks
+free disk before a build starts. After every gate, `target/` holds 629 MB in the mode
+([S6](benchmarks.md#sizes)). In a 4 GiB, 4 CPU, 10 GB box, `scripts/check.sh` passes from a
+fresh clone with no manual cleanup, peaking at 1.77 GB of memory and using 1.03 GB of disk
+([S7](benchmarks.md#sizes)).
+
+Switch it on with `RB_LOW_DISK=1`. Without the variable, `scripts/low-disk.sh` switches it on by
+itself when the disk holding `target/` has less than 20 GB free (`RB_LOW_DISK_FREE_GB`) or the
+host has less than 8 GB of RAM (`RB_LOW_DISK_RAM_GB`); `RB_LOW_DISK=0` keeps it off. In a
+container, RAM is its cgroup's memory limit when that is lower than the host's. In the mode:
+
+- `CARGO_INCREMENTAL=0` and `CARGO_PROFILE_DEV_DEBUG=0`: no `incremental/` and no debuginfo;
+- `CARGO_BUILD_JOBS`: one job per 1.5 GiB of RAM, at most the CPU count (2 on a 4 GiB VM); a
+  value you set wins;
+- before building, `target/*/incremental` and the output of other target triples (what
+  `scripts/cross-clippy.sh` leaves) are deleted; other directories, such as `cargo llvm-cov`'s
+  `target/llvm-cov-target`, are kept;
+- a preflight fails with "N GB free, need M" before a build instead of an ENOSPC mid-link. It
+  needs 3 GB in the mode and 6 GB otherwise; set `RB_MIN_FREE_GB` to change that.
+
+```bash
+scripts/check.sh                       # fmt check, clippy, deny, tests, in the mode when it applies
+scripts/check.sh --no-test             # without the tests
+scripts/low-disk.sh status             # whether the mode is on, and why
+eval "$(scripts/low-disk.sh env)"      # the mode's variables in this shell, for plain cargo
+scripts/low-disk.sh preflight [GB]     # just the free-disk check
+scripts/low-disk.sh prune              # just the pruning
+```
+
+`scripts/cloud-env-setup.sh` switches the mode on for the VM it sets up when it applies: it
+exports `RB_LOW_DISK=1` from `~/.profile` and `~/.bashrc`, and writes the settings to
+`$CARGO_HOME/config.toml`, so a plain `cargo t` in a later session gets them too (it leaves a
+config file it didn't write alone and prints the lines to add). Incremental builds are what make
+an edit-rebuild loop fast, so on a machine with room, leave the mode off.

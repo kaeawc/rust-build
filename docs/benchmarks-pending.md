@@ -31,3 +31,14 @@ a row, delete its bullet.
 - **The local CI rows on a quiet machine**: L1–L13 come from a shared VM.
 - **Clean builds with dev `codegen-units = 16`.** B8 covers an edit only. Against cargo's real default,
   a clean build differs only in the workspace's own crates; nobody has timed it.
+- **The Playwright cache in web `e2e`.** Before: the browser install plus apt, 19.5 s median (4 PR
+  runs on main's code, 19–22 s: `steps.py e2e Playwright --workflow web.yml --sha 17d5e28 eab266a
+  d411403 b99d280`). After (#142: browser from the cache, apt only for a missing library): one
+  run so far, 13 s, of which 6 s is the `install-deps --dry-run` check. Measure 3 main pushes
+  that hit the cache.
+- **`web.yml` wall time on PRs without the browser tests.** C2 was measured while PRs still ran them.
+  C22 is `ci.yml`'s.
+- **Bazel on BuildBuddy's machines.** `bazel test --config=rbe --config=clippy //...` after editing one
+  crate, and with nothing changed, next to the Cargo `test` and `lint` jobs.
+- **A whole pull request run in the VM pool.** C21 has the jobs' commands only. Push to green on the
+  pool, beside C22, needs a run with real runners.

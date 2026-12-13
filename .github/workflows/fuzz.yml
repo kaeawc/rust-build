@@ -17,8 +17,8 @@ on:
     paths:
       - fuzz/**
       - .github/workflows/fuzz.yml
-      - crates/rb-tunnel/src/target.rs
-      - crates/rb-tunnel/src/allow.rs
+      - crates/rb-tunnel/src/target.rs # strip:tunnel
+      - crates/rb-tunnel/src/allow.rs # strip:tunnel
       - crates/rb-tokens/src/**
       - crates/rb-core/src/paginator.rs
 
@@ -43,7 +43,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [tunnel_path, allow_rules, token_verify, cursor_decode]
+        target:
+          - tunnel_path # strip:tunnel
+          - allow_rules # strip:tunnel
+          - token_verify
+          - cursor_decode
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

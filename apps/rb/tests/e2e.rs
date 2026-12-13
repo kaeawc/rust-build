@@ -751,6 +751,7 @@ async fn migrate_fake_runs_without_a_database() {
     assert!(!bad.status.success(), "a non-numeric version is rejected");
 }
 
+// strip:tunnel begin
 /// A tunnel end running on an ephemeral port until `stop`.
 struct Running {
     addr: SocketAddr,
@@ -998,6 +999,7 @@ async fn sni_routes_pick_upstream_and_certificate_and_metrics_are_served() {
     ts.stop().await;
     srv.shutdown().await;
 }
+// strip:tunnel end
 
 // ---------------------------------------------------------------------------------------------
 // Data layer. Tests named `*_on_test_backend` run on the in-memory fakes by default and, when
@@ -1251,7 +1253,8 @@ fn repo_file(path: &str) -> String {
 /// (docs/development.md, "Working in several worktrees").
 fn repo_root() -> std::path::PathBuf {
     let manifest = std::env::var_os("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR");
-    std::path::Path::new(&manifest).join("../..")
+    // Absolute: Bazel sets a path relative to the test's directory, and the release tests change it.
+    std::path::absolute(&manifest).expect("an absolute manifest dir").join("../..")
 }
 
 /// Lines in Rust `source` that bake the manifest dir into a binary at compile time.
@@ -1275,9 +1278,10 @@ fn rust_sources(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
     }
 }
 
-/// One version per tool (ci/tools.txt): the web workflows' `BUN_VERSION` is the pinned bun, and
-/// every tarball `scripts/cloud-env-setup.sh` downloads at the pinned version has a SHA-256 in
-/// ci/tools.sha256, so bumping a version without its hash fails here, not on someone's new VM.
+/// One version per tool (ci/tools.txt): every tarball `scripts/cloud-env-setup.sh` downloads at
+/// the pinned version has a SHA-256 in ci/tools.sha256, so bumping a version without its hash fails
+/// here, not on someone's new VM.
+/// The web workflows' `BUN_VERSION` is the pinned bun too. strip:web
 #[test]
 fn tool_pins_agree_across_ci_and_the_setup_script() {
     let tools = repo_file("ci/tools.txt");
@@ -1291,23 +1295,27 @@ fn tool_pins_agree_across_ci_and_the_setup_script() {
             })
             .unwrap_or_else(|| panic!("ci/tools.txt: no {tool}"))
     };
+    let sums = repo_file("ci/tools.sha256");
+    let names: Vec<&str> = sums.lines().filter_map(|l| l.split_whitespace().nth(1)).collect();
+    let (binstall, shellcheck) = (version("cargo-binstall"), version("shellcheck"));
+    let mut wants = Vec::new();
+    for arch in ["x86_64", "aarch64"] {
+        wants.push(format!("cargo-binstall-{binstall}-{arch}-unknown-linux-musl.tgz"));
+        wants.push(format!("shellcheck-v{shellcheck}.linux.{arch}.tar.xz"));
+    }
+    // strip:web begin
     let bun = version("bun");
     for wf in ["web.yml", "audit.yml", "release.yml"] {
         let text = repo_file(&format!(".github/workflows/{wf}"));
         let pinned: Vec<&str> = text.lines().filter_map(|l| l.trim().strip_prefix("BUN_VERSION:")).map(str::trim).collect();
         assert_eq!(pinned, [bun.as_str()], "{wf}: BUN_VERSION vs ci/tools.txt");
     }
-    let sums = repo_file("ci/tools.sha256");
-    let names: Vec<&str> = sums.lines().filter_map(|l| l.split_whitespace().nth(1)).collect();
-    let (binstall, shellcheck) = (version("cargo-binstall"), version("shellcheck"));
-    for (arch, bun_arch) in [("x86_64", "x64"), ("aarch64", "aarch64")] {
-        for want in [
-            format!("cargo-binstall-{binstall}-{arch}-unknown-linux-musl.tgz"),
-            format!("shellcheck-v{shellcheck}.linux.{arch}.tar.xz"),
-            format!("bun-{bun}-linux-{bun_arch}.zip"),
-        ] {
-            assert!(names.contains(&want.as_str()), "ci/tools.sha256 has no {want}: add its SHA-256");
-        }
+    for arch in ["x64", "aarch64"] {
+        wants.push(format!("bun-{bun}-linux-{arch}.zip"));
+    }
+    // strip:web end
+    for want in &wants {
+        assert!(names.contains(&want.as_str()), "ci/tools.sha256 has no {want}: add its SHA-256");
     }
 }
 
@@ -1327,6 +1335,28 @@ fn msrv_matches_the_pinned_toolchain() {
     assert_eq!(rust_version, minor, "Cargo.toml rust-version vs rust-toolchain.toml channel {channel}");
     assert_eq!(clippy_msrv, rust_version, "clippy.toml msrv vs Cargo.toml rust-version");
 }
+
+// strip:bazel begin
+/// The Bazel build (docs/bazel.md) names every crate and the toolchain a second time.
+#[test]
+fn bazel_names_every_crate_and_the_pinned_toolchain() {
+    let module = repo_file("MODULE.bazel");
+    let root = repo_file("BUILD.bazel");
+    let mut crates = vec!["apps/rb".to_string()];
+    for entry in std::fs::read_dir(repo_root().join("crates")).expect("read crates/").flatten() {
+        if entry.path().join("Cargo.toml").is_file() {
+            crates.push(format!("crates/{}", entry.file_name().to_string_lossy()));
+        }
+    }
+    for krate in crates {
+        assert!(module.contains(&format!("\"//{krate}:Cargo.toml\"")), "MODULE.bazel: no manifest for {krate}");
+        assert!(root.contains(&format!("\"//{krate}:repo_files\"")), "BUILD.bazel: no repo_files for {krate}");
+    }
+    let toolchain = repo_file("rust-toolchain.toml");
+    let channel = toolchain.lines().find(|l| l.starts_with("channel")).and_then(|l| l.split('"').nth(1)).expect("a channel");
+    assert!(module.contains(&format!("versions = [\"{channel}\"]")), "MODULE.bazel: toolchain isn't {channel}");
+}
+// strip:bazel end
 
 #[test]
 fn no_compile_time_manifest_dir_outside_build_scripts() {
@@ -1633,15 +1663,24 @@ fn index_line(name: &str, vers: &str) -> String {
     format!("{{\"name\":\"{name}\",\"vers\":\"{vers}\"}}\n")
 }
 
-#[test]
+/// `publish_workspace` with its sparse index (layout 2/ab, 3/a/abc, be/ta/beta): `ab` is up,
+/// `abc` has only an older release, `beta` has none. Returns (workspace, index).
 #[cfg(unix)]
-fn publish_skips_crates_on_the_index_and_a_rerun_publishes_nothing() {
-    let ws = publish_workspace("publish");
+fn publish_workspace_with_index(name: &str) -> (rb_testkit::Scratch, std::path::PathBuf) {
+    let ws = publish_workspace(name);
     let index = ws.join("index");
-    // Sparse index layout: 2/ab, 3/a/abc, be/ta/beta. `ab` is up, `abc` has only an older release.
     write(&index.join("2/ab"), &index_line("ab", "0.2.0"));
     write(&index.join("3/a/abc"), &index_line("abc", "0.1.0"));
+    (ws, index)
+}
 
+// publish.sh's cases are separate tests, each on its own workspace, so nextest runs them in
+// parallel (benchmarks L5, #103).
+
+#[test]
+#[cfg(unix)]
+fn publish_lists_packages_and_finds_the_crates_not_on_the_index() {
+    let (ws, index) = publish_workspace_with_index("publish-list");
     let (ok, out, calls) = publish_sh(&ws, &index, "list");
     assert!(ok && calls.is_empty());
     assert_eq!(out, "ab 0.2.0\nabc 0.2.0\nbeta 0.2.0\n", "gamma has publish = false");
@@ -1651,16 +1690,27 @@ fn publish_skips_crates_on_the_index_and_a_rerun_publishes_nothing() {
     let (ok, out, _) = publish_sh(&ws, &index, "pending");
     assert!(ok);
     assert_eq!(out, "abc 0.2.0\nbeta 0.2.0\n");
-    let (ok, _, calls) = publish_sh(&ws, &index, "semver");
-    assert!(ok);
-    assert_eq!(calls, "semver-checks check-release -p abc\n", "beta has no earlier release to compare with");
     let (ok, out, _) = publish_sh(&ws, &index, "unpublished");
     assert!(ok);
     assert_eq!(out, "beta\n", "only beta has no version at all: trusted publishing can't create it");
+}
+
+#[test]
+#[cfg(unix)]
+fn publish_skips_crates_on_the_index() {
+    let (ws, index) = publish_workspace_with_index("publish");
+    let (ok, _, calls) = publish_sh(&ws, &index, "semver");
+    assert!(ok);
+    assert_eq!(calls, "semver-checks check-release -p abc\n", "beta has no earlier release to compare with");
     let (ok, _, calls) = publish_sh(&ws, &index, "publish");
     assert!(ok);
     assert_eq!(calls, "publish --locked -p abc -p beta\n");
+}
 
+#[test]
+#[cfg(unix)]
+fn publish_rerun_carries_on_and_a_finished_release_publishes_nothing() {
+    let (ws, index) = publish_workspace_with_index("publish-rerun");
     // Stopped after abc reached the index (a rate limit, say): the rerun carries on with beta.
     write(&index.join("3/a/abc"), &(index_line("abc", "0.1.0") + &index_line("abc", "0.2.0")));
     let (ok, _, calls) = publish_sh(&ws, &index, "publish");
@@ -1832,7 +1882,7 @@ fn publish_allows_ignored_files_but_stops_on_uncommitted_changes() {
 fn set_version_rewrites_the_workspace_version_and_internal_pins() {
     let dir = scratch("set-version");
     write(&dir.join("Cargo.toml"), &repo_file("Cargo.toml"));
-    write(&dir.join("desktop/Cargo.toml"), &repo_file("desktop/Cargo.toml"));
+    write(&dir.join("desktop/Cargo.toml"), &repo_file("desktop/Cargo.toml")); // strip:desktop
     let run = |v: &str| {
         std::process::Command::new("bash").arg(script("set-version.sh")).arg(v).current_dir(&dir).output().expect("run set-version.sh")
     };
@@ -1846,8 +1896,10 @@ fn set_version_rewrites_the_workspace_version_and_internal_pins() {
     for pin in pins {
         assert!(pin.ends_with(", version = \"=1.2.3-rc.1\" }"), "pin not rewritten: {pin}");
     }
+    // strip:desktop begin
     let desktop = std::fs::read_to_string(dir.join("desktop/Cargo.toml")).expect("read desktop/Cargo.toml");
     assert!(desktop.contains("\nversion = \"1.2.3-rc.1\"\n"));
+    // strip:desktop end
 
     assert_eq!(run("1.2").status.code(), Some(2), "a malformed version is refused");
 }
@@ -1912,13 +1964,13 @@ fn release_script(dir: &std::path::Path, name: &str, args: &[&str], env: &[(&str
 #[cfg(unix)]
 const CHANGELOG: &str = "# Changelog\n\n## [Unreleased]\n\n### Fixed\n\n- the thing\n\n## [0.1.0] - 2026-01-01\n\n- first\n";
 
-/// A repository holding this checkout's Cargo.toml and desktop/Cargo.toml plus `changelog`, with
+/// A repository holding this checkout's Cargo.toml (and desktop/Cargo.toml) plus `changelog`, with
 /// one commit on `main`.
 #[cfg(unix)]
 fn release_repo(name: &str, changelog: &str) -> rb_testkit::Scratch {
     let dir = scratch(name);
     write(&dir.join("Cargo.toml"), &repo_file("Cargo.toml"));
-    write(&dir.join("desktop/Cargo.toml"), &repo_file("desktop/Cargo.toml"));
+    write(&dir.join("desktop/Cargo.toml"), &repo_file("desktop/Cargo.toml")); // strip:desktop
     write(&dir.join("CHANGELOG.md"), changelog);
     git(&dir, &["init", "-q"]);
     git(&dir, &["add", "-A"]);
@@ -1972,9 +2024,38 @@ fn agents_md_keeps_its_sections_and_size_budget() {
     );
     let map = agents.find("\n## Map\n").expect("a Map section");
     let (rules, map) = agents.split_at(map);
-    assert!(rules.len() <= 9_000, "AGENTS.md rules are {} bytes, over the 9,000 budget", rules.len());
-    assert!(map.len() <= 3_000, "AGENTS.md Map is {} bytes, over the 3,000 budget: one line per crate", map.len());
+    // Measured with the template's names: a renamed copy's longer prefix (rb_core -> acme_core) isn't
+    // growth, and the budget would otherwise depend on the name chosen in init.py.
+    let (rules_len, map_len) = (len_as_template(rules), len_as_template(map));
+    assert!(rules_len <= 9_000, "AGENTS.md rules are {rules_len} bytes (as the template), over the 9,000 budget");
+    assert!(map_len <= 3_000, "AGENTS.md Map is {map_len} bytes (as the template), over the 3,000 budget: one line per crate");
     assert!(!agents.contains("Push directly to `main`"), "branch and PR, never push to main");
+}
+
+/// `text`'s length in bytes with the names init.py gave this copy (`.template.toml`'s `name` and
+/// `bin`) counted as the template's `rb`; the plain length in the template itself.
+fn len_as_template(text: &str) -> usize {
+    let Ok(origin) = std::fs::read_to_string(repo_root().join(".template.toml")) else { return text.len() };
+    let field = |key: &str| {
+        origin.lines().find_map(|l| l.strip_prefix(&format!("{key} = \"")).and_then(|v| v.strip_suffix('"')).map(str::to_owned))
+    };
+    let (Some(name), Some(bin)) = (field("name"), field("bin")) else { return text.len() };
+    let upper = name.to_uppercase();
+    let prefixes = [format!("{name}-"), format!("{name}_"), format!("{upper}_")];
+    let extra = |word: &str| word.len().saturating_sub(2);
+    let growth: usize = text
+        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '-' || c == '_'))
+        .map(|token| {
+            if token == bin {
+                extra(&bin)
+            } else if prefixes.iter().any(|p| token.starts_with(p.as_str())) {
+                extra(&name)
+            } else {
+                0
+            }
+        })
+        .sum();
+    text.len().saturating_sub(growth)
 }
 
 /// The rows of the README table under `heading`: each row's first cell.
@@ -2118,13 +2199,87 @@ fn binstall_metadata_names_the_packaged_archive() {
     assert!(err.contains("rb-0.2.0-aarch64-apple-darwin.tar.gz, which is not in dist"), "{err}");
 }
 
+/// The license is chosen once, in root Cargo.toml (`scripts/template/init.py --license` switches
+/// it): every manifest that names one, the license files and every crate's links to them, the
+/// README's License section, CONTRIBUTING, `deny.toml`'s allow list and the release metadata
+/// (`license.sh`) must all say the same.
 #[test]
 #[cfg(unix)]
-fn version_decides_release_skip_or_dry_run() {
-    let dir = release_repo("version", CHANGELOG);
+fn license_is_one_choice_everywhere() {
+    let root = repo_root();
+    let manifest_license =
+        |text: &str| text.lines().find_map(|l| l.strip_prefix("license = \"").and_then(|l| l.strip_suffix('"')).map(str::to_owned));
+    let spdx = manifest_license(&repo_file("Cargo.toml")).expect("root Cargo.toml sets license");
+    let files: Vec<&str> = match spdx.as_str() {
+        "MIT OR Apache-2.0" => vec!["LICENSE-MIT", "LICENSE-APACHE"],
+        "MIT" => vec!["LICENSE-MIT"],
+        "Apache-2.0" => vec!["LICENSE-APACHE"],
+        other => panic!("license {other:?}: init.py --license knows MIT, Apache-2.0 and MIT OR Apache-2.0"),
+    };
+
+    let tracked = git(&root, &["ls-files"]);
+    let mut crate_dirs = std::collections::BTreeMap::<&str, Vec<&str>>::new();
+    for path in tracked.lines() {
+        let (dir, name) = path.rsplit_once('/').unwrap_or(("", path));
+        if name == "Cargo.toml" {
+            if let Some(own) = manifest_license(&repo_file(path)) {
+                assert_eq!(own, spdx, "{path}: license differs from root Cargo.toml's");
+            }
+        } else if name.starts_with("LICENSE") {
+            assert!(files.contains(&name), "{path}: {spdx} has no {name}; init.py --license removes it");
+            crate_dirs.entry(dir).or_default().push(name);
+        }
+    }
+    for (dir, mut have) in crate_dirs {
+        have.sort_unstable();
+        let mut want = files.clone();
+        want.sort_unstable();
+        assert_eq!(have, want, "{dir:?}: license files");
+    }
+
+    let readme = repo_file("README.md");
+    let section = readme.split("\n## License\n").nth(1).expect("README has a License section");
+    let section = section.split("\n## ").next().unwrap_or(section);
+    for name in ["LICENSE-MIT", "LICENSE-APACHE"] {
+        let linked = section.contains(&format!("]({name})"));
+        assert_eq!(linked, files.contains(&name), "README's License section and {name} for {spdx}");
+    }
+    let contributing = repo_file("CONTRIBUTING.md").replace('\n', " ");
+    assert!(contributing.contains(&format!("licensed under {spdx}, as in")), "CONTRIBUTING.md names {spdx}");
+    let deny = repo_file("deny.toml");
+    for id in spdx.split(" OR ") {
+        assert!(deny.contains(&format!("\"{id}\",")), "deny.toml's license allow list lacks {id}");
+    }
+
+    let (code, out, err) = release_script(&root, "license.sh", &[], &[]);
+    assert_eq!((code, out.trim()), (Some(0), spdx.as_str()), "{err}");
+    let (code, out, err) = release_script(&root, "license.sh", &["--brew"], &[]);
+    let brew = if files.len() == 2 { "license any_of: [\"MIT\", \"Apache-2.0\"]".to_owned() } else { format!("license \"{spdx}\"") };
+    assert_eq!((code, out.trim()), (Some(0), brew.as_str()), "{err}");
+}
+
+/// `release_repo` after a release PR set the version to `v` and merged (one more commit).
+#[cfg(unix)]
+fn release_repo_at(name: &str, v: &str) -> rb_testkit::Scratch {
+    let dir = release_repo(name, CHANGELOG);
+    let (code, _, err) = release_script(&dir, "set-version.sh", &[v], &[]);
+    assert_eq!(code, Some(0), "{err}");
+    git(&dir, &["commit", "-qam", &format!("Release v{v}")]);
+    dir
+}
+
+// version.sh's cases are separate tests, each on its own scratch repository, so nextest runs them
+// in parallel: one test running every case in turn was the slowest test in the suite (benchmarks
+// L5, #103).
+
+#[test]
+#[cfg(unix)]
+fn version_on_a_push_to_main_releases_only_an_untagged_new_version() {
+    let dir = release_repo("version-main", CHANGELOG);
     let first = git(&dir, &["rev-parse", "HEAD"]);
-    let version = |env: &[(&str, &str)]| release_script(&dir, "version.sh", &[], env);
-    let main = |before: &str| version(&[("EVENT", "push"), ("REF_TYPE", "branch"), ("REF_NAME", "main"), ("BEFORE", before)]);
+    let main = |before: &str| {
+        release_script(&dir, "version.sh", &[], &[("EVENT", "push"), ("REF_TYPE", "branch"), ("REF_NAME", "main"), ("BEFORE", before)])
+    };
 
     // A push to main that didn't move the version: nothing to release.
     let (code, out, err) = main(&first);
@@ -2148,25 +2303,57 @@ fn version_decides_release_skip_or_dry_run() {
     git(&dir, &["tag", "v0.9.0"]);
     let (_, out, _) = main(&first);
     assert_eq!(mode(&out), "skip", "{out}");
+}
 
-    // A pushed tag releases when it matches, and is an error when it doesn't.
-    let (code, out, _) = version(&[("EVENT", "push"), ("REF_TYPE", "tag"), ("REF_NAME", "v0.9.0")]);
+#[test]
+#[cfg(unix)]
+fn version_on_a_tag_push_releases_only_the_matching_tag() {
+    let dir = release_repo_at("version-tag", "0.9.0");
+    let tag = |name: &str| release_script(&dir, "version.sh", &[], &[("EVENT", "push"), ("REF_TYPE", "tag"), ("REF_NAME", name)]);
+    let (code, out, _) = tag("v0.9.0");
     assert_eq!((code, mode(&out)), (Some(0), "release"));
-    let (code, _, err) = version(&[("EVENT", "push"), ("REF_TYPE", "tag"), ("REF_NAME", "v0.9.1")]);
+    let (code, _, err) = tag("v0.9.1");
     assert_eq!(code, Some(1));
     assert!(err.contains("does not match"), "{err}");
-    let (code, _, _) = version(&[("EVENT", "push"), ("REF_TYPE", "tag"), ("REF_NAME", "vnext")]);
+    let (code, _, _) = tag("vnext");
     assert_eq!(code, Some(1));
+}
+
+#[test]
+#[cfg(unix)]
+fn version_on_dispatch_is_a_dev_dry_run() {
+    let dir = release_repo_at("version-dispatch", "0.9.0");
+    let dispatch = || release_script(&dir, "version.sh", &[], &[("EVENT", "workflow_dispatch"), ("REF_TYPE", "branch"), ("REF_NAME", "x")]);
 
     // Dispatch is a dry run, labeled as a dev build.
-    let (_, out, _) = version(&[("EVENT", "workflow_dispatch"), ("REF_TYPE", "branch"), ("REF_NAME", "x")]);
+    let (_, out, _) = dispatch();
     assert_eq!(mode(&out), "dry-run");
     assert!(out.lines().any(|l| l.starts_with("label=0.9.0-dev.")), "{out}");
 
+    // A prerelease version.
+    release_script(&dir, "set-version.sh", &["1.0.0-rc.1"], &[]);
+    let (_, out, _) = dispatch();
+    assert!(out.lines().any(|l| l == "prerelease=true"), "{out}");
+    // strip:desktop begin
+    // A desktop version that drifted.
+    let desktop = std::fs::read_to_string(dir.join("desktop/Cargo.toml")).expect("read desktop");
+    write(&dir.join("desktop/Cargo.toml"), &desktop.replace("1.0.0-rc.1", "1.0.0"));
+    let (code, _, err) = dispatch();
+    assert_eq!(code, Some(1));
+    assert!(err.contains("desktop/Cargo.toml version 1.0.0"), "{err}");
+    // strip:desktop end
+}
+
+#[test]
+#[cfg(unix)]
+fn version_on_a_pr_dry_runs_the_release_pr_and_release_build_edits() {
     // PRs: the release PR and PRs that edit the release build are dry runs; a PR that only
     // touched Cargo.toml (a dependency bump) skips.
+    let dir = release_repo_at("version-pr", "0.9.0");
     let base = git(&dir, &["rev-parse", "HEAD"]);
-    let pr = |head_ref: &str, base: &str| version(&[("EVENT", "pull_request"), ("HEAD_REF", head_ref), ("BASE", base)]);
+    let pr = |head_ref: &str, base: &str| {
+        release_script(&dir, "version.sh", &[], &[("EVENT", "pull_request"), ("HEAD_REF", head_ref), ("BASE", base)])
+    };
     let toml = std::fs::read_to_string(dir.join("Cargo.toml")).expect("read Cargo.toml");
     write(&dir.join("Cargo.toml"), &format!("{toml}\n# a dependency bump\n"));
     git(&dir, &["commit", "-qam", "bump a dependency"]);
@@ -2183,16 +2370,6 @@ fn version_decides_release_skip_or_dry_run() {
     git(&dir, &["commit", "-qm", "edit the release build"]);
     let (_, out, _) = pr("feature", &base);
     assert_eq!(mode(&out), "dry-run", "{out}");
-
-    // A prerelease version, and a desktop version that drifted.
-    release_script(&dir, "set-version.sh", &["1.0.0-rc.1"], &[]);
-    let (_, out, _) = version(&[("EVENT", "workflow_dispatch")]);
-    assert!(out.lines().any(|l| l == "prerelease=true"), "{out}");
-    let desktop = std::fs::read_to_string(dir.join("desktop/Cargo.toml")).expect("read desktop");
-    write(&dir.join("desktop/Cargo.toml"), &desktop.replace("1.0.0-rc.1", "1.0.0"));
-    let (code, _, err) = version(&[("EVENT", "workflow_dispatch")]);
-    assert_eq!(code, Some(1));
-    assert!(err.contains("desktop/Cargo.toml version 1.0.0"), "{err}");
 }
 
 /// A repo (`release_repo`) pushed to a local bare origin, and stand-ins for cargo and gh that
@@ -2243,7 +2420,7 @@ fn release_opens_a_pr_from_a_release_branch_and_never_tags() {
     assert_eq!(git(&origin, &["log", "-1", "--format=%s", &branch]), "Release v0.2.0");
     let toml = git(&origin, &["show", &format!("{branch}:Cargo.toml")]);
     assert!(toml.contains("[workspace.package]\nversion = \"0.2.0\"\n") && toml.contains("version = \"=0.2.0\""));
-    assert!(git(&origin, &["show", &format!("{branch}:desktop/Cargo.toml")]).contains("\nversion = \"0.2.0\"\n"));
+    assert!(git(&origin, &["show", &format!("{branch}:desktop/Cargo.toml")]).contains("\nversion = \"0.2.0\"\n")); // strip:desktop
     assert!(
         git(&origin, &["show", &format!("{branch}:CHANGELOG.md")])
             .contains("## [Unreleased]\n\n## [0.2.0] - 2026-12-11\n\n### Added\n\n- a new API\n\n### Fixed\n")
@@ -2321,10 +2498,16 @@ fn notes_cover_an_untagged_commit() {
 /// reach the real one and other tests' scratch dirs never count.
 #[cfg(target_os = "linux")]
 fn leak_check(tmp: &std::path::Path, script: &str) -> (Option<i32>, String) {
+    leak_check_in(tmp, tmp, script)
+}
+
+/// `leak_check` with `dirs` as the directory it searches and `tmp` as the command's `TMPDIR`.
+#[cfg(target_os = "linux")]
+fn leak_check_in(tmp: &std::path::Path, dirs: &std::path::Path, script: &str) -> (Option<i32>, String) {
     let out = std::process::Command::new(repo_root().join("scripts/leak-check.sh"))
         .args(["sh", "-c", script])
         .env("TMPDIR", tmp)
-        .env("LEAK_CHECK_DIRS", tmp)
+        .env("LEAK_CHECK_DIRS", dirs)
         .stdin(std::process::Stdio::null())
         .output()
         .expect("run leak-check.sh");
@@ -2344,6 +2527,15 @@ fn leak_check_fails_a_run_that_leaves_a_dir_or_a_process() {
     let (code, err) = leak_check(&tmp, "mkdir \"$TMPDIR/rb-test-left-behind\" \"$TMPDIR/other\"");
     assert_eq!(code, Some(3), "{err}");
     assert!(err.contains("rb-test-left-behind") && !err.contains("other"), "only `rb-test-` entries count: {err}");
+
+    // A directory given as a symlink is searched too: macOS's /tmp is one (-> private/tmp).
+    let real = tmp.join("real");
+    let link = tmp.join("link");
+    std::fs::create_dir(&real).expect("mkdir real");
+    std::os::unix::fs::symlink(&real, &link).expect("symlink");
+    let (code, err) = leak_check_in(&real, &link, "mkdir \"$TMPDIR/rb-test-behind-a-link\"");
+    assert_eq!(code, Some(3), "{err}");
+    assert!(err.contains("rb-test-behind-a-link"), "{err}");
 
     // The bug behind #69: a shell stopped by pid orphans its child, which let go of the output,
     // so nextest's leak-timeout can't see it. The sweep lists the `sleep` and kills it.

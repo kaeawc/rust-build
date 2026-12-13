@@ -14,7 +14,8 @@ of a change is described, without repeating it.
 
 `cargo c` → `cargo t` → `cargo lint` while you work (`make watch` re-checks on save). Before you
 push, run what CI runs: `make ci`, plus `make web-test` if you touched `web/`. CI's layout, and what
-to do when main is red: [docs/ci.md](docs/ci.md).
+to do when main is red: [docs/ci.md](docs/ci.md). A TLA+ spec, a loom-tested module or a Kani
+harness you touched: `scripts/verify.sh` ([docs/verification.md](docs/verification.md)).
 
 ## Rules a change has to follow
 

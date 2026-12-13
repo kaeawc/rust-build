@@ -22,11 +22,16 @@ command (`scripts/template/init.py`) and lists the settings, secrets and parts t
 | `crates/rb-db` | Storage backends behind features: Postgres (`postgres`: tokio-postgres + deadpool, TLS through rustls/ring) with golang-migrate-compatible migrations from `crates/rb-db/migrations`, and a Valkey cache (`valkey`). |
 | `crates/rb-jobs` | Background jobs (River's shape): retries with backoff, scheduling, priority, uniqueness, periodic jobs, rescue, graceful drain. Postgres (`FOR UPDATE SKIP LOCKED` claims, `LISTEN/NOTIFY` wakeups, transactional enqueue) or in-memory. |
 | `crates/rb-client` | Pooled HTTP/1.1 + HTTP/2 client whose connector does TCP + rustls itself, WebSocket client (`ws://`/`wss://`), load-generation engine with live snapshots. |
-| `crates/rb-tunnel` | stunnel-style TLS tunnel: server terminates TLS → TCP upstream; client accepts TCP → TLS to the server. HTTP/2 multiplexing (one TLS connection, an extended-CONNECT stream per TCP connection) with fallback to 1:1, per-stream targets checked against an allowlist, SNI routing, idle timeouts/keepalives, mTLS in every mode, `rb_tunnel_*` metrics. |
-| `crates/rb-web` | Serves the web UI from inside the binary (feature `web`): precompressed `.br`/`.gz`, SHA-256 ETags, immutable hashed assets, SPA fallback, CSP. |
-| `web/` | The web UI: TypeScript SPA (bun, Vite 8, React 19, TanStack Router + Query, Tailwind 4, shadcn/ui on Radix). Types come from the Rust DTOs via ts-rs. |
+| `crates/rb-tunnel` | stunnel-style TLS tunnel: server terminates TLS → TCP upstream; client accepts TCP → TLS to the server. HTTP/2 multiplexing (one TLS connection, an extended-CONNECT stream per TCP connection) with fallback to 1:1, per-stream targets checked against an allowlist, SNI routing, idle timeouts/keepalives, mTLS in every mode, `rb_tunnel_*` metrics. <!-- strip:tunnel --> |
+| `crates/rb-web` | Serves the web UI from inside the binary (feature `web`): precompressed `.br`/`.gz`, SHA-256 ETags, immutable hashed assets, SPA fallback, CSP. <!-- strip:web --> |
+| `web/` | The web UI: TypeScript SPA (bun, Vite 8, React 19, TanStack Router + Query, Tailwind 4, shadcn/ui on Radix). Types come from the Rust DTOs via ts-rs. <!-- strip:web --> |
 | `apps/rb` | The `rb` CLI: `serve`, `get`, `ws`, `loadgen`, `tunnel server|client`, `cert`, `token issue|verify`, `env`. |
-| `desktop/` | Rune desktop control panel (its own workspace): health + HTTP version, per-route traffic, 5 s load test, WebSocket ping, embedded server. |
+| `desktop/` | Rune desktop control panel (its own workspace): health + HTTP version, per-route traffic, 5 s load test, WebSocket ping, embedded server. <!-- strip:desktop --> |
+
+A project that needs only some of this starts from a stripped copy:
+`scripts/template/strip.py --drop <component>,...` removes components (`--list` names them) and
+everything that refers to them, from workspace members to CI jobs and these docs
+([docs/strip.md](docs/strip.md)).
 
 ## Install
 
@@ -69,7 +74,7 @@ cd desktop && cargo run -- --snap panel.png --scene demo  # render it headless
 | `rb get`, `rb ws`, `rb loadgen` | HTTP/1.1 + HTTP/2 client, WebSocket client, load generator |
 | `rb call`, `rb mcp` | the capability table from the command line, or as an MCP server over stdio |
 | `rb token`, `rb cert`, `rb env` | HS256 tokens, self-signed certificates, `.env` presets |
-| `rb tunnel server\|client` | the TLS tunnel |
+| `rb tunnel server\|client` | the TLS tunnel <!-- strip:tunnel --> |
 | `rb migrate status\|up\|up-one\|down\|force\|list` | schema migrations (`--fake` needs no database) |
 | `rb jobs ping\|counts\|work` | enqueue, count and run background jobs |
 | `rb admin users\|health\|traffic\|status` | inspect a running server over its API (`--url`, `--json`) |
@@ -86,6 +91,7 @@ cargo run -p rb -- admin status                           # liveness, readiness,
 The [devup workflow](.github/workflows/devup.yml) starts the whole stack on a CI runner whenever
 it changes, then checks the API with `rb admin status|health|users|traffic`.
 
+<!-- strip:tunnel begin -->
 ### Tunnel
 
 Each client connection is one TLS connection (raw mode) unless the client names a `--target`.
@@ -111,6 +117,8 @@ It applies to every mode and route. `--metrics-addr` serves `rb_tunnel_connectio
 `_connections_active`, `_streams`, `_denied`, `_failures`, `_idle_closed` and `_bytes`.
 The server also accepts a classic HTTP/2 CONNECT whose authority is the target.
 
+<!-- strip:tunnel end -->
+<!-- strip:web begin -->
 ### Web UI
 
 `web/` is a React SPA (dashboard, users, tokens, admin, WebSocket console) that `rb serve`
@@ -133,12 +141,10 @@ make types        # regenerate web/src/api/gen from the Rust DTOs (CI fails on d
 - **CSP:** HTML is served with `default-src 'self'`. `style-src` allows `'unsafe-inline'`,
   because Radix's scroll lock injects a `<style>` when a dialog opens. The e2e suite proves it
   and fails if Radix stops needing it.
-- **Removing the UI:** delete `web/` and `crates/rb-web`. Then drop the `web` feature and the
-  `rb-web` line from `apps/rb/Cargo.toml` and the `#[cfg(feature = "web")]` lines in
-  `apps/rb/src/cmd/serve.rs`. Finally remove `.github/workflows/web.yml`, the `web*`/`types`
-  Makefile targets and `rb-web` in the root `Cargo.toml`. The `ts` features and
-  `cfg_attr(feature = "ts", …)` lines are inert; `rg 'feature = "ts"'` finds them.
+- **Removing the UI:** `scripts/template/strip.py --drop web` removes it and everything that
+  refers to it ([docs/strip.md](docs/strip.md)).
 
+<!-- strip:web end -->
 ### Postgres and Valkey
 
 Off by default. Build with `--features postgres`, `valkey`, or `full` (everything: `otel`,
@@ -215,11 +221,32 @@ cargo c        # alias: check --all-targets — no codegen, no link
 cargo t        # alias: nextest run
 cargo lint     # alias: clippy --all-targets -D warnings
 bacon          # re-check on save (t: tests, c: clippy, d: desktop)
-make ci        # fmt + lint + test, like CI
+scripts/prepush.sh  # before pushing: CI's commands for what you changed, fastest first
+make hooks     # run scripts/prepush.sh as the pre-push hook (skip once: git push --no-verify)
+make ci        # scripts/prepush.sh --all: every step, whatever changed
 make tools     # cargo-binstall → nextest, bacon, sccache (prebuilt binaries)
 scripts/cloud-env-setup.sh    # fresh VM or agent: toolchain + CI's tools, warm caches
 make worktree NAME=my-branch  # new worktree beside this checkout (docs/development.md)
 ```
+
+`scripts/prepush.sh` looks at what differs from `origin/main` (commits since the merge-base,
+uncommitted and untracked files) and runs only the CI commands that change can break: formatting
+and the unsafe-boundary check, then `cargo shear`, clippy (default and `--all-features`), docs and
+tests, plus `cargo deny` when a manifest, `Cargo.lock` or `deny.toml` changed. Tests also run for
+the files they read, such as this one. It prints a `start` line before each step and its wall time
+after, stops at the first failure with that step's output and a `rerun:` command, and ends with the
+slowest steps. `--quick` keeps fmt, clippy and tests; `--plan` lists the steps without running them.
+<!-- strip:web begin -->
+It adds the ts-rs drift check when a DTO crate changed, and `make web-test` for `web/`.
+<!-- strip:web end -->
+<!-- strip:desktop begin -->
+A change in `desktop/` runs that workspace's format check, clippy and tests.
+<!-- strip:desktop end -->
+`scripts/lint.sh` (workflows, shell, spelling) runs only with `--all`. Coverage, the Postgres/Valkey
+integration tests, per-feature builds, cross-target clippy, the semver check, the formal
+checks (`scripts/verify.sh`) and the jobs of the other workflows are left to CI.
+`scripts/check.sh` is the simpler gate: fmt, clippy, deny and tests whatever changed, in low-disk
+mode on a small VM.
 
 What makes it fast, and why:
 
@@ -261,11 +288,12 @@ CI (`.github/workflows/ci.yml`): `fmt` (no compile, no cache) · `lint` (clippy,
 plus macOS and Windows targets from Linux via `scripts/cross-clippy.sh`)
 · `test` (nextest, JUnit) · `coverage` (`cargo llvm-cov nextest`, fails below the line-coverage
 floor `COVERAGE_FLOOR` in the `Makefile`, which only ever rises; `lcov.info` artifact) ·
-`integration` (matrix over Postgres 15–18, each with Valkey 8, TLS to Postgres) · `build` (release `rb` artifact),
+`integration` (one build, tested on Postgres 15–18 and Valkey 8, TLS to Postgres) · `build` (release `rb` artifact),
 each with its own
 [rust-cache](https://github.com/Swatinem/rust-cache) key saved only from `main`, `--locked`,
 `CARGO_INCREMENTAL=0`, debuginfo-free `ci` profile, prebuilt tools via `taiki-e/install-action`.
-A PR's superseded runs are cancelled and docs- or web-only PRs skip the Rust steps; main's runs are
+`features`, `integration`, `coverage` and `build` don't run on PRs. A PR's superseded runs are
+cancelled and docs- or web-only PRs skip the Rust steps; main's runs are
 coalesced (never cancelled; one run covers every merge since the last), and any job can be re-run
 alone at any commit to bisect a red main ([docs/ci.md](docs/ci.md)). The desktop workflow builds nightly on macOS, Linux and Windows, and only
 when something it depends on changed since the last successful nightly (or on demand). CI wall
@@ -376,7 +404,7 @@ deleting its `publish.workspace = true` line. From then on each release run:
 
 Internal dependencies are pinned exactly in root `[workspace.dependencies]`
 (`rb-core = { path = "crates/rb-core", version = "=0.1.0" }`); `make release` rewrites the pins
-with the version. Every crate already has a `README.md`, `LICENSE-MIT` and `LICENSE-APACHE` links and docs.rs settings.
+with the version. Every crate already has a `README.md`, links to the license files and docs.rs settings.
 What a crate needs before it can opt in:
 
 - Every internal crate it depends on is publishable too (crates.io needs them all).
@@ -409,8 +437,8 @@ release, a warning on the release PR's dry run.
 
 - Only collaborators can open issues and pull requests (interaction limit; GitHub caps it at six
   months, so it needs renewing — currently until 2027-05-21).
-- `main` can't be deleted, force-pushed, or given merge commits. Pull requests need CI (`fmt`,
-  `lint`, `deny`, `test`, `build`) green and squash-merge; repository admins may push directly. Tags are
+- `main` can't be deleted, force-pushed, or given merge commits. Pull requests need the
+  `ci` check green and squash-merge; repository admins may push directly. Tags are
   immutable.
 - Actions: only GitHub-owned actions plus `Swatinem/rust-cache` and `taiki-e/install-action`,
   all pinned to commit SHAs (Dependabot updates the pins); the workflow token is read-only;

@@ -50,7 +50,7 @@ pub fn decode<T: DeserializeOwned>(cursor: &str) -> Result<T, CursorError> {
 
 /// Response envelope for list endpoints.
 #[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))] // strip:web
 #[serde(rename_all = "camelCase")]
 pub struct Page<T> {
     pub items: Vec<T>,
@@ -95,6 +95,8 @@ mod tests {
         assert_eq!(decode::<i32>(p.next_cursor.as_deref().unwrap_or_default()), Ok(2));
         let last = Page::from_fetch(vec![1], 2, encode);
         assert!(!last.has_more && last.next_cursor.is_none());
+        let full = Page::from_fetch(vec![1, 2], 2, encode);
+        assert!(!full.has_more && full.next_cursor.is_none(), "a full last page isn't followed by an empty one");
     }
 
     #[test]

@@ -3,7 +3,9 @@ name: Properties
 # The property and model tests (tear-pbt; docs/development.md#property-and-model-tests) at a
 # random seed and many more runs than PR CI's fixed seed. A failure's log has the shrunk
 # counterexample and a `PBT_REPLAY=tpbt2_...` line that replays it exactly; the seed is in the
-# step summary.
+# step summary. The `formal` job runs the slow formal checks (docs/verification.md): every TLA+
+# config (liveness included), the loom models and every Kani harness; PRs run only the
+# TLA+ and loom checks their change touches, and no Kani.
 on:
   schedule:
     - cron: "41 3 * * *"
@@ -41,7 +43,7 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ inputs.ref }}
-      - run: rustup show active-toolchain || rustup toolchain install
+      - uses: ./.github/actions/toolchain
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: properties
@@ -63,3 +65,23 @@ jobs:
           PBT_SEED: ${{ steps.seed.outputs.seed }}
           PBT_MAX_RUNS: "1000"
           PBT_FAILURE_DIR: none
+
+  formal:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.ref }}
+      - uses: ./.github/actions/toolchain
+      # No rust-cache: the loom build is small, and Kani builds with its own toolchain.
+      - name: TLA+ (every config)
+        run: scripts/verify.sh --require tla-all
+      - name: loom
+        run: scripts/verify.sh --require loom
+      - name: Kani (every harness)
+        run: |
+          cargo install --locked "kani-verifier@$(scripts/ci/tools.sh version kani-verifier)"
+          cargo kani setup
+          scripts/verify.sh --require kani
