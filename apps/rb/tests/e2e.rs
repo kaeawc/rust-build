@@ -1666,15 +1666,24 @@ fn index_line(name: &str, vers: &str) -> String {
     format!("{{\"name\":\"{name}\",\"vers\":\"{vers}\"}}\n")
 }
 
-#[test]
+/// `publish_workspace` with its sparse index (layout 2/ab, 3/a/abc, be/ta/beta): `ab` is up,
+/// `abc` has only an older release, `beta` has none. Returns (workspace, index).
 #[cfg(unix)]
-fn publish_skips_crates_on_the_index_and_a_rerun_publishes_nothing() {
-    let ws = publish_workspace("publish");
+fn publish_workspace_with_index(name: &str) -> (rb_testkit::Scratch, std::path::PathBuf) {
+    let ws = publish_workspace(name);
     let index = ws.join("index");
-    // Sparse index layout: 2/ab, 3/a/abc, be/ta/beta. `ab` is up, `abc` has only an older release.
     write(&index.join("2/ab"), &index_line("ab", "0.2.0"));
     write(&index.join("3/a/abc"), &index_line("abc", "0.1.0"));
+    (ws, index)
+}
 
+// publish.sh's cases are separate tests, each on its own workspace, so nextest runs them in
+// parallel (benchmarks L5, #103).
+
+#[test]
+#[cfg(unix)]
+fn publish_lists_packages_and_finds_the_crates_not_on_the_index() {
+    let (ws, index) = publish_workspace_with_index("publish-list");
     let (ok, out, calls) = publish_sh(&ws, &index, "list");
     assert!(ok && calls.is_empty());
     assert_eq!(out, "ab 0.2.0\nabc 0.2.0\nbeta 0.2.0\n", "gamma has publish = false");
@@ -1684,16 +1693,27 @@ fn publish_skips_crates_on_the_index_and_a_rerun_publishes_nothing() {
     let (ok, out, _) = publish_sh(&ws, &index, "pending");
     assert!(ok);
     assert_eq!(out, "abc 0.2.0\nbeta 0.2.0\n");
-    let (ok, _, calls) = publish_sh(&ws, &index, "semver");
-    assert!(ok);
-    assert_eq!(calls, "semver-checks check-release -p abc\n", "beta has no earlier release to compare with");
     let (ok, out, _) = publish_sh(&ws, &index, "unpublished");
     assert!(ok);
     assert_eq!(out, "beta\n", "only beta has no version at all: trusted publishing can't create it");
+}
+
+#[test]
+#[cfg(unix)]
+fn publish_skips_crates_on_the_index() {
+    let (ws, index) = publish_workspace_with_index("publish");
+    let (ok, _, calls) = publish_sh(&ws, &index, "semver");
+    assert!(ok);
+    assert_eq!(calls, "semver-checks check-release -p abc\n", "beta has no earlier release to compare with");
     let (ok, _, calls) = publish_sh(&ws, &index, "publish");
     assert!(ok);
     assert_eq!(calls, "publish --locked -p abc -p beta\n");
+}
 
+#[test]
+#[cfg(unix)]
+fn publish_rerun_carries_on_and_a_finished_release_publishes_nothing() {
+    let (ws, index) = publish_workspace_with_index("publish-rerun");
     // Stopped after abc reached the index (a rate limit, say): the rerun carries on with beta.
     write(&index.join("3/a/abc"), &(index_line("abc", "0.1.0") + &index_line("abc", "0.2.0")));
     let (ok, _, calls) = publish_sh(&ws, &index, "publish");
@@ -2241,13 +2261,28 @@ fn license_is_one_choice_everywhere() {
     assert_eq!((code, out.trim()), (Some(0), brew.as_str()), "{err}");
 }
 
+/// `release_repo` after a release PR set the version to `v` and merged (one more commit).
+#[cfg(unix)]
+fn release_repo_at(name: &str, v: &str) -> rb_testkit::Scratch {
+    let dir = release_repo(name, CHANGELOG);
+    let (code, _, err) = release_script(&dir, "set-version.sh", &[v], &[]);
+    assert_eq!(code, Some(0), "{err}");
+    git(&dir, &["commit", "-qam", &format!("Release v{v}")]);
+    dir
+}
+
+// version.sh's cases are separate tests, each on its own scratch repository, so nextest runs them
+// in parallel: one test running every case in turn was the slowest test in the suite (benchmarks
+// L5, #103).
+
 #[test]
 #[cfg(unix)]
-fn version_decides_release_skip_or_dry_run() {
-    let dir = release_repo("version", CHANGELOG);
+fn version_on_a_push_to_main_releases_only_an_untagged_new_version() {
+    let dir = release_repo("version-main", CHANGELOG);
     let first = git(&dir, &["rev-parse", "HEAD"]);
-    let version = |env: &[(&str, &str)]| release_script(&dir, "version.sh", &[], env);
-    let main = |before: &str| version(&[("EVENT", "push"), ("REF_TYPE", "branch"), ("REF_NAME", "main"), ("BEFORE", before)]);
+    let main = |before: &str| {
+        release_script(&dir, "version.sh", &[], &[("EVENT", "push"), ("REF_TYPE", "branch"), ("REF_NAME", "main"), ("BEFORE", before)])
+    };
 
     // A push to main that didn't move the version: nothing to release.
     let (code, out, err) = main(&first);
@@ -2271,25 +2306,57 @@ fn version_decides_release_skip_or_dry_run() {
     git(&dir, &["tag", "v0.9.0"]);
     let (_, out, _) = main(&first);
     assert_eq!(mode(&out), "skip", "{out}");
+}
 
-    // A pushed tag releases when it matches, and is an error when it doesn't.
-    let (code, out, _) = version(&[("EVENT", "push"), ("REF_TYPE", "tag"), ("REF_NAME", "v0.9.0")]);
+#[test]
+#[cfg(unix)]
+fn version_on_a_tag_push_releases_only_the_matching_tag() {
+    let dir = release_repo_at("version-tag", "0.9.0");
+    let tag = |name: &str| release_script(&dir, "version.sh", &[], &[("EVENT", "push"), ("REF_TYPE", "tag"), ("REF_NAME", name)]);
+    let (code, out, _) = tag("v0.9.0");
     assert_eq!((code, mode(&out)), (Some(0), "release"));
-    let (code, _, err) = version(&[("EVENT", "push"), ("REF_TYPE", "tag"), ("REF_NAME", "v0.9.1")]);
+    let (code, _, err) = tag("v0.9.1");
     assert_eq!(code, Some(1));
     assert!(err.contains("does not match"), "{err}");
-    let (code, _, _) = version(&[("EVENT", "push"), ("REF_TYPE", "tag"), ("REF_NAME", "vnext")]);
+    let (code, _, _) = tag("vnext");
     assert_eq!(code, Some(1));
+}
+
+#[test]
+#[cfg(unix)]
+fn version_on_dispatch_is_a_dev_dry_run() {
+    let dir = release_repo_at("version-dispatch", "0.9.0");
+    let dispatch = || release_script(&dir, "version.sh", &[], &[("EVENT", "workflow_dispatch"), ("REF_TYPE", "branch"), ("REF_NAME", "x")]);
 
     // Dispatch is a dry run, labeled as a dev build.
-    let (_, out, _) = version(&[("EVENT", "workflow_dispatch"), ("REF_TYPE", "branch"), ("REF_NAME", "x")]);
+    let (_, out, _) = dispatch();
     assert_eq!(mode(&out), "dry-run");
     assert!(out.lines().any(|l| l.starts_with("label=0.9.0-dev.")), "{out}");
 
+    // A prerelease version.
+    release_script(&dir, "set-version.sh", &["1.0.0-rc.1"], &[]);
+    let (_, out, _) = dispatch();
+    assert!(out.lines().any(|l| l == "prerelease=true"), "{out}");
+    // strip:desktop begin
+    // A desktop version that drifted.
+    let desktop = std::fs::read_to_string(dir.join("desktop/Cargo.toml")).expect("read desktop");
+    write(&dir.join("desktop/Cargo.toml"), &desktop.replace("1.0.0-rc.1", "1.0.0"));
+    let (code, _, err) = dispatch();
+    assert_eq!(code, Some(1));
+    assert!(err.contains("desktop/Cargo.toml version 1.0.0"), "{err}");
+    // strip:desktop end
+}
+
+#[test]
+#[cfg(unix)]
+fn version_on_a_pr_dry_runs_the_release_pr_and_release_build_edits() {
     // PRs: the release PR and PRs that edit the release build are dry runs; a PR that only
     // touched Cargo.toml (a dependency bump) skips.
+    let dir = release_repo_at("version-pr", "0.9.0");
     let base = git(&dir, &["rev-parse", "HEAD"]);
-    let pr = |head_ref: &str, base: &str| version(&[("EVENT", "pull_request"), ("HEAD_REF", head_ref), ("BASE", base)]);
+    let pr = |head_ref: &str, base: &str| {
+        release_script(&dir, "version.sh", &[], &[("EVENT", "pull_request"), ("HEAD_REF", head_ref), ("BASE", base)])
+    };
     let toml = std::fs::read_to_string(dir.join("Cargo.toml")).expect("read Cargo.toml");
     write(&dir.join("Cargo.toml"), &format!("{toml}\n# a dependency bump\n"));
     git(&dir, &["commit", "-qam", "bump a dependency"]);
@@ -2306,19 +2373,6 @@ fn version_decides_release_skip_or_dry_run() {
     git(&dir, &["commit", "-qm", "edit the release build"]);
     let (_, out, _) = pr("feature", &base);
     assert_eq!(mode(&out), "dry-run", "{out}");
-
-    // A prerelease version.
-    release_script(&dir, "set-version.sh", &["1.0.0-rc.1"], &[]);
-    let (_, out, _) = version(&[("EVENT", "workflow_dispatch")]);
-    assert!(out.lines().any(|l| l == "prerelease=true"), "{out}");
-    // strip:desktop begin
-    // A desktop version that drifted.
-    let desktop = std::fs::read_to_string(dir.join("desktop/Cargo.toml")).expect("read desktop");
-    write(&dir.join("desktop/Cargo.toml"), &desktop.replace("1.0.0-rc.1", "1.0.0"));
-    let (code, _, err) = version(&[("EVENT", "workflow_dispatch")]);
-    assert_eq!(code, Some(1));
-    assert!(err.contains("desktop/Cargo.toml version 1.0.0"), "{err}");
-    // strip:desktop end
 }
 
 /// A repo (`release_repo`) pushed to a local bare origin, and stand-ins for cargo and gh that

@@ -53,6 +53,7 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ inputs.ref || github.event.client_payload.ref }}
+          fetch-depth: 2
       - if: runner.environment == 'self-hosted'
         run: scripts/ci/vm-tools.sh
       - uses: ./.github/actions/toolchain
@@ -66,6 +67,8 @@ jobs:
       # strip:desktop end
       # `unsafe` only in the boundary crates AGENTS.md lists (docs/unsafe-boundaries.md).
       - run: scripts/check-unsafe.sh
+      # Written rules about this repository's own files (repo-rules.toml), with a pinned binary.
+      - run: scripts/ci/repo-rules.sh
 
   # Workflows (actionlint + shellcheck over run: blocks), shell scripts, spelling, workflow
   # security (zizmor) and the scripts' own tests: no Rust build, seconds (scripts/lint.sh). Also
