@@ -65,6 +65,23 @@ How CI is laid out, what a red main means and how to forward-fix it.
   every job but `semver` and Kani). To turn it on in a derived repository: Settings → Rules → Rulesets → the default
   branch → "Require merge queue", and require the `ci` check.
 
+### Time to green
+
+`scripts/ci/pr-wall-time.py` reports how long pull requests take to turn green, from the jobs API:
+the wall time from the first job's creation to the `ci` job finishing, the job that finished last
+(the one worth shortening, often not the longest), and each job's queue wait and run time. It
+needs `gh` signed in and uses only the standard library.
+
+```bash
+python3 -I scripts/ci/pr-wall-time.py                 # the last 20 successful pull request runs
+python3 -I scripts/ci/pr-wall-time.py 226 231         # the runs of those pull requests
+python3 -I scripts/ci/pr-wall-time.py --since 2026-12-10 --json
+```
+
+"Since run" counts from the run's own creation, so a run held behind a canceled one shows the wait
+the first column hides. Run it before and after a change to compare medians; its test
+(`scripts/ci/pr-wall-time.test.sh`) uses saved answers and never calls GitHub.
+
 ## Main is red: forward-fix
 
 1. Open the red run's summary. It lists the merges since the last finished run and which jobs
