@@ -13,7 +13,7 @@ then n, median and range. Pin a published sample with --sha: --last moves as run
 import argparse, json, statistics, subprocess
 from datetime import datetime
 
-REPO = "kaeawc/rust-build"
+REPO = "tinkworks/rust-build"
 
 
 def api(path):

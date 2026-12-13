@@ -21,7 +21,7 @@ from pathlib import Path
 import releases
 
 FILES = Path(__file__).resolve().parent / "files"
-TEMPLATE = "https://github.com/kaeawc/rust-build.git"
+TEMPLATE = "https://github.com/tinkworks/rust-build.git"
 # Everything else the template has is deleted. A file here is used as the template has it.
 KEEP = (
     ".shellcheckrc",
@@ -146,9 +146,9 @@ def main():
     run("cargo", "generate-lockfile", "--quiet", cwd=dest)
     run("git", "init", "--quiet", "--initial-branch", "main", cwd=dest)
     run("git", "add", "-A", cwd=dest)
-    run("git", "commit", "--quiet", "-m", f"Scaffold from kaeawc/rust-build@{commit[:12]}", cwd=dest)
+    run("git", "commit", "--quiet", "-m", f"Scaffold from tinkworks/rust-build@{commit[:12]}", cwd=dest)
     count = len(run("git", "ls-files", cwd=dest).splitlines())
-    print(f"{dest}: {count} files, from kaeawc/rust-build@{commit[:12]}")
+    print(f"{dest}: {count} files, from tinkworks/rust-build@{commit[:12]}")
 
 
 if __name__ == "__main__":

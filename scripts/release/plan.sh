@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # plan.sh: what this release.yml run does, as key=value lines for $GITHUB_OUTPUT. The pinned
-# release-plan (scripts/ci/pinned-binary.sh, https://github.com/kaeawc/release-plan) decides `mode`
+# release-plan (scripts/ci/pinned-binary.sh, https://github.com/tinkworks/release-plan) decides `mode`
 # and prints why, version, tag and prerelease. This says which event it was and adds what follows
 # from the mode: label, sha, epoch, publish, retention.
 # Env: EVENT, REF_TYPE, REF_NAME (github.*), BEFORE (push only: the commit main was at before the
@@ -9,7 +9,7 @@
 # Fails, with no mode, when release-plan can't decide: it never guesses a missing fact.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-plan=$(scripts/ci/pinned-binary.sh kaeawc/release-plan) || {
+plan=$(scripts/ci/pinned-binary.sh tinkworks/release-plan) || {
   echo "::error::plan.sh: couldn't get release-plan; if the download failed, rerun the job" >&2
   exit 1
 }

@@ -11,11 +11,11 @@ leaves rust-build or one of its tools measurably better at that.
 
 | Tool | Answers |
 | --- | --- |
-| `kaeawc/one-unit` | Does this one test pass? Is this one crate lint-clean? |
-| `kaeawc/repo-rules` | Does this change break a written rule? |
-| `kaeawc/ci-verdict` | What does this change need checked, and did it all pass? |
-| `kaeawc/lock-rules` | What did this change do to the dependencies? |
-| `kaeawc/release-plan` | What would this release, and do the versions agree? |
+| `tinkworks/one-unit` | Does this one test pass? Is this one crate lint-clean? |
+| `tinkworks/repo-rules` | Does this change break a written rule? |
+| `tinkworks/ci-verdict` | What does this change need checked, and did it all pass? |
+| `tinkworks/lock-rules` | What did this change do to the dependencies? |
+| `tinkworks/release-plan` | What would this release, and do the versions agree? |
 
 Each tool repository has its own session and one worklane. This loop changes rust-build only. It asks
 for a tool change with an issue, never with a push to that repository. The one exception is a release

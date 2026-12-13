@@ -41,7 +41,7 @@ Each release attaches a prebuilt `rb` for Linux (glibc and static musl, x86_64 a
 downloads the one for your machine instead of compiling:
 
 ```bash
-cargo binstall --git https://github.com/kaeawc/rust-build rb   # reads the metadata from this repo
+cargo binstall --git https://github.com/tinkworks/rust-build rb   # reads the metadata from this repo
 cargo binstall rb                                               # once `rb` is on crates.io
 ```
 
@@ -291,7 +291,7 @@ CI (`.github/workflows/ci.yml`): `static` (formatting, dependency policy, script
 floor `COVERAGE_FLOOR` in the `Makefile`, which only ever rises; `lcov.info` artifact) ·
 `integration` (one build, tested on Postgres 15–18 and Valkey 8, TLS to Postgres) · `build` (release `rb` artifact),
 each with its own
-cache entry saved only from `main` ([ci-setup](https://github.com/kaeawc/ci-setup) in the jobs a PR runs,
+cache entry saved only from `main` ([ci-setup](https://github.com/tinkworks/ci-setup) in the jobs a PR runs,
 [rust-cache](https://github.com/Swatinem/rust-cache) in the others), `--locked`,
 `CARGO_INCREMENTAL=0`, debuginfo-free `ci` profile, prebuilt tools via `taiki-e/install-action`.
 `features`, `integration`, `coverage` and `build` don't run on PRs. A PR's superseded runs are
@@ -334,7 +334,7 @@ lockfiles without upgrading anything, folds the fragments and any `[Unreleased]`
 that section as its body. Merging it runs `.github/workflows/release.yml`.
 The design is in `docs/research/release-pipeline.md`.
 
-- **What runs:** in the `verify` job, [release-plan](https://github.com/kaeawc/release-plan) picks a
+- **What runs:** in the `verify` job, [release-plan](https://github.com/tinkworks/release-plan) picks a
   mode (`scripts/release/plan.sh`, version pinned in `ci/tools.txt`). A push to `main` that raised `workspace.package.version` to a version with no tag is a **release**; any other
   push to `main` is a **skip** (nothing else runs). "Run workflow", the release PR, any other PR
   that raises the version and PRs touching the release machinery are a **dry run**; other PRs that
@@ -362,7 +362,7 @@ The design is in `docs/research/release-pipeline.md`.
   smoke-tested from there on a clean runner of its own OS/arch (musl inside Alpine). The image is smoke-tested per arch.
 - **Publishing:** a draft release is uploaded, gets an `actions/attest` provenance attestation
   over `SHA256SUMS`, is verified with `gh attestation verify`, and is then published. After that:
-  SBOM attestations, the multi-arch `ghcr.io/kaeawc/rust-build` image (BuildKit provenance + SBOM
+  SBOM attestations, the multi-arch `ghcr.io/tinkworks/rust-build` image (BuildKit provenance + SBOM
   and an attestation), and `Formula/rust-build.rb` in `kaeawc/homebrew-tap`.
 - **Dry runs:** "Run workflow" (`workflow_dispatch`), the release PR (`release/` branch), and any
   PR touching `release.yml`, `scripts/release/` or `ci/Dockerfile`, run everything up to
@@ -444,7 +444,7 @@ release, a warning on the release PR's dry run.
 - `main` can't be deleted, force-pushed, or given merge commits. Pull requests need the
   `ci` check green and squash-merge; repository admins may push directly. Tags are
   immutable.
-- Actions: only GitHub-owned actions plus `Swatinem/rust-cache`, `taiki-e/install-action` and `kaeawc/ci-setup`,
+- Actions: only GitHub-owned actions plus `Swatinem/rust-cache`, `taiki-e/install-action` and `tinkworks/ci-setup`,
   all pinned to commit SHAs (Dependabot updates the pins); the workflow token is read-only;
   checkout doesn't persist credentials; outside contributors' workflow runs need approval.
 - Secret scanning with push protection, Dependabot alerts and security updates, private

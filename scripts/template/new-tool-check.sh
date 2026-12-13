@@ -21,7 +21,7 @@ cd "$dir/my-tool"
 [[ -z "$(git status --porcelain)" ]] || fail "the tree isn't clean: $(git status --porcelain)"
 [[ "$(git rev-list --count HEAD)" == 1 ]] || fail "expected one commit"
 ! git grep -nE '(^|[^$])\{\{' || fail "a placeholder is left"
-! git grep -niE 'rust-build|kaeawc|\brb[-_]' | grep -v 'kaeawc/lock-rules\|kaeawc/repo-rules\|kaeawc/ci-setup[@#]\|dependency-name: kaeawc/ci-setup$' || fail "a trace of the template is left"
+! git grep -niE 'rust-build|kaeawc|\brb[-_]' | grep -v 'tinkworks/lock-rules\|tinkworks/repo-rules\|tinkworks/ci-setup[@#]\|dependency-name: tinkworks/ci-setup$' || fail "a trace of the template is left"
 for t in lock-rules repo-rules; do grep -q "^$t " ci/tools.txt || fail "ci/tools.txt doesn't pin $t"; done
 ! git grep -nE 'uses: ' -- .github | grep -vE '@[0-9a-f]{40} # v?[0-9]' || fail "an action isn't pinned"
 
@@ -36,9 +36,9 @@ if [[ "${1:-}" == --build ]]; then
   cargo clippy --quiet --all-targets -- -D warnings
   cargo test --quiet
   # What CI's policy job runs. A first commit has no parent: lock-rules compares it with itself.
-  rules=$(scripts/pinned-binary.sh kaeawc/repo-rules)
+  rules=$(scripts/pinned-binary.sh tinkworks/repo-rules)
   "$rules" check
-  lock=$(scripts/pinned-binary.sh kaeawc/lock-rules)
+  lock=$(scripts/pinned-binary.sh tinkworks/lock-rules)
   "$lock" --base HEAD --warn duplicate --warn source
 fi
 echo "new-tool: ok"

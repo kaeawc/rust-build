@@ -54,7 +54,7 @@ env:
   CARGO_NET_RETRY: 10
   RUSTUP_MAX_RETRIES: 10
   RUST_BACKTRACE: short
-  IMAGE: ghcr.io/kaeawc/rust-build
+  IMAGE: ghcr.io/tinkworks/rust-build
   # strip:web begin
   # Bump together with web/package.json "packageManager".
   BUN_VERSION: 1.4.5

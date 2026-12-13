@@ -28,16 +28,16 @@ RELEASE = Path(__file__).resolve().parent / "release"
 FILES = {"RELEASING.md": "RELEASING.md", "release.yml": ".github/workflows/release.yml"}
 # Every tool with releases.
 TOOLS = (
-    "kaeawc/ci-setup",
-    "kaeawc/ci-verdict",
-    "kaeawc/lock-rules",
-    "kaeawc/one-unit",
-    "kaeawc/release-plan",
-    "kaeawc/repo-rules",
+    "tinkworks/ci-setup",
+    "tinkworks/ci-verdict",
+    "tinkworks/lock-rules",
+    "tinkworks/one-unit",
+    "tinkworks/release-plan",
+    "tinkworks/repo-rules",
 )
 PIN = r"@[0-9a-f]{40} # v[\d.]+"
 # The template, the first row of `table`.
-TEMPLATE = "kaeawc/rust-build"
+TEMPLATE = "tinkworks/rust-build"
 # What a tool's pinned files say about themselves. No name of the template: a tool keeps none.
 PINNED_HEADER = """\
 # Pinned tools, copied from the template's ci/tools.txt and ci/tools.sha256 by the new-tool skill's

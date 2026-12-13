@@ -1,5 +1,5 @@
 # Checked by repo-rules in CI: values that must match across files. A rule is a reason and the files
-# it reads (https://github.com/kaeawc/repo-rules).
+# it reads (https://github.com/tinkworks/repo-rules).
 
 [[agree]]
 id = "msrv"

@@ -12,7 +12,7 @@ of the steps below: it runs these scripts, then cuts the result down to one crat
 "Use this template" on GitHub, or:
 
 ```bash
-gh repo create you/acme-tools --private --template kaeawc/rust-build --clone
+gh repo create you/acme-tools --private --template tinkworks/rust-build --clone
 ```
 
 ## 2. Rename
@@ -26,7 +26,7 @@ scripts/template/init.py --name acme --bin acme --repo you/acme-tools --license 
   environment variables → `ACME_*`, the `rb_` metric names → `acme_`.
 - `--bin` is the CLI and its package (`rb serve` → `acme serve`, `apps/rb` → `apps/acme`); it
   defaults to `--name`.
-- `--repo` replaces `kaeawc/rust-build` everywhere: the GHCR image, the Homebrew tap and formula
+- `--repo` replaces `tinkworks/rust-build` everywhere: the GHCR image, the Homebrew tap and formula
   (`you/homebrew-tap`), `CODEOWNERS`, `SECURITY.md`'s advisory link, the README title, the desktop
   bundle id (`com.you.`).
 - `--license` is the project's license, decided now: changing it after outside contributions needs
@@ -88,7 +88,7 @@ the new one:
 - **Branch rules** for `main`: require the `ci` check, squash merges only, no deletion or force
   push. Tag rules: tags immutable.
 - **Actions:** allow GitHub-owned actions plus `Swatinem/rust-cache`,
-  `taiki-e/install-action` and `kaeawc/ci-setup` (the workflows pin them by SHA); workflow token read-only; require
+  `taiki-e/install-action` and `tinkworks/ci-setup` (the workflows pin them by SHA); workflow token read-only; require
   approval for outside contributors' runs.
 - **Security:** secret scanning with push protection, Dependabot alerts and security updates,
   private vulnerability reporting.

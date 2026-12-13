@@ -12,7 +12,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 python3 -c 'import tomllib' 2>/dev/null || { echo "check-unsafe.sh needs python 3.11 or newer (tomllib)" >&2; exit 2; }
-bin=$(PINNED_DIR=${REPO_RULES_DIR:-} scripts/ci/pinned-binary.sh kaeawc/repo-rules) || {
+bin=$(PINNED_DIR=${REPO_RULES_DIR:-} scripts/ci/pinned-binary.sh tinkworks/repo-rules) || {
   rc=$?
   [[ $rc -ne 3 ]] || echo "repo-rules could not be downloaded, so \`unsafe\` was not checked: run this again" >&2
   exit "$rc"

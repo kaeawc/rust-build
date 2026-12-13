@@ -38,7 +38,7 @@ for c in "${checks[@]}"; do
     shellcheck) run shellcheck shellcheck bash -c 'git ls-files -z "*.sh" | xargs -0 shellcheck' ;;
     typos) run typos typos typos ;;
     # Medium and above fail. Offline: the online audits need read access to every action's
-    # repository, which a private action (e.g. kaeawc/waaagh) denies to a workflow token.
+    # repository, which a private action (e.g. tinkworks/waaagh) denies to a workflow token.
     zizmor) run zizmor zizmor zizmor --offline --quiet --min-severity medium .github/workflows ;;
     # Offline: files and #anchors only, so a flaky site can't fail a PR.
     links) run links python3 python3 -I scripts/ci/links.py ;;
