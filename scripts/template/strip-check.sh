@@ -5,9 +5,10 @@
 #
 # Each argument is one strip (comma-separated components); the default is the presets below. For
 # each, in a fresh copy of HEAD (git archive, so commit first): strip, strip again (must change
-# nothing), strip.py --check (nothing of the components is left), scripts/lint.sh with the tools
-# that are installed, then cargo check, nextest, cargo-deny, clippy and cargo doc, all --locked
-# and with every feature, cargo shear when installed, and scripts/ci/links.py when there is one.
+# nothing), strip.py --check (nothing of the components is left), the written rules
+# (repo-rules.toml), scripts/lint.sh with the tools that are installed, then cargo check, nextest,
+# cargo-deny, clippy and cargo doc, all --locked and with every feature, cargo shear when
+# installed, and scripts/ci/links.py when there is one.
 # --no-test stops before cargo and instead strips every component one at a time, in both orders,
 # to check that the edits compose. Those checks share nothing, so they run at the same time.
 # CARGO_TARGET_DIR, when set, is shared by the copies, so dependencies build once; the workspace
@@ -29,6 +30,10 @@ if [[ ${#presets[@]} -eq 0 ]]; then
   )
 fi
 
+# The written rules, in the copy $1. Not exported: scripts/ci/repo-rules.test.sh runs in the copies.
+tools=${REPO_RULES_DIR:-$PWD/target/tools}
+rules() { REPO_RULES_DIR=$tools "$1/scripts/ci/repo-rules.sh" "${@:2}"; }
+rules . HEAD # here first: downloads the binary the copies share
 work=$(mktemp -d "${TMPDIR:-/tmp}/rb-strip.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 
@@ -71,6 +76,7 @@ preset() {
   python3 "$dir/scripts/template/strip.py" --drop "$comps" --check
   (
     cd "$dir"
+    run rules .
     # Workflows, shell scripts and the scripts' tests, with whichever linters are installed.
     run scripts/lint.sh actionlint shellcheck scripts
     if $test; then
@@ -96,6 +102,7 @@ one_at_a_time() {
   dir=$(copy)
   for comp in $all; do strip_twice "$dir" "$comp" >/dev/null; done
   python3 "$dir/scripts/template/strip.py" --drop "$(paste -sd, - <<<"$all")" --check
+  rules "$dir"
 }
 
 if $test; then

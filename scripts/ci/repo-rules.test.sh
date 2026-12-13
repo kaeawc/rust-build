@@ -22,6 +22,7 @@ cp "$FAKE/archive.tar.gz" "$2"
 EOF
 chmod +x "$tmp/bin/curl"
 export FAKE=$tmp PATH="$tmp/bin:$PATH"
+unset REPO_RULES_DIR # a caller's shared folder must not get the fakes
 
 cd "$tmp/repo"
 sums() {
