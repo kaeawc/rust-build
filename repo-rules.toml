@@ -62,6 +62,13 @@ at = [
     { file = "desktop/Cargo.toml", pattern = '^version = "(.+)"' }, # strip:desktop
 ]
 
+# Today: the same e2e test, which also catches a pin with no version at all.
+[[forbid]]
+id = "internal-pins-exact"
+why = "pin it exactly, `version = \"=X.Y.Z\"`, so a published crate gets the crates it was released with"
+files = ["Cargo.toml"]
+pattern = '^\S+ = \{ path = "crates/.*version = "[^=]'
+
 # Today: nothing.
 [[forbid]]
 id = "pinned-actions"
