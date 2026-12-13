@@ -116,8 +116,10 @@ explicit `actions/cache/save` that runs only on a main push:
   older than main's artifact, and cargo would reuse it silently. A changed manifest, lockfile,
   `.cargo/` or toolchain file skips the entry (a full workspace build, as before). The gain
   depends on the PR: an edit in `apps/rb` rebuilds one crate, one in `rb-core` all of them
-  (benchmarks L15). One entry per main push and job; the `Audit` job's stale sweep groups them
-  by key without the SHA and keeps the newest.
+  (benchmarks L15). One entry per main push and job. After such a push, `ci.yml`'s
+  `cache-prune` job deletes the entries they supersede (`scripts/ci/cache-prune.sh`, which groups
+  keys without the SHA as the daily `Audit` sweep does and keeps the newest), so they don't wait a
+  day and push the dependency entries out.
 <!-- strip:web begin -->
 - **The Playwright browser** (web `e2e`): `~/.cache/ms-playwright`, keyed on the installed
   Playwright version. `playwright install-deps --dry-run` simulates the apt install of its whole

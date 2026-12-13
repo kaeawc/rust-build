@@ -44,4 +44,4 @@ a row, delete its bullet.
   pool, beside C22, needs a run with real runners.
 - **The workspace-crate cache on GitHub's runners.** L15 measures it locally. The `test` and
   `lint` jobs' compile with and without it on PRs, and its entry's restore time and size, need a
-  few main pushes that save an entry first.
+  few main pushes that save an entry first. L16 says how rarely a PR lands in L15's good case.

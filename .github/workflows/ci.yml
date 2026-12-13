@@ -536,6 +536,28 @@ jobs:
           name: rb-linux-x86_64
           path: target/release/rb
 
+  # After a main push saved its workspace entries (lint, test): the copies they supersede go now,
+  # not at the daily Audit, so one entry per job and push doesn't fill the 10 GB cache in a busy
+  # day (scripts/ci/cache-prune.sh, docs/ci.md "Caches"). Not in `ci`'s needs: a failed prune
+  # doesn't judge the merge; the Audit sweep and budget check still run daily.
+  cache-prune:
+    if: always() && github.event_name == 'push' && (needs.lint.result == 'success' || needs.test.result == 'success')
+    needs: [lint, test]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/ci
+      - run: scripts/ci/cache-prune.sh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+
   # The one check to require: red if any job above failed or was cancelled, green if the rest
   # passed or were skipped. On main it also lists the merges this run covers.
   ci:
