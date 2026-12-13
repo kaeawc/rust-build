@@ -141,6 +141,10 @@ class FakeLima:
         self.alive.remove(name)
 
 
+# What GitHub.run answers for a run that was deleted.
+DELETED = {"id": 1, "run_attempt": None, "status": "completed", "conclusion": "deleted"}
+
+
 class Trusted(unittest.TestCase):
     def test_only_my_pull_request_from_my_branch(self):
         self.assertTrue(vm.trusted(a_run(), REPO, ME))
@@ -599,6 +603,41 @@ class Serve(unittest.TestCase):
                     self.assertEqual(self.close(push), cancels)
                 self.assertEqual([line for line in said if "gh run" in line], advice)
 
+    def dropped(self):
+        """A run that was cancelled and never run again, and that GitHub no longer lists."""
+        self.setUp()
+        self.github.all = [a_run()]
+        self.refuse_reruns(100)
+        self.pool.move(1, 1, "a test")
+        self.steps(0, 400)
+        self.assertEqual(self.pool.left, {1: 1})
+        self.github.all.append(a_run(2))
+        self.github.end(2, "success")
+        self.github.page = 1
+        self.github.cancels.clear()
+
+    def test_the_end_of_serve_leaves_alone_a_dropped_run_that_is_settled(self):
+        again = {"run_attempt": 2, "status": "in_progress", "conclusion": None}
+        for run in (a_run(1, **again), DELETED):
+            with self.subTest(run=run):
+                self.dropped()
+                self.github.run = lambda run_id, run=run: run
+                said = []
+                with mock.patch.object(vm, "log", said.append):
+                    self.assertTrue(self.close())
+                self.assertEqual([line for line in said if "gh run" in line], [])
+                self.assertEqual(self.github.cancels, [])
+
+    def test_a_deleted_run_ends_its_move_and_gives_its_vm_back(self):
+        self.github.all = [a_run()]
+        self.pool.step(0)
+        self.github.all, self.github.run = [], lambda run_id: DELETED
+        self.pool.step(2)
+        self.assertEqual((self.pool.busy, self.lima.alive), ({}, {"vm2"}))
+        self.pool.move(1, 1, "a test")
+        self.pool.step(4)
+        self.assertEqual((self.pool.moving, self.pool.left, self.github.cancels), ({}, {}, []))
+
     def test_a_dropped_run_does_not_count_after_a_newer_commit(self):
         self.github.all = [a_run()]
         self.refuse_reruns(100)
@@ -754,6 +793,18 @@ class Serve(unittest.TestCase):
         self.assertEqual(ended.exception.code, 1)
 
 
+class Answers(unittest.TestCase):
+    """The GitHub class, on a `get` that fails."""
+
+    def test_only_a_run_that_is_gone_counts_as_deleted(self):
+        github = vm.GitHub(REPO, ME)
+        github.get = mock.Mock(side_effect=RuntimeError("GET actions/runs/1: HTTP 404 gh: Not Found"))
+        self.assertEqual(github.run(1), DELETED)
+        github.get = mock.Mock(side_effect=RuntimeError("GET actions/runs/1: HTTP 502 "))
+        with self.assertRaises(RuntimeError):
+            github.run(1)
+
+
 class Machines(unittest.TestCase):
     """The Lima class, on a `limactl` that records what it is asked."""
 
@@ -801,6 +852,10 @@ class Workflow(unittest.TestCase):
 
 unittest.main(argv=["vm.py"], verbosity=0)
 E
+
+# The firewall refuses `runner` all IPv6, before any rule that could accept it.
+awk '/^    meta skuid != runner accept$/ { on = 1; next } on && /^  }$/ { exit } on' "$here/../../ci/vm/provision.sh" |
+  sed -n 2p | grep -qx '    meta nfproto ipv6 counter reject' || fail "provision.sh must refuse the runner account all IPv6"
 
 # What provision.sh writes into the VM: the hook, and what starts the runners.
 awk '/\/job-started.sh <<H$/ { on = 1; next } on && /^H$/ { exit } on' "$here/../../ci/vm/provision.sh" >"$tmp/body"

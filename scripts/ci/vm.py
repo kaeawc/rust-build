@@ -525,7 +525,7 @@ class Pool:
     def superseded(self, run):
         """Has the run's branch moved on, or is it gone? Run again, the run would cancel the newer
         commit's: they share a concurrency group."""
-        return "head_sha" not in run or self.github.head(run["head_branch"]) != run["head_sha"]
+        return self.github.head(run["head_branch"]) != run["head_sha"]
 
     def carried(self, run_id, moving, now):
         run = self.github.run(run_id)
@@ -629,17 +629,21 @@ class Pool:
             sleep(POLL_SECONDS)
         if not off:
             log("NOT off: new runs wait for a VM. Run `scripts/ci/vm.py off`")
-        for run_id in [*self.moving, *self.left]:
+        attempts = self.left | {run_id: moving.attempt for run_id, moving in self.moving.items()}
+        for run_id, attempt in attempts.items():
             cancel, rerun, unsure = run_id in self.moving, True, ""
             try:
                 run = self.github.run(run_id)
-                cancel, rerun = run["status"] != "completed", not self.superseded(run)
+                if run["run_attempt"] != attempt:  # Someone ran it again, or deleted it.
+                    cancel = rerun = False
+                else:
+                    cancel, rerun = run["status"] != "completed", not self.superseded(run)
             except Exception:
                 unsure = ", unless its branch has a newer commit"
             if cancel or rerun:
                 steps = [f"`gh run cancel --force {run_id}`"] * cancel + [f"`gh run rerun {run_id}`{unsure}"] * rerun
                 log(f"run {run_id} is not moved. Run {', then '.join(steps)}")
-            else:  # The newer commit's run is the one that counts.
+            else:  # It is settled: a newer run or attempt counts.
                 self.moving.pop(run_id, None)
                 self.left.pop(run_id, None)
         for run_id in self.unborn:

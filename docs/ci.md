@@ -316,7 +316,7 @@ in its own pull request.
   results, so **it could turn your `ci` check green**. Main still checks everything after the merge.
 - It stays in the VM, which is deleted after the run, mounts nothing of the Mac and forwards no port.
   Jobs have no sudo, and a firewall that only root can change refuses them private networks, the
-  Mac's `localhost` included. Names still resolve through the Mac's resolver.
+  Mac's `localhost` included, and all IPv6. Names still resolve through the Mac's resolver.
 
 **What differs from GitHub's machines.** The VM is arm64, so x86_64-only code is first compiled on
 main. A pull request that changes a pinned tool or toolchain installs its own version first
@@ -369,6 +369,12 @@ terminals, and registers no runner.
      in_vm sudo -u runner -H /usr/sbin/nft flush ruleset
      echo "G: reject rules still loaded, for IPv4 and IPv6"
      in_vm sudo nft list chain inet jobs output | grep -c reject
+     echo "H: a job over IPv6, with a route that the admin account adds for this"
+     in_vm sudo ip -6 route add 2001:db8::/32 dev eth0
+     refused() { in_vm sudo nft list chain inet jobs output | grep ipv6; }
+     refused
+     url='http://[2001:db8::1]/' && get sudo -u runner -H
+     refused
    }
    ```
 
@@ -381,8 +387,10 @@ terminals, and registers no runner.
    | E | `sudo: a password is required` | `runner` has root and can lift the firewall. Don't run `serve` |
    | F | an error with `Operation not permitted` | The same |
    | G | `2` | The rules are not loaded, or not all. Don't run `serve` |
+   | H | a line with `meta nfproto ipv6 counter packets`, then `curl: (7)` and `000`, then the same line with more packets | With the same number of packets, the rule didn't refuse the request. Don't run `serve` |
 
-   This doesn't try IPv6, where a VM without a route fails in the same way as a refusal.
+   The VM has no IPv6 route out, and then curl fails with the same words as after a refusal. So H adds a
+   route to an address that nobody has, and the rule's own counter shows that it refused the request.
 
 4. Delete the clone, which `vm.py delete` doesn't know, and stop the listener with Ctrl-C:
 
