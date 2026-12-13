@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Prints the path of a tool's pinned binary (version in ci/tools.txt, SHA-256 in ci/tools.sha256),
-# downloading its GitHub release once into target/tools/. Compiles nothing.
+# downloading its GitHub release once into target/tools/, or $PINNED_DIR. Compiles nothing.
 #
 #   bin=$(scripts/ci/pinned-binary.sh owner/name)
 #
@@ -26,10 +26,11 @@ want=$(awk -v n="$archive" '$2 == n { print $1 }' ci/tools.sha256)
 [[ -n "$want" ]] || { echo "$name: no SHA-256 for $archive in ci/tools.sha256" >&2; exit 1; }
 
 # The SHA-256 is in the name, so a bump or a corrected hash never reuses an older binary.
-bin="target/tools/$name-$want"
+tools=${PINNED_DIR:-target/tools}
+bin="$tools/$name-$want"
 if [[ ! -x "$bin" ]]; then
-  mkdir -p target/tools
-  tmp=$(mktemp -d "target/tools/$name.XXXXXX")
+  mkdir -p "$tools"
+  tmp=$(mktemp -d "$tools/$name.XXXXXX")
   trap 'rm -rf "$tmp"' EXIT
   curl --proto '=https' --tlsv1.2 -fsSL --retry 3 --retry-max-time 60 --connect-timeout 5 --max-time 20 -o "$tmp/$archive" \
     "https://github.com/$repo/releases/download/v$version/$archive" >&2 ||

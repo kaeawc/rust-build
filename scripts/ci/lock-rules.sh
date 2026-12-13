@@ -11,16 +11,15 @@
 #   judges those (deny.toml).
 # - Fails when desktop/Cargo.lock is out of step with Cargo.lock about this repository's own crates. strip:desktop
 #
-# A download that fails after its retries is a warning and exit 0: GitHub being slow must not block
-# every merge.
+# Nothing else checks these two, so a download that fails after its retries fails the job. Rerun it.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
 bin=$(scripts/ci/pinned-binary.sh kaeawc/lock-rules) || {
   rc=$?
   [[ $rc == 3 ]] || exit "$rc"
-  echo "::warning title=lock-rules didn't run::could not download it; Cargo.lock's changes were not checked"
-  exit 0
+  echo "::error title=lock-rules didn't run::could not download it, so Cargo.lock wasn't checked: rerun this job"
+  exit 1
 }
 
 failed=0

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# lock-rules.sh against a fake `curl` and a fake binary: a failed download warns and passes, a wrong
-# SHA-256 fails, and either check failing fails the script after both have run. No network.
+# lock-rules.sh against a fake `curl` and a fake binary: a failed download and a wrong SHA-256
+# fail, and either check failing fails the script after both have run. No network.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 tmp=$(mktemp -d)
@@ -40,8 +40,8 @@ check() { scripts/ci/lock-rules.sh "$@" 2>&1; }
 
 hash=$(if command -v sha256sum >/dev/null; then sha256sum "$tmp/archive.tar.gz"; else shasum -a 256 "$tmp/archive.tar.gz"; fi)
 sums "${hash%% *}"
-out=$(FAKE_CURL_FAILS=1 check) || fail "a failed download must not fail the job: $out"
-grep -q '^::warning title=lock-rules' <<<"$out" || fail "a failed download gave no warning: $out"
+! out=$(FAKE_CURL_FAILS=1 check) || fail "a failed download must fail the job: $out"
+grep -q '^::error title=lock-rules' <<<"$out" || fail "a failed download gave no error: $out"
 
 out=$(check) || fail "the first commit: $out"
 ! grep -q -- '--base' <<<"$out" || fail "the first commit has nothing to compare with: $out"

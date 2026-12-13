@@ -4,6 +4,8 @@
 #
 #   scripts/ci/repo-rules.sh [base]     base: the commit a ratchet compares with (default: HEAD^1)
 #
+# REPO_RULES_DIR keeps the binary somewhere else, so copies of this repository can share it.
+#
 # The default suits CI (fetch-depth: 2): a pull request's merge commit against main, or a push
 # against the commit before it. Locally, pass `origin/main`.
 #
@@ -12,7 +14,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
-bin=$(scripts/ci/pinned-binary.sh kaeawc/repo-rules) || {
+bin=$(PINNED_DIR=${REPO_RULES_DIR:-} scripts/ci/pinned-binary.sh kaeawc/repo-rules) || {
   rc=$?
   [[ $rc == 3 ]] || exit "$rc"
   echo "::error title=repo-rules didn't run::could not download it, so no rule was checked: rerun this job"

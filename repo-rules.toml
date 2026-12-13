@@ -49,22 +49,22 @@ files = ["**/*.rs"]
 pattern = '\bunsafe\s*(\{|fn\b|impl\b|trait\b|extern\b)|#!?\[unsafe\('
 allow = [{ files = "crates/rb-boundary-example/**", why = "the listed boundary crate" }] # strip:boundary-example
 
-# Today: e2e test internal_dependencies_are_pinned_to_the_workspace_version.
 [[agree]]
 id = "internal-pins"
 why = "pin it to the workspace version (scripts/release/set-version.sh)"
 at = [
     { file = "Cargo.toml", pattern = '^version = "(.+)"' },
-    { file = "Cargo.toml", pattern = '^\S+ = \{ path = "crates/.*version = "=?([^"]+)"' },
+    { file = "Cargo.toml", pattern = '^\S+ = \{ path = "crates/[^"]+", version = "=([^"]+)"' },
     { file = "desktop/Cargo.toml", pattern = '^version = "(.+)"' }, # strip:desktop
 ]
 
-# Today: the same e2e test, which also catches a pin with no version at all.
+# Any other way to write it would hide the version from `internal-pins`.
 [[forbid]]
 id = "internal-pins-exact"
-why = "pin it exactly, `version = \"=X.Y.Z\"`, so a published crate gets the crates it was released with"
+why = "write it as `name = { path = \"crates/name\", version = \"=X.Y.Z\" }`, so a published crate gets the crates it was released with"
 files = ["Cargo.toml"]
-pattern = '^\S+ = \{ path = "crates/.*version = "[^=]'
+pattern = 'path\s*=\s*["\x27](\./)?crates/'
+unless = '^\S+ = \{ path = "crates/[^"]+", version = "=[^"]+"'
 
 # Today: nothing.
 [[forbid]]
