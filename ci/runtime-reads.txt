@@ -8,6 +8,7 @@ tools/               # rb-classify's audit scans every Rust source; e2e's licens
 .claude/skills/new-tool/files/Cargo.toml  # e2e's license test reads every Cargo.toml
 fuzz/Cargo.toml      # e2e's license test reads every Cargo.toml # strip:fuzz
 ci/runtime-reads.txt # rb-classify reads these declarations
+a.rs                 # rules_agree_with_changes_sh feeds changes.sh a made-up top-level a.rs, which formal() greps for loom
 # What `lint`, `cross` and `test` run: rust_jobs_scripts_are_rust follows them, and fails when one is missing here.
 .github/actions/toolchain/action.yml
 .github/workflows/ci.yml
