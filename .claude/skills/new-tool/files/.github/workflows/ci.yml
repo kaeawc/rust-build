@@ -43,7 +43,7 @@ jobs:
     steps:
       # The code, the pinned toolchain and the dependencies, at the same time. If only a cache fails, it
       # warns and the job goes on. The last steps save what it didn't find.
-      - uses: {{action:kaeawc/ci-setup}}
+      - uses: {{action:tinkworks/ci-setup}}
         id: setup
         with:
           sha: ${{ inputs.ref }}
@@ -101,14 +101,14 @@ jobs:
       # Rules about this repository's own files: repo-rules.toml.
       - name: repo-rules
         run: |
-          bin=$(scripts/pinned-binary.sh kaeawc/repo-rules)
+          bin=$(scripts/pinned-binary.sh tinkworks/repo-rules)
           "$bin" check
       # cargo-deny judges duplicates and sources. This shows what the change did to Cargo.lock, and fails on
       # a checksum that changed under one version. A first commit has nothing to compare with.
       - name: lock-rules
         if: github.event_name == 'pull_request'
         run: |
-          bin=$(scripts/pinned-binary.sh kaeawc/lock-rules)
+          bin=$(scripts/pinned-binary.sh tinkworks/lock-rules)
           "$bin" --base HEAD^1 --warn duplicate --warn source
       - run: cargo shear
       - run: actionlint

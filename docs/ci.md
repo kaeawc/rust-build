@@ -230,7 +230,7 @@ gets the comment.
 ## Getting a job ready
 
 A pull request's `static`, `lint`, `cross` and `test` start with one step, the
-[ci-setup](https://github.com/kaeawc/ci-setup) action. It fetches the code, restores the pinned toolchain
+[ci-setup](https://github.com/tinkworks/ci-setup) action. It fetches the code, restores the pinned toolchain
 and restores the dependencies at the same time, where `actions/checkout`, the toolchain's cache and
 `Swatinem/rust-cache` took turns ([C31](benchmarks.md#ci-wall-time)).
 
@@ -272,7 +272,7 @@ restored by ci-setup or `actions/cache/restore` and saved by an explicit `action
   `.github/actions/save-setup` saves it, and first runs `scripts/ci/workspace-cache.sh trim`, which leaves only the
   dependencies' artifacts in `target/`.
   **An entry saved after a `partial` keeps the crates built before the change**, so it grows until the toolchain
-  changes ([ci-setup#17](https://github.com/kaeawc/ci-setup/issues/17)). To start over, delete the entries, and
+  changes ([ci-setup#17](https://github.com/tinkworks/ci-setup/issues/17)). To start over, delete the entries, and
   main's next run saves new ones:
 
   ```bash

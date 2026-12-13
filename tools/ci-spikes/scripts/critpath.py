@@ -13,7 +13,7 @@ import json, statistics, subprocess, sys
 from collections import Counter
 from datetime import datetime
 
-REPO = "kaeawc/rust-build"
+REPO = "tinkworks/rust-build"
 
 
 def api(path):

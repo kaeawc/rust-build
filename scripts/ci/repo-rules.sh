@@ -14,7 +14,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
-bin=$(PINNED_DIR=${REPO_RULES_DIR:-} scripts/ci/pinned-binary.sh kaeawc/repo-rules) || {
+bin=$(PINNED_DIR=${REPO_RULES_DIR:-} scripts/ci/pinned-binary.sh tinkworks/repo-rules) || {
   rc=$?
   [[ $rc == 3 ]] || exit "$rc"
   echo "::error title=repo-rules didn't run::could not download it, so no rule was checked: rerun this job"

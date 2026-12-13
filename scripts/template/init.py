@@ -7,7 +7,7 @@
 
 --name is the crate prefix (rb-core -> acme-core, rb_core:: -> acme_core::, RB_* -> ACME_*).
 --bin is the CLI binary and its package (rb -> acme; default: --name). --repo is owner/name on
-GitHub (kaeawc/rust-build, the image, the Homebrew tap, CODEOWNERS, the advisory link).
+GitHub (tinkworks/rust-build, the image, the Homebrew tap, CODEOWNERS, the advisory link).
 
 Rewrites every tracked text file and renames tracked paths (crates/rb-core -> crates/acme-core,
 apps/rb -> apps/acme), then lists anything that still names the template. Refuses a dirty tree, so
@@ -46,7 +46,7 @@ OWN = (
 )
 # Text that names the template's owner on purpose and stays: links to outside evidence, the
 # repo-rules tool, the ci-setup action and the waaagh App broker action (docs/template.md says when to delete its workflow).
-KEEP = re.compile(r"kaeawc/(golang-build|simee|auto-mobile|waaagh|lock-rules|release-plan|repo-rules|ci-setup)\b|~/kaeawc/")
+KEEP = re.compile(r"(?:kaeawc|tinkworks)/(golang-build|simee|auto-mobile|waaagh|lock-rules|release-plan|repo-rules|ci-setup)\b|~/kaeawc/")
 
 
 # --license: the SPDX expression, the license files it keeps, and the README's License section.
@@ -107,6 +107,8 @@ def rules(name, bin_, owner, repo):
     # (pattern, replacement) in order; each pattern matches only the template's own names.
     return [
         (re.compile(rf"\b{OLD_OWNER}/{OLD_REPO}\b"), f"{owner}/{repo}"),
+        # The template moved to tinkworks; links to its new home are renamed the same way.
+        (re.compile(rf"\btinkworks/{OLD_REPO}\b"), f"{owner}/{repo}"),
         (re.compile(rf"\b{OLD_OWNER}/homebrew-tap\b"), f"{owner}/homebrew-tap"),
         (re.compile(rf"\b{OLD_OWNER}/tap/"), f"{owner}/tap/"),
         (re.compile(rf"@{OLD_OWNER}\b"), f"@{owner}"),

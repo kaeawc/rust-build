@@ -18,7 +18,7 @@ scripts below are meant to be copied into `.github/workflows/release.yml` and
   x86_64 MSVC. Release builds use `--locked --profile dist` and restore no caches.
 - **Outputs:** `rb-<ver>-<target>.tar.gz|zip`, a CycloneDX SBOM per archive, desktop app archives
   for 3 OSes, one sorted `SHA256SUMS`, GitHub artifact attestations (SLSA provenance for every
-  file, SBOM attestation per archive), a multi-arch GHCR image `ghcr.io/kaeawc/rust-build` with
+  file, SBOM attestation per archive), a multi-arch GHCR image `ghcr.io/tinkworks/rust-build` with
   BuildKit provenance and SBOM plus a GitHub attestation, and a Homebrew formula in
   `kaeawc/homebrew-tap` for stable tags.
 - **Smoke tests:** every archive is checksum-verified, extracted on a clean runner of its own
@@ -205,7 +205,7 @@ rb-0.2.0-aarch64-apple-darwin.cdx.json   (CycloneDX SBOM for that target)
 ```
 
 The `<name>-<version>-<target>` pattern is one that cargo-binstall's default URL templates try,
-so `cargo binstall --git https://github.com/kaeawc/rust-build rb` can find the archives. This is
+so `cargo binstall --git https://github.com/tinkworks/rust-build rb` can find the archives. This is
 untested, because `publish = false` keeps rb off crates.io.
 
 ### 2.5 Checksums and attestations
@@ -217,12 +217,12 @@ untested, because `publish = false` keeps rb off crates.io.
 - **Build provenance**: `actions/attest` with `subject-checksums: dist/SHA256SUMS` makes one SLSA
   provenance attestation covering every file. It runs in the `release` job *before* the release
   is published, then checks itself with `gh attestation verify`. Users run
-  `gh attestation verify rb-0.2.0-x86_64-unknown-linux-gnu.tar.gz -R kaeawc/rust-build`.
+  `gh attestation verify rb-0.2.0-x86_64-unknown-linux-gnu.tar.gz -R tinkworks/rust-build`.
 - **SBOM**: `cargo cyclonedx --target <triple>` (installed with `taiki-e/install-action`, which has
   a `cargo-cyclonedx` manifest) runs in each build job, so the SBOM lists exactly that target's
   dependency graph. The SBOMs ship as release assets and get an `actions/attest` SBOM
   attestation per archive (`sbom-path`), in a small matrix job after the release. The repo's
-  GitHub dependency-graph SBOM (`gh api repos/kaeawc/rust-build/dependency-graph/sbom`) works as
+  GitHub dependency-graph SBOM (`gh api repos/tinkworks/rust-build/dependency-graph/sbom`) works as
   a fallback that needs no install, but it covers the whole repo, including dev-deps and
   desktop.
 - `actions/attest-build-provenance` and `actions/attest-sbom` are now thin wrappers, and
@@ -235,7 +235,7 @@ untested, because `publish = false` keeps rb off crates.io.
 
 ### 2.6 GHCR image
 
-- Image: `ghcr.io/kaeawc/rust-build`. Tags: `X.Y.Z` always; `X.Y` and `latest` for stable tags
+- Image: `ghcr.io/tinkworks/rust-build`. Tags: `X.Y.Z` always; `X.Y` and `latest` for stable tags
   only.
 - **Native per-arch builds** on `ubuntu-24.04` (amd64) and `ubuntu-24.04-arm` (arm64) from the
   unchanged `ci/Dockerfile` (`rust:1.99.1-slim-bookworm` → `distroless/cc-debian12:nonroot`).
@@ -251,7 +251,7 @@ untested, because `publish = false` keeps rb off crates.io.
   `index:org.opencontainers.image.*` annotations. GHCR reads `source` to link the package to the
   repo and shows `description`. It then attests the index digest with
   `actions/attest` (`push-to-registry: true`) and verifies with
-  `gh attestation verify oci://ghcr.io/kaeawc/rust-build:X.Y.Z -R kaeawc/rust-build`.
+  `gh attestation verify oci://ghcr.io/tinkworks/rust-build:X.Y.Z -R tinkworks/rust-build`.
 - The image binary is built from source by the Dockerfile rather than copied from the release
   archive. That keeps the glibc match between builder and runtime (bookworm → debian12) and
   needs no Dockerfile change. Both come from the same tagged tree with `--locked`.
@@ -457,7 +457,7 @@ env:
   CARGO_NET_RETRY: 10
   RUSTUP_MAX_RETRIES: 10
   RUST_BACKTRACE: short
-  IMAGE: ghcr.io/kaeawc/rust-build
+  IMAGE: ghcr.io/tinkworks/rust-build
 
 # No Actions caches anywhere in this workflow: release builds start from scratch with --locked.
 
@@ -1249,7 +1249,7 @@ echo "no ready receipt within 60 s" >&2; exit 1
 #!/usr/bin/env bash
 # notes.sh <tag>: release notes = CHANGELOG section (if any) + commits since the previous tag + install/verify.
 set -euo pipefail
-tag="$1" version="${1#v}" repo="${GITHUB_REPOSITORY:-kaeawc/rust-build}"
+tag="$1" version="${1#v}" repo="${GITHUB_REPOSITORY:-tinkworks/rust-build}"
 prev="$(git describe --tags --abbrev=0 --match 'v*' "${tag}^" 2>/dev/null || true)"
 url="https://github.com/${repo}/releases/download/${tag}"
 if [[ -f CHANGELOG.md ]]; then

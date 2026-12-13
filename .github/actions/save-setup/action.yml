@@ -1,6 +1,6 @@
 name: Save what ci-setup missed
 description: >-
-  Saves the toolchain and the dependencies that kaeawc/ci-setup had no cache entry for, or refused, under
+  Saves the toolchain and the dependencies that tinkworks/ci-setup had no cache entry for, or refused, under
   the key and paths it names. It names no key when it couldn't make one. Call it from main's pushes only, after the build passed, as a job's last use
   of target/: it deletes what doesn't belong in the entry (docs/ci.md, "Caches").
 inputs:

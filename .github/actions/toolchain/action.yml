@@ -1,7 +1,7 @@
 name: Rust toolchain
 description: >-
   The toolchain rust-toolchain.toml pins: restored from the Actions cache (keyed on that file),
-  else installed with rustup. For jobs that don't use kaeawc/ci-setup, which finds the same entry.
+  else installed with rustup. For jobs that don't use tinkworks/ci-setup, which finds the same entry.
   Only ci.yml's `static` job saves it, from main's pushes (docs/ci.md, "Caches").
 runs:
   using: composite

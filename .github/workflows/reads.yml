@@ -49,7 +49,7 @@ jobs:
       # workflow saves none of its own.
       - id: setup
         continue-on-error: true
-        uses: kaeawc/ci-setup@1c8b2a2177016a0659cbd1f4195477ceb609ba4c # 0.2.0
+        uses: tinkworks/ci-setup@1c8b2a2177016a0659cbd1f4195477ceb609ba4c # 0.2.0
         with:
           sha: ${{ inputs.ref || github.event.client_payload.ref }}
           deps-prefix: deps-${{ runner.os }}-${{ runner.arch }}-test-
