@@ -463,6 +463,10 @@ jobs:
       # A test that passed only on retry: a warning on the PR and a line in the summary.
       - if: always() && steps.changes.outputs.rust == 'true'
         run: scripts/ci/flaky.sh
+      # One `failed test` annotation per failed test, which the `ci` job of a pull request compares
+      # with main's runs (scripts/ci/stale-base.py, docs/ci.md "My PR is red: is it me?").
+      - if: failure() && steps.changes.outputs.rust == 'true'
+        run: python3 -I scripts/ci/stale-base.py failed-tests
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always() && steps.changes.outputs.rust == 'true'
         with:
@@ -657,7 +661,8 @@ jobs:
           REPO: ${{ github.repository }}
 
   # The one check to require: red if any job above failed or was cancelled, green if the rest
-  # passed or were skipped. On main it also lists the merges this run covers.
+  # passed or were skipped. On main it also lists the merges this run covers; on a pull request,
+  # the base it tested and whether main was red there too.
   ci:
     if: always()
     needs: [static, lint, cross, features, semver, test, integration, coverage, build]
@@ -666,6 +671,7 @@ jobs:
     permissions:
       contents: read
       actions: read
+      checks: read # the `failed test` annotations of main's runs
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -678,5 +684,6 @@ jobs:
           WORKFLOW: ci.yml
           REPO: ${{ github.repository }}
           SHA: ${{ github.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
           RUN_ID: ${{ github.run_id }}
           GH_TOKEN: ${{ github.token }}

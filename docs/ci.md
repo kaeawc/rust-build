@@ -51,7 +51,8 @@ How CI is laid out, what a red main means and how to forward-fix it.
   cancelled, or if a dispatch ran no job at all (a misspelled name, or `semver`, which only runs on
   pull requests); green if the rest passed or were skipped. On main it also writes the coalesced
   range to the run summary: which merges this run covers, what the previous verdict was, and, when
-  main just turned red, the commands to bisect it.
+  main just turned red, the commands to bisect it. On a pull request it says, for each failed job,
+  whether main was red the same way ([My PR is red](#my-pr-is-red-is-it-me)).
 - **Merge queue**: `ci.yml` also runs on `merge_group`, like a push to main (never cancelled,
   every job but `semver` and Kani). To turn it on in a derived repository: Settings → Rules → Rulesets → the default
   branch → "Require merge queue", and require the `ci` check.
@@ -122,6 +123,36 @@ pulls and starts them in the background while the job compiles: one Postgres per
 side, major 17 on port 5417. `services.sh wait` then blocks until all are healthy. It fails at once
 on a failed pull or a container that stops or turns unhealthy, and after 120 s otherwise. Postgres's
 health check asks over TCP, which the image's first-start setup server doesn't listen on.
+
+## My PR is red: is it me?
+
+A pull request's run tests the PR merged with main **as main was when the run started**. If main
+was red then, the PR is red for a failure it didn't cause, and fixing main doesn't turn it green:
+"Re-run failed jobs" keeps the same merge commit, so it tests the broken base again. Merge main into
+the branch (the "Update branch" button) to get a run on the fixed base.
+
+You rarely need to work that out yourself:
+
+- **The `ci` job's summary says whose failure it is.** For each failed job it says whether main was
+  red the same way at the base the run tested (fixed since, or not yet), or whether main is green
+  there and the failure is likely the PR's. It also names that base and how many commits main has
+  moved since. "The same way" means the same job and, where both runs name failed tests (the `test`
+  job annotates each one), a test in common. Main's state at a commit is that of its first finished
+  run that included the commit.
+- **A fix on main refreshes the PRs it helps.** When CI on main goes from red to green, the
+  `ci-refresh` workflow finds the open PRs whose last run tested a base main was red at and failed
+  the same way, and updates their branches with the App's token, so CI runs again; a push with the
+  workflow's own `GITHUB_TOKEN` would start nothing. A PR from a fork, or one that doesn't merge
+  cleanly, gets a comment instead; so does every PR when the repository has no App
+  (`GH_APP_ID`, `GH_APP_PRIVATE_KEY`); that comment uses the workflow's `GITHUB_TOKEN`, and the
+  run summary says `comment failed #N` when GitHub refuses it. A PR red for its own reason is left alone, and so is
+  every PR on an ordinary green merge: refreshing all of them would multiply CI by their number.
+
+The matching is `scripts/ci/stale-base.py`, tested on saved API answers
+(`scripts/ci/stale-base.test.sh`). Limits: it compares with main's runs, so a failure in a job that
+only pull requests run (`semver`) is never attributed to main; it looks back 100 commits; and the
+App needs Workflows write to update a branch when main's new commits change a workflow, or that PR
+gets the comment.
 
 ## Getting a job ready
 
