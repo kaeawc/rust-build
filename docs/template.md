@@ -87,8 +87,8 @@ the new one:
 
 - **Branch rules** for `main`: require the `ci` check, squash merges only, no deletion or force
   push. Tag rules: tags immutable.
-- **Actions:** allow GitHub-owned actions plus `Swatinem/rust-cache` and
-  `taiki-e/install-action` (the workflows pin them by SHA); workflow token read-only; require
+- **Actions:** allow GitHub-owned actions plus `Swatinem/rust-cache`,
+  `taiki-e/install-action` and `kaeawc/ci-setup` (the workflows pin them by SHA); workflow token read-only; require
   approval for outside contributors' runs.
 - **Security:** secret scanning with push protection, Dependabot alerts and security updates,
   private vulnerability reporting.
@@ -118,7 +118,7 @@ scripts/template/update.sh --mark                   # after committing: record t
 
 The first run adds a `template` remote, finds the template commit whose tree matches the copy and
 records it in `.template.toml`; commit that. The list covers only the paths a derived project
-shares with the template (`paths` in `update.sh`): build and lint config, `.github`, `ci/`,
+shares with the template (`paths` in `update.sh`): build and lint config, `repo-rules.toml`, `.github`, `ci/`,
 `scripts/`, `rb-testkit` and the development docs. Each template commit there says in its subject
 what changed, so the list reads as the changes to consider. `--patch` renames the diff with the
 same rules as `init.py` (the template's own files in `scripts/template/` keep its names, as

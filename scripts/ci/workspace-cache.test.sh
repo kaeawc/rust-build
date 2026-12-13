@@ -63,7 +63,7 @@ mkdir -p "$empty/target"
 ws unpack "$tmp/none" | grep -q 'no entry' || fail "unpack without an entry"
 
 # A later checkout: b.rs changed and committed, c.rs edited in the worktree, d.rs new. Every file
-# has the checkout's time, and the artifacts are gone (rust-cache doesn't keep them).
+# has the checkout's time, and the artifacts are gone (the dependencies' entry doesn't keep them).
 echo b2 >src/b.rs
 echo d >src/d.rs
 git add -A
@@ -95,6 +95,33 @@ for f in Cargo.toml crates/x/Cargo.toml Cargo.lock .cargo/config.toml rust-toolc
   [[ ! -e target ]] || fail "extracted after $f changed"
   [[ $(mtime src/a.rs) -gt 946684800 ]] || fail "dated files after $f changed"
 done
+
+# trim: the dependencies' artifacts stay, in both profile directories. The members', what is in a
+# profile directory beside them, and what tests, docs and tools wrote go, a symlink out of target/ too.
+rm -rf target
+for p in target/ci target/x86_64-pc-windows-msvc/ci; do
+  mkdir -p "$p/.fingerprint/demo-$h" "$p/.fingerprint/rand-$h" "$p/build/rand-$h/out" "$p/deps" "$p/examples"
+  touch "$p/.fingerprint/rand-$h/lib-rand" "$p/build/rand-$h/out/gen.rs" "$p/deps/librand-$h.rlib" "$p/deps/demo-$h" "$p/demo"
+done
+mkdir -p target/tmp target/doc/demo target/nextest/ci
+ln -s / target/tmp/out
+touch target/CACHEDIR.TAG target/.rustc_info.json target/nextest/ci/junit.xml
+ws trim >/dev/null || fail "trim"
+left=$(find target -mindepth 1 ! -type d | LC_ALL=C sort)
+want=$(LC_ALL=C sort <<EOF
+target/.rustc_info.json
+target/CACHEDIR.TAG
+$(for p in target/ci target/x86_64-pc-windows-msvc/ci; do
+  printf '%s\n' "$p/.fingerprint/rand-$h/lib-rand" "$p/build/rand-$h/out/gen.rs" "$p/deps/librand-$h.rlib"
+done)
+EOF
+)
+[[ "$left" == "$want" ]] || fail "trim left: $left"
+[[ ! -e target/doc && ! -e target/nextest && ! -e target/ci/examples && ! -e "target/ci/.fingerprint/demo-$h" ]] \
+  || fail "trim left a directory"
+rm -rf target
+ws trim || fail "trim without a target/"
+ws trim x 2>/dev/null && fail "trim took a directory"
 
 ws bogus x 2>/dev/null && fail "bad mode accepted"
 echo "workspace-cache.test.sh: ok"

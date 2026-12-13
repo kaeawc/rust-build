@@ -1,7 +1,7 @@
 //! Example unsafe boundary crate.
 //!
 //! The workspace forbids `unsafe_code`. When unsafe is unavoidable (FFI, mmap, signal masks,
-//! zero-copy buffers), it lives in a thin boundary crate like this one, listed in AGENTS.md, whose
+//! zero-copy buffers), it lives in a thin boundary crate like this one, listed in repo-rules.toml, whose
 //! lints (see Cargo.toml) require a `// SAFETY:` comment on every unsafe block and one unsafe
 //! operation per block. Only the module that holds `#![expect(unsafe_code, reason = "...")]` may use unsafe; the
 //! rest of the crate, and its callers, stay safe. Its tests run under Miri in CI

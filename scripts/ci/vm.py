@@ -24,6 +24,7 @@ import heapq
 import json
 import os
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -55,6 +56,7 @@ CANCEL_SECONDS = 5  # Between two requests to cancel a run.
 RERUNS = 6  # Requests to run it again, 5 s apart at first, then twice as long each time.
 SETTLE_SECONDS = 10  # At the end, how long to watch for runs that still ask for a VM.
 CLOSE_SECONDS = 90  # At the end, how long to try to move the runs that are left.
+BAKE_GB = 20  # Free disk space to start a bake with: an image is 7.5 GB, and the last one stays until the end.
 REFRESH_SECONDS = 600  # At most this often, the base catches up with main while nothing runs.
 COMPILE_SLOT = ROOT / ".claude/skills/dogfood/compile-slot"
 
@@ -235,11 +237,19 @@ class Listener:
 class Unsafe(RuntimeError):
     """A base whose firewall failed a check."""
 
+    def __init__(self, base, failed):
+        super().__init__(f"{base} failed firewall check {', '.join(failed)}")
+        # A and D fail too when the network is down. After any other, a job may reach this Mac.
+        self.offline = set(failed) <= {"A", "D"}
 
-def firewall(run):
+
+RESUME = "Find the cause, then run `scripts/ci/vm.py check`: once it passes, `serve` starts again"
+
+
+def firewall(run, failing=lambda failed: None):
     """Test the firewall of ci/vm/provision.sh in a running VM, as the account that runs the jobs.
     `run` runs a command there as the admin account and returns what it prints. Returns the letters
-    of the checks that failed."""
+    of the checks that failed; `failing` gets those so far at each failure."""
     job, failed = ("sudo", "-u", "runner", "-H"), []
 
     def get(url, *account):
@@ -257,6 +267,7 @@ def firewall(run):
         log(f"{'ok    ' if good else 'FAILED'} {name}. Expected: {expected}. Got: {' / '.join(output.split(chr(10)))}")
         if not good:
             failed.append(name[0])
+            failing(failed)
 
     # curl's exit 7 is a connection that was refused at once. 28 is a timeout: the request left the VM.
     with Listener() as mac:
@@ -298,6 +309,7 @@ class Lima:
         self.prefix = "ci-" + repo.rsplit("/", 1)[1]
         self.state = Path.home() / ".cache" / f"{self.prefix}-vm"
         self.numbers = count(1)  # Two threads may each boot a VM.
+        self.reason = None  # See `unsafe`.
 
     def ctl(self, *args, **options):
         options = {"capture_output": True, "timeout": 300, **options}
@@ -355,25 +367,48 @@ class Lima:
         except BaseException:  # Ctrl-C too.
             self.delete(new)
             raise
+        self.passed()  # Not before the switch: the mark may be about the last base.
         if old:
             self.delete(old)
 
+    def unsafe(self):
+        """Why no job may run here, or None. A file keeps it, so `serve` can't just be started again.
+        It counts when it is empty too, as a full disk leaves it."""
+        try:
+            return self.reason or (self.state / "unsafe").read_text().strip() or "an image failed a firewall check"
+        except FileNotFoundError:
+            return None
+
+    def passed(self):
+        (self.state / "unsafe").unlink(missing_ok=True)
+        self.reason = None
+
     def check(self, base):
         """Raise Unsafe unless a clone of this base passes every firewall check."""
+        def mark(failed):  # At once: the rest may hang or be cut off.
+            error = Unsafe(base, failed)
+            if not error.offline:
+                self.reason = str(error)
+                (self.state / "unsafe").write_text(self.reason + "\n")
+
         log(f"testing the firewall of {base}")
         name = self.boot(base)
         try:
-            failed = firewall(lambda *command: self.answer(name, *command))
+            failed = firewall(lambda *command: self.answer(name, *command), mark)
         finally:
             self.delete(name)
         if failed:
-            raise Unsafe(f"{base} failed firewall check {', '.join(failed)}")
+            raise Unsafe(base, failed)
+        if base == self.base():
+            self.passed()
 
     def answer(self, name, *command):
-        """What a command in the VM prints, errors included, whether it works or not."""
+        """What a command in the VM prints, errors included, whether it works or not. In its own session:
+        Ctrl-C on `serve` would end it too, and that would look like a failed check."""
         done = subprocess.run(
             ["limactl", "shell", "--workdir", "/", name, *command],
             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=60,
+            start_new_session=True,
         )
         return done.stdout.strip()
 
@@ -778,10 +813,11 @@ def serve(github, lima, login, clock=time.monotonic, sleep=time.sleep):
         pool.write(PAUSED)
         lima.clear()
         github.forget()
-        log("booting a VM")
-        pool.refill()
+        if not lima.unsafe():
+            log("booting a VM")
+            pool.refill()
         last = time.time()
-        while not stop.wait(POLL_SECONDS):
+        while not (stop.wait(POLL_SECONDS) or lima.unsafe()):  # Catching up with main runs the checks.
             if time.time() - last > 60:  # The Mac slept, and the booted VM's clock may be behind.
                 pool.stale = True
             last = time.time()
@@ -796,6 +832,8 @@ def serve(github, lima, login, clock=time.monotonic, sleep=time.sleep):
                 time.sleep(0.5)
         finally:
             lima.clear()
+    if lima.unsafe():
+        sys.exit(f"vm.py: {lima.unsafe()}. A job may reach this Mac, so none runs here now. {RESUME}")
     if not closed:
         sys.exit(1)
 
@@ -809,6 +847,18 @@ def alone(lima):
     except BlockingIOError:
         sys.exit("vm.py: another vm.py is at work on this pool")
     return lock
+
+
+def bake(github, lima):
+    lima.clear()  # A killed `bake` leaves an image, and maybe a VM that runs.
+    free = shutil.disk_usage(Path.home()).free / 1e9
+    if free < BAKE_GB:
+        sys.exit(f"vm.py: {free:.1f} GB of disk space is free, and a bake needs {BAKE_GB} GB")
+    try:
+        lima.build(github.main(), fresh=True)
+    except Unsafe as error:
+        kept = f"vm.py: {error}, so it is deleted. Still the current one: {lima.base() or 'none'}"
+        sys.exit(kept if error.offline else f"{kept}. `serve` doesn't start now. {RESUME}")
 
 
 def bench(lima, runs=3):
@@ -834,15 +884,12 @@ def main():
     github, lima = GitHub(repo, login), Lima(repo, login)
     lock = alone(lima) if command in ("bake", "check", "serve", "bench", "delete") else None
     if command == "bake":
-        try:
-            lima.build(github.main(), fresh=True)
-        except Unsafe as error:
-            sys.exit(f"vm.py: {error}, so it is deleted. Still in use: {lima.base() or 'none'}")
+        bake(github, lima)
     elif command == "check":
         try:
             lima.check(lima.base() or sys.exit("vm.py: no base VM yet: run `scripts/ci/vm.py bake`"))
         except Unsafe as error:
-            sys.exit(f"vm.py: {error}. Don't run `serve`")
+            sys.exit(f"vm.py: {error}. " + ("Is the network down?" if error.offline else f"`serve` doesn't start now. {RESUME}"))
     elif command == "serve":
         serve(github, lima, login)
     elif command == "off":
@@ -855,6 +902,8 @@ def main():
     else:
         print(f"pool: {github.switched() or 'off'}\nbase: {lima.base() or 'none'}")
         print("\n".join(lima.names()))
+        if lima.unsafe():
+            print(f"{lima.unsafe()}. `serve` doesn't start. {RESUME}")
     del lock
 
 

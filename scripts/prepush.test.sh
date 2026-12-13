@@ -57,9 +57,17 @@ expect_plan "deny shear test" normal deny.toml
 expect_plan "web" normal web/src/routes/index.tsx # strip:web
 expect_plan "fmt-desktop unsafe test desktop-clippy desktop-test" normal desktop/src/view.rs # strip:desktop
 
-# The unsafe-boundary list (AGENTS.md) and its checker plan the unsafe check.
-expect_plan "unsafe test" normal AGENTS.md
+# The unsafe-boundary list (repo-rules.toml) and its checker plan the unsafe check.
+expect_plan "unsafe test" normal repo-rules.toml
 expect_plan "unsafe test" normal scripts/check-unsafe.sh
+
+# Without a prebuilt repo-rules for the machine, the unsafe step says so and is skipped.
+intel=$(mktemp -d)
+printf '#!/bin/sh\nif [ "$1" = -m ]; then echo x86_64; else echo Darwin; fi\n' >"$intel/uname"
+chmod +x "$intel/uname"
+out="$(PATH="$intel:$PATH" step_missing unsafe)"
+rm -rf "$intel"
+[[ "$out" == *"no prebuilt binary"* || "$out" == *"needs python"* ]] || fail "unsafe isn't skipped on an Intel Mac: $out"
 
 # The gate tests itself when it changes.
 expect_plan "script-tests test" normal scripts/prepush.sh

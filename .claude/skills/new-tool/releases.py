@@ -19,6 +19,7 @@ RELEASE = Path(__file__).resolve().parent / "release"
 FILES = {"RELEASING.md": "RELEASING.md", "release.yml": ".github/workflows/release.yml"}
 # Every tool with releases.
 TOOLS = (
+    "kaeawc/ci-setup",
     "kaeawc/ci-verdict",
     "kaeawc/lock-rules",
     "kaeawc/one-unit",
