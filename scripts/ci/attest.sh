@@ -24,6 +24,11 @@ ineligible() {
       .github/* | ci/* | deny.toml | crates/rb-attest/* | scripts/ci/* | scripts/prepush.sh)
         echo "it changes $path (workflow or CI policy)"
         return 0 ;;
+      # What decides how the verifier builds and runs, since it is built from the PR's checkout: a
+      # `[patch]`, an alias, a target runner or a toolchain path could replace it.
+      Cargo.toml | Cargo.lock | .cargo/* | rust-toolchain | rust-toolchain.toml)
+        echo "it changes $path (how the verifier is built)"
+        return 0 ;;
     esac
   done
   return 0

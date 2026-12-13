@@ -24,7 +24,10 @@ why() {
 for p in .github/workflows/ci.yml ci/tools.txt ci/attest-signers.txt deny.toml crates/rb-attest/src/lib.rs scripts/ci/changes.sh scripts/prepush.sh; do
   [[ "$(why feature/x src/a.rs "$p")" == "it changes $p (workflow or CI policy)" ]] || fail "$p is policy: $(why feature/x src/a.rs "$p")"
 done
-[[ -z "$(why feature/x scripts/release/release.sh rust-toolchain.toml)" ]] || fail "release scripts and the toolchain pin are covered by the statement"
+for p in Cargo.toml Cargo.lock .cargo/config.toml rust-toolchain rust-toolchain.toml; do
+  [[ "$(why feature/x src/a.rs "$p")" == "it changes $p (how the verifier is built)" ]] || fail "$p builds the verifier: $(why feature/x src/a.rs "$p")"
+done
+[[ -z "$(why feature/x scripts/release/release.sh crates/rb-core/Cargo.toml)" ]] || fail "release scripts and another crate's manifest are covered by the statement"
 
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/rb-test-attest-ci.XXXXXX")"
 trap 'rm -rf "$tmp"' EXIT

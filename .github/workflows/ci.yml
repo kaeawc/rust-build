@@ -355,7 +355,6 @@ jobs:
         if: steps.label.outputs.check == 'true'
         run: bash scripts/release/publish.sh api
 
-  # Tests through nextest: one process per test, parallel across binaries, JUnit output.
   # Pre-push attestations (docs/attest.md): verifies the gate's signed statement for the PR head
   # (refs/attest/<sha>) against the base's signer allowlist and the gate's plan for this change, and
   # says in the summary whether it was verified, absent, not eligible or rejected. Red only on a
@@ -392,6 +391,7 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_REF: ${{ github.head_ref }}
 
+  # Tests through nextest: one process per test, parallel across binaries, JUnit output.
   test:
     if: contains(format(',{0},', inputs.jobs || github.event.client_payload.jobs || 'all'), ',test,') || (inputs.jobs || github.event.client_payload.jobs || 'all') == 'all'
     runs-on: ${{ vars.LINUX_VM_POOL && vars.LINUX_VM_POOL == github.event.pull_request.user.login && vars.LINUX_VM_POOL == github.actor && vars.LINUX_VM_POOL == github.triggering_actor && github.event.pull_request.head.repo.full_name == github.repository && format('vm-{0}-{1}-test', github.run_id, github.run_attempt) || 'ubuntu-latest' }}

@@ -46,7 +46,8 @@ repository. Forks never get the attested path. The job:
 
 1. Says **not eligible** and stops for a release PR (`release/*`), or for a PR that changes
    workflows or CI policy: `.github/`, `ci/` (tool pins and the allowlist), `deny.toml`, the
-   verifier (`crates/rb-attest`, `scripts/ci/`) or the gate's plan (`scripts/prepush.sh`).
+   verifier (`crates/rb-attest`, `scripts/ci/`), how it is built (the root `Cargo.toml`,
+   `Cargo.lock`, `.cargo/`, `rust-toolchain.toml`) or the gate's plan (`scripts/prepush.sh`).
 2. Says **not attested** and stops when there is no `refs/attest/<head sha>`.
 3. Otherwise it runs `rb-attest verify`. It reads the allowlist from the PR's **base**, so a PR can't
    add its own key. It recomputes the key and tools hash from the head's tree. It requires the
@@ -68,7 +69,7 @@ repository. Forks never get the attested path. The job:
 - The key covers the PR's head tree, not the merge with the current base. A base that moved since
   the push is checked only after the merge, by main's CI.
 - The verifier runs from the PR's own checkout, like every `pull_request` job. A PR that touches
-  the verifier gets no attested path, but the job is only as trustworthy as the PR's own CI. The
-  webhook responder (#106) runs the verifier from trusted code.
+  the verifier, or how it is built, gets no attested path, but the job is only as trustworthy as the
+  PR's own CI. The webhook responder (#106) runs the verifier from trusted code.
 - Who holds keys, one per person or per agent, and who reviews changes to the allowlist are owner
   decisions (#104). The allowlist is empty until then.

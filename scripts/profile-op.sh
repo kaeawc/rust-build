@@ -58,7 +58,8 @@ for op in "$@"; do
   driver=$!
   sleep 0.5
   if ! "$perf" record -q -F 999 --call-graph dwarf,16384 -p "$server" -o "$work/perf.data" -- sleep "$secs" 2>"$work/perf.err"; then
-    kill $driver 2>/dev/null
+    # The driver may be gone too, when the server died: say why perf failed all the same.
+    kill $driver 2>/dev/null || true
     wait $driver 2>/dev/null || true
     echo "perf record failed (perf needs perf_event_paranoid at 2 or below; it is $(cat /proc/sys/kernel/perf_event_paranoid 2>/dev/null || echo unknown)):" >&2
     cat "$work/perf.err" >&2
