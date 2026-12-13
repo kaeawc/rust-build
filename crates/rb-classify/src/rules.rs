@@ -268,10 +268,12 @@ mod tests {
         check("loom=true", &["crates/rb-core/src/quota.rs"]);
         check("loom=true", &["Cargo.lock"]);
         check("loom=false", &["crates/rb-core/src/retry.rs", "docs/verification/JobLease.tla"]);
-        check("kani=rb-tunnel", &["crates/rb-tunnel/src/target.rs", "crates/rb-tunnel/src/allow.rs", "crates/rb-core/src/quota.rs"]); // strip:tunnel
-        check("kani=", &["crates/rb-core/src/retry.rs", "crates/rb-tunnel/Cargo.toml", "docs/verification/JobLease.tla"]); // strip:tunnel
-        check("kani=rb-tunnel", &["ci/tools.txt"]); // strip:tunnel
-        check("kani=rb-tunnel", &["scripts/verify.sh"]); // strip:tunnel
+        // strip:tunnel begin
+        check("kani=rb-tunnel", &["crates/rb-tunnel/src/target.rs", "crates/rb-tunnel/src/allow.rs", "crates/rb-core/src/quota.rs"]);
+        check("kani=", &["crates/rb-core/src/retry.rs", "crates/rb-tunnel/Cargo.toml", "docs/verification/JobLease.tla"]);
+        check("kani=rb-tunnel", &["ci/tools.txt"]);
+        check("kani=rb-tunnel", &["scripts/verify.sh"]);
+        // strip:tunnel end
         check("loom=false", &["crates/rb-boundary-example/Cargo.toml"]); // strip:boundary-example
         check("loom=true", &["crates/rb-core/Cargo.toml"]);
         check("kani=", &[]);
