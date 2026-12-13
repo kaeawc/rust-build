@@ -1,88 +1,55 @@
 #!/usr/bin/env bash
-# version.sh: what this release.yml run does, as key=value lines for $GITHUB_OUTPUT. Run from
-# the checkout (tags fetched). Env: EVENT, REF_TYPE, REF_NAME (github.*), BEFORE (push only: the
-# commit main was at before the push), HEAD_REF (pull_request only: the PR's branch; the checkout
-# is its merge commit).
-#   mode=release  a vX.Y.Z tag push matching the workspace version, or a push to main that
-#                 changed workspace.package.version to one with no tag yet (a merged release PR)
-#   mode=skip     a push to main that left the version alone, or whose version is already tagged
-#   mode=dry-run  workflow_dispatch, a release PR (branch release/*), and a PR that edits the
-#                 release build: build and smoke, publish nothing
-#   mode=skip     also any other PR (one that only touched Cargo.toml)
-# Exits 1 (no mode) on a tag that doesn't match the version.
-# Also on a desktop version that differs. # strip:desktop
+# version.sh: what this release.yml run does, as key=value lines for $GITHUB_OUTPUT. The pinned
+# release-plan (scripts/ci/pinned-binary.sh, https://github.com/kaeawc/release-plan) decides `mode`
+# and prints why, version, tag and prerelease. This says which event it was and adds what follows
+# from the mode: label, sha, epoch, publish, retention.
+# Env: EVENT, REF_TYPE, REF_NAME (github.*), BEFORE (push only: the commit main was at before the
+# push), HEAD_REF (pull_request only: the PR's branch; the checkout is its merge commit). Needs the
+# whole history and every tag.
+# Fails, with no mode, when release-plan can't decide: it never guesses a missing fact.
 set -euo pipefail
-ws_version() { python3 -c 'import sys, tomllib; print(tomllib.loads(sys.stdin.read())["workspace"]["package"]["version"])'; }
-version=$(ws_version < Cargo.toml)
-# strip:desktop begin
-if [[ -f desktop/Cargo.toml ]]; then
-  desktop=$(python3 -c 'import tomllib; print(tomllib.load(open("desktop/Cargo.toml","rb"))["package"]["version"])')
-  if [[ "$desktop" != "$version" ]]; then
-    echo "::error::desktop/Cargo.toml version $desktop != workspace.package.version $version (run scripts/release/set-version.sh)" >&2
-    exit 1
-  fi
-fi
-# strip:desktop end
-tag="v$version"
-sha=$(git rev-parse HEAD)
-event="${EVENT:-}" ref_type="${REF_TYPE:-}" ref_name="${REF_NAME:-}"
-why=""
-if [[ "$event" == push && "$ref_type" == tag ]]; then
-  if [[ ! "$ref_name" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z][0-9A-Za-z.-]*)?$ ]]; then
-    echo "::error::tag must be vX.Y.Z or vX.Y.Z-<pre>, got $ref_name" >&2; exit 1
-  fi
-  if [[ "$ref_name" != "$tag" ]]; then
-    echo "::error::tag $ref_name does not match workspace.package.version $version" >&2; exit 1
-  fi
-  mode=release why="tag $tag pushed"
-elif [[ "$event" == push ]]; then
-  # The version main had before this push; unknown (first push, history rewritten) counts as changed.
-  before=""
-  if [[ -n "${BEFORE:-}" && ! "$BEFORE" =~ ^0+$ ]]; then
-    before=$(git show "$BEFORE:Cargo.toml" 2>/dev/null | ws_version 2>/dev/null || true)
-  fi
-  if [[ "$before" == "$version" ]]; then
-    mode=skip why="workspace.package.version is still $version"
-  elif git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
-    mode=skip why="$tag already exists"
-  else
-    mode=release why="version ${before:-?} -> $version, no $tag yet"
-  fi
-elif [[ "$event" == pull_request ]]; then
-  # The release PR runs the whole build before it is merged; other Cargo.toml PRs end here.
+cd "$(dirname "$0")/../.."
+plan=$(scripts/ci/pinned-binary.sh kaeawc/release-plan)
+
+# The internal pins, and the manifests below, have the workspace version.
+manifests=()
+manifests+=(desktop/Cargo.toml) # strip:desktop
+"$plan" check ${manifests[@]+"${manifests[@]}"} >&2 || {
+  echo "::error::can't release: run scripts/release/set-version.sh to make the versions agree" >&2
+  exit 1
+}
+
+case "${EVENT:-}/${REF_TYPE:-}" in
+  push/tag) event=(tag "$REF_NAME") ;;
+  push/branch) event=(push --before "$BEFORE") ;;
   # HEAD^1 is the main GitHub merged the PR into. The event's base.sha can be older, and then other
-  # people's changes count as the PR's. --no-renames lists a moved file at its old path too.
-  changed="?"
-  if files=$(git -c core.quotePath=false diff --name-only --no-renames HEAD^1 HEAD 2>/dev/null); then changed=$files; fi
-  if [[ "${HEAD_REF:-}" == release/* ]]; then
-    mode=dry-run why="release PR (a release/ branch)"
-  elif [[ "$changed" == "?" ]]; then
-    mode=dry-run why="pull_request (changed files unknown)"
-  elif grep -qE '^(\.github/workflows/release\.yml|scripts/release/|ci/Dockerfile$|\.dockerignore$)' <<<"$changed"; then
-    mode=dry-run why="PR edits the release build"
-  else
-    mode=skip why="PR doesn't touch the release build"
-  fi
+  # people's changes count as the PR's. The build paths are the files that decide how a release is
+  # built; one that no longer exists is an error.
+  pull_request/*)
+    event=(pr --branch "$HEAD_REF" --base "HEAD^1"
+      --build-path .github/workflows/release.yml
+      --build-path scripts/release/
+      --build-path ci/Dockerfile
+      --build-path .dockerignore)
+    ;;
+  workflow_dispatch/*) event=(manual) ;;
+  *) echo "::error::version.sh: no rule for EVENT=${EVENT:-} REF_TYPE=${REF_TYPE:-}" >&2; exit 2 ;;
+esac
+decision=$("$plan" "${event[@]}")
+
+field() { sed -n "s/^$1=//p" <<<"$decision"; }
+version=$(field version)
+sha=$(git rev-parse HEAD)
+if [[ "$(field mode)" == release ]]; then
+  publish=true label=$version retention=7
 else
-  mode=dry-run why="$event"
+  publish=false label="$version-dev.$(date -u +%Y%m%d).${sha:0:7}" retention=14
 fi
-if [[ "$mode" == release ]]; then
-  publish=true label="$version" retention=7
-else
-  publish=false retention=14
-  label="${version}-dev.$(date -u +%Y%m%d).${sha:0:7}"
-fi
-prerelease=false
-[[ "$version" == *-* ]] && prerelease=true
 cat <<OUT
-mode=$mode
-why=$why
-version=$version
+$decision
 label=$label
-tag=$tag
 sha=$sha
 epoch=$(git log -1 --format=%ct)
 publish=$publish
-prerelease=$prerelease
 retention=$retention
 OUT
