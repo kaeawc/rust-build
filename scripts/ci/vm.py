@@ -2,7 +2,8 @@
 """Run your own pull requests' fast checks in throwaway Linux VMs on this Mac (docs/ci.md).
 
     scripts/ci/vm.py bake      build the base VM: tools, a runner per job, main's build (minutes)
-    scripts/ci/vm.py serve     serve jobs until Ctrl-C: turns the pool on, and off when it ends
+    scripts/ci/vm.py serve     serve jobs until Ctrl-C: turns the pool on, off while its
+                               queue is long, and off when it ends
     scripts/ci/vm.py off       turn the pool off from anywhere; new runs use GitHub's machines
     scripts/ci/vm.py status    the base, the VMs, and whether the pool is on
     scripts/ci/vm.py bench     time the pull request jobs' commands in a clone, without GitHub
@@ -10,12 +11,14 @@
 
 One VM serves one run of ci.yml and is deleted when the run ends. A job gets a just-in-time runner,
 good for that job, once it waits for one and its run passed `trusted`: a pull request from a branch
-of this repository, started by you. The VM mounts nothing of the Mac, and a job has no root in it.
-Needs Lima, and `gh` signed in as an admin of the repository.
+of this repository, started by you. Runs are served in the order they came. One that would wait
+longer than GitHub's machines take is cancelled and run again there. The VM mounts nothing of the
+Mac, and a job has no root in it. Needs Lima, and `gh` signed in as an admin of the repository.
 """
 
 import argparse
 import fcntl
+import heapq
 import json
 import os
 import re
@@ -24,19 +27,29 @@ import subprocess
 import sys
 import threading
 import time
+from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from statistics import median
+from urllib.parse import quote
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW = ".github/workflows/ci.yml"
 # ci.yml's jobs that run on pull requests; each has its directory in the base (ci/vm/warm.sh).
 JOBS = ("fmt", "scripts", "lint", "deny", "semver", "test", "ci")
 VARIABLE = "LINUX_VM_POOL"
+# The variable while `serve` sends new runs to GitHub's machines. No login has parentheses, so ci.yml
+# takes it as off. It isn't deleted: that is what `off` does, and `serve` must not undo that.
+PAUSED = "(paused)"
 MAX_RUNS = 2  # VMs running jobs at once, each 8 CPUs and 12 GiB; one more waits, booted.
 POLL_SECONDS = 2
 RUN_SECONDS = 1800  # A run still going after this has lost its runners: give its VM to another.
-TRIES = 3  # VMs for one attempt of a run, and failures in one VM, before it is left alone.
+TRIES = 3  # VMs for one attempt of a run, and failures to start jobs in one VM.
 BUILD_SECONDS = 1800  # For each step of building a base; the first downloads the Ubuntu image.
+GITHUB_SECONDS = 55  # A pull request on GitHub's machines (docs/benchmarks.md, C22).
+CANCEL_SECONDS = 5  # Between two requests to cancel a run.
+SETTLE_SECONDS = 10  # At the end, how long to watch for runs that still ask for a VM.
+CLOSE_SECONDS = 90  # At the end, how long to try to move the runs that are left.
 REFRESH_SECONDS = 600  # At most this often, the base catches up with main while nothing runs.
 COMPILE_SLOT = ROOT / ".claude/skills/dogfood/compile-slot"
 
@@ -101,10 +114,33 @@ class GitHub:
         return self.get(f"actions/runs/{run['id']}/attempts/{run['run_attempt']}/jobs?per_page=100")["jobs"]
 
     def run(self, run_id):
-        return self.get(f"actions/runs/{run_id}")
+        try:
+            return self.get(f"actions/runs/{run_id}")
+        except RuntimeError as error:
+            if "HTTP 404" not in str(error):
+                raise
+            return {"id": run_id, "run_attempt": None, "status": "completed", "conclusion": "deleted"}
 
     def main(self):
         return self.get("commits/main")["sha"]
+
+    def head(self, branch):
+        """The branch's commit, or None if the branch is gone."""
+        refs = self.get(f"git/matching-refs/heads/{quote(branch)}")
+        return next((ref["object"]["sha"] for ref in refs if ref["ref"] == f"refs/heads/{branch}"), None)
+
+    def post(self, path):
+        done = subprocess.run(
+            ["gh", "api", "-X", "POST", f"repos/{self.repo}/{path}"], capture_output=True, text=True, timeout=30
+        )
+        if done.returncode:
+            raise RuntimeError(f"POST {path}: {done.stderr.strip()}")
+
+    def cancel(self, run_id, force):
+        self.post(f"actions/runs/{run_id}/{'force-cancel' if force else 'cancel'}")
+
+    def rerun(self, run_id):
+        self.post(f"actions/runs/{run_id}/rerun")
 
     def runner(self, run, job):
         """A just-in-time runner: one job, then GitHub forgets it. Returns its config."""
@@ -132,22 +168,30 @@ class GitHub:
         except Exception as error:  # GitHub drops an unused just-in-time runner by itself, later.
             log(f"runners of run {run_id or 'any'} not removed: {error}")
 
-    def switch(self, login):
-        """Which login's pull requests ci.yml sends to the pool; None turns it off."""
-        if login:
-            subprocess.run(["gh", "variable", "set", VARIABLE, "-R", self.repo, "--body", login], check=True)
-        else:
-            done = subprocess.run(
-                ["gh", "variable", "delete", VARIABLE, "-R", self.repo], capture_output=True, text=True, timeout=30
+    def switch(self, value):
+        """Set the variable: the login whose pull requests ci.yml sends to the pool, or PAUSED. None deletes it."""
+        if value:
+            subprocess.run(
+                ["gh", "variable", "set", VARIABLE, "-R", self.repo, "--body", value], check=True, timeout=30
             )
-            if done.returncode and "404" not in done.stderr and "not found" not in done.stderr.lower():
-                raise RuntimeError(f"{VARIABLE} is still set, so new runs wait for the pool: {done.stderr.strip()}")
+            return
+        done = subprocess.run(
+            ["gh", "variable", "delete", VARIABLE, "-R", self.repo], capture_output=True, text=True, timeout=30
+        )
+        if done.returncode and not self.absent(done):
+            raise RuntimeError(f"{VARIABLE} is still set, so new runs wait for the pool: {done.stderr.strip()}")
 
     def switched(self):
         done = subprocess.run(
-            ["gh", "variable", "get", VARIABLE, "-R", self.repo], capture_output=True, text=True
+            ["gh", "variable", "get", VARIABLE, "-R", self.repo], capture_output=True, text=True, timeout=30
         )
-        return done.stdout.strip() if done.returncode == 0 else None
+        if done.returncode and not self.absent(done):
+            raise RuntimeError(f"{VARIABLE} not read: {done.stderr.strip()}")
+        return done.stdout.strip() or None
+
+    @staticmethod
+    def absent(done):
+        return "404" in done.stderr or "not found" in done.stderr.lower()
 
 
 class Lima:
@@ -255,6 +299,15 @@ class Served:
         self.failures = 0
 
 
+class Moving:
+    """A run on its way to GitHub's machines: cancelled first, then run again."""
+
+    def __init__(self, attempt):
+        self.attempt = attempt
+        self.asked = None  # When it was last told to cancel.
+        self.reruns = 0  # Requests to run it again.
+
+
 class Pool:
     """One step of `serve`, apart from the clock and the threads, so a test can drive it."""
 
@@ -265,12 +318,21 @@ class Pool:
         self.booting = False
         self.busy = {}  # run id -> Served
         self.tries = {}  # (run id, attempt) -> VMs it was given
+        self.waited = set()  # Run ids that waited at the last step. GitHub lists only the newest runs.
+        self.moving = {}  # run id -> Moving
+        self.moved = set()  # (run id, attempt) that a move created.
+        self.took = deque([GITHUB_SECONDS], maxlen=5)  # Seconds the last runs took here. A guess to start.
+        self.on = False  # Does ci.yml send new runs here, as far as this process knows?
+        self.held = False  # `vm.py off` ran somewhere: never on again in this process.
+        self.paused = float("-inf")  # When new runs, or a moved one, last went to GitHub's machines.
+        self.empty = None  # Since when there is no spare.
         self.refreshed = float("-inf")
         self.building = False
         self.stale = False  # The base moved, so the spare is a clone of the old one.
 
     def refill(self):
-        if self.spare or self.booting or len(self.busy) > MAX_RUNS:
+        """Keep one VM booted, also while MAX_RUNS others work: the next run starts in it at once."""
+        if self.spare or self.booting:
             return
         self.booting = True
 
@@ -313,56 +375,206 @@ class Pool:
     def supply(self, run):
         """A runner for each job that waits for one."""
         served = self.busy[run["id"]]
-        jobs = [job for job in waiting(run, self.github.jobs(run)) if job not in served.jobs]
+        listed = self.github.jobs(run)
+        jobs = [job for job in waiting(run, listed) if job not in served.jobs]
         if not jobs:
             return
-        served.jobs.update(jobs)
-        try:
-            with ThreadPoolExecutor(len(jobs)) as pool:
-                configs = list(pool.map(lambda job: self.github.runner(run, job), jobs))
-            self.lima.start_jobs(served.vm, dict(zip(jobs, configs)))
-        except Exception as error:
-            log(f"run {run['id']}: {', '.join(jobs)}: {error}")
-            served.jobs.difference_update(jobs)
-            served.failures += 1
-            if served.jobs and served.failures < TRIES:  # Others run in this VM: try these again.
-                self.github.forget(run["id"], jobs)
+        if served.failures < TRIES:
+            served.jobs.update(jobs)
+            try:
+                with ThreadPoolExecutor(len(jobs)) as pool:
+                    configs = list(pool.map(lambda job: self.github.runner(run, job), jobs))
+                self.lima.start_jobs(served.vm, dict(zip(jobs, configs)))
                 return
-            self.release(run["id"])
-            if self.tries[run["id"], served.attempt] >= TRIES:
-                log(f"run {run['id']}: given up. Cancel it and run it again")
+            except Exception as error:
+                log(f"run {run['id']}: {', '.join(jobs)}: {error}")
+                served.jobs.difference_update(jobs)
+                served.failures += 1
+                if served.jobs:  # Others got a runner in this VM: try these again.
+                    self.github.forget(run["id"], jobs)
+                    if served.failures < TRIES:
+                        return
+        # Another VM may do better, but this one stays until the jobs it runs have ended.
+        ours = {label(run, job) for job in served.jobs}
+        if any(job["status"] != "completed" and ours.intersection(job["labels"]) for job in listed):
+            return
+        self.release(run["id"])
+        if self.tries[run["id"], served.attempt] >= TRIES:
+            self.move(run["id"], served.attempt, f"no runner in {TRIES} VMs")
+
+    def runs(self):
+        """GitHub's newest runs, and those that are ours but no longer among them."""
+        runs = {run["id"]: run for run in self.github.runs()}
+        for run_id in (self.waited | self.busy.keys()) - runs.keys():
+            runs[run_id] = self.github.run(run_id)
+        return runs
+
+    def queue(self, runs):
+        """The runs that wait for a VM, the longest wait first. GitHub lists the newest first."""
+        active = [
+            run for run_id, run in runs.items()
+            if run["status"] != "completed" and run_id not in self.busy and run_id not in self.moving
+            and trusted(run, self.github.repo, self.login)
+        ]
+        with ThreadPoolExecutor(8) as pool:
+            listed = list(pool.map(self.github.jobs, active))
+        queue = [run for run, jobs in zip(active, listed) if waiting(run, jobs)]
+        return sorted(queue, key=lambda run: (run["run_started_at"], run["id"]))
+
+    def waits(self, now, queued):
+        """How long each of `queued` runs is likely to wait for a VM, and then the next new run."""
+        usual = median(self.took)
+        boot = 0 if self.spare or self.empty is None else now - self.empty
+        # What takes longer than usual, a run or a boot, is expected to take as long again.
+        free = [max(boot, abs(usual - (now - served.since))) for served in self.busy.values()]
+        free += [boot] * (MAX_RUNS - len(free))
+        heapq.heapify(free)
+        waits = []
+        for _ in range(queued + 1):
+            waits.append(free[0])
+            heapq.heapreplace(free, free[0] + usual)
+        return waits
+
+    def open(self):
+        self.github.switch(self.login)
+        self.on = True
+
+    def pause(self, now):
+        """New runs use GitHub's machines. Raises if ci.yml may still send them here."""
+        if not self.on:
+            return
+        if self.github.switched() == self.login:
+            self.github.switch(PAUSED)
+            log("paused: new runs use GitHub's machines")
+        else:
+            self.hold()
+        self.on, self.paused = False, now
+
+    def resume(self):
+        if self.github.switched() == PAUSED:
+            self.open()
+            log("on again: there is room")
+        else:
+            self.hold()
+
+    def hold(self):
+        self.held = True
+        log(f"{VARIABLE} was changed elsewhere, so the pool stays off. Start `serve` again to turn it on")
+
+    def route(self, now, queue):
+        """Send runs where they end first: new ones by the variable, waiting ones by a move."""
+        waits = self.waits(now, len(queue))
+        if waits[-1] > GITHUB_SECONDS:
+            self.pause(now)
+        for run, wait in zip(queue, waits):
+            # One that comes back from a move still asking for a VM is served in its turn instead.
+            if wait > GITHUB_SECONDS and (run["id"], run["run_attempt"]) not in self.moved:
+                self.move(run["id"], run["run_attempt"], f"about {wait:.0f} s to wait for a VM")
+        room = self.spare and len(self.busy) < MAX_RUNS and not queue and not self.moving
+        if room and not self.on and not self.held and now - self.paused >= GITHUB_SECONDS:
+            self.resume()
+
+    def move(self, run_id, attempt, reason):
+        log(f"run {run_id}: {reason}. Moving it to GitHub's machines")
+        self.moving[run_id] = Moving(attempt)
+
+    def carry(self, now):
+        """The next step of each move. The run must end before GitHub takes the request to run it again."""
+        if self.moving:
+            self.pause(now)  # Or the new attempt would ask for a VM again.
+        for run_id, moving in list(self.moving.items()):
+            try:
+                if self.carried(run_id, moving, now):
+                    del self.moving[run_id]
+            except Exception as error:
+                log(f"run {run_id}: {error}")
+
+    def carried(self, run_id, moving, now):
+        run = self.github.run(run_id)
+        if run["run_attempt"] != moving.attempt:  # Someone ran it again.
+            return True
+        if run["status"] != "completed":
+            if moving.asked is None or now - moving.asked >= CANCEL_SECONDS:
+                # `ci` has `if: always()`, so after a plain cancel it waits for its runner for ever.
+                force, moving.asked = moving.asked is not None, now
+                self.github.cancel(run_id, force)
+            return False
+        if moving.asked is None or run["conclusion"] == "success":  # It ended by itself.
+            return True
+        if self.github.head(run["head_branch"]) != run["head_sha"]:
+            # Run again, it would cancel the newer commit's run: they share a concurrency group.
+            log(f"run {run_id}: cancelled. {run['head_branch']} has moved on or is gone")
+            return True
+        if (run_id, moving.attempt) in self.moved or moving.reruns >= TRIES:
+            log(f"run {run_id}: cancelled, but not moved. Run `gh run rerun {run_id}`")
+            return True
+        moving.reruns += 1
+        self.github.rerun(run_id)
+        self.moved.add((run_id, moving.attempt + 1))
+        self.paused = now
+        log(f"run {run_id}: runs again on GitHub's machines")
+        return True
 
     def step(self, now=0.0):
         if self.stale and self.spare:
             self.lima.delete(self.spare)
             self.spare, self.stale = None, False
-        runs = {run["id"]: run for run in self.github.runs()}
+        if self.spare:
+            self.empty = None
+        elif self.empty is None:
+            self.empty = now
+        runs = self.runs()
         for run_id, served in list(self.busy.items()):
-            run = runs.get(run_id) or self.github.run(run_id)
+            run = runs[run_id]
             if run["status"] == "completed" or run["run_attempt"] != served.attempt:
                 log(f"run {run_id}: {run['conclusion'] or 'run again'}")
+                if run["conclusion"] in ("success", "failure"):
+                    self.took.append(now - served.since)
                 self.release(run_id)
             elif now - served.since > RUN_SECONDS:
-                log(f"run {run_id}: no end after {RUN_SECONDS} s. Cancel it and run it again")
-                self.tries[run_id, served.attempt] = TRIES
                 self.release(run_id)
+                self.move(run_id, served.attempt, f"no end after {RUN_SECONDS} s")
             else:
                 self.supply(run)
-        for run_id, run in runs.items():
-            attempt = run_id, run["run_attempt"]
-            if run["status"] == "completed" or run_id in self.busy or self.tries.get(attempt, 0) >= TRIES:
-                continue
-            if len(self.busy) >= MAX_RUNS or not self.spare:
-                break
-            if not trusted(run, self.github.repo, self.login) or not waiting(run, self.github.jobs(run)):
-                continue
+        queue = self.queue(runs)
+        self.waited = {run["id"] for run in queue}
+        while queue and self.spare and len(self.busy) < MAX_RUNS:
+            run = queue.pop(0)
+            attempt = run["id"], run["run_attempt"]
             self.tries[attempt] = self.tries.get(attempt, 0) + 1
-            self.busy[run_id] = Served(run["run_attempt"], self.spare, now)
-            log(f"run {run_id} ({run['head_branch']}): {self.spare}")
+            self.busy[run["id"]] = Served(run["run_attempt"], self.spare, now)
+            log(f"run {run['id']} ({run['head_branch']}): {self.spare}")
             self.spare = None
             self.supply(run)
-        self.refresh(now)
         self.refill()
+        self.route(now, queue)
+        self.carry(now)
+        self.refresh(now)
+
+    def close(self, clock=time.monotonic, sleep=time.sleep):
+        """`serve` ends: move every run that has a VM or waits for one, or say what is left."""
+        for run_id, served in list(self.busy.items()):
+            self.release(run_id)
+            self.move(run_id, served.attempt, "cut off")
+        start = clock()
+        while True:
+            now, looked = clock(), False
+            try:
+                for run in self.queue(self.runs()):
+                    self.move(run["id"], run["run_attempt"], "no VM any more")
+                looked = True
+                self.carry(now)
+            except Exception as error:
+                log(f"{error}")
+            if looked and not self.moving and now - max(start, self.paused) >= SETTLE_SECONDS:
+                return
+            if now - start >= CLOSE_SECONDS:
+                break
+            sleep(POLL_SECONDS)
+        for run_id in self.moving:
+            log(f"run {run_id} is not moved. Run `gh run cancel --force {run_id}`, then `gh run rerun {run_id}`")
+        if not looked:
+            log("GitHub didn't answer, so more runs may wait for a VM: see docs/ci.md")
 
 
 def serve(github, lima, login):
@@ -379,7 +591,7 @@ def serve(github, lima, login):
         while not pool.spare and not stop.wait(0.5):
             pool.refill()
         if not stop.is_set():
-            github.switch(login)
+            pool.open()
             log(f"on: pull requests by {login} run here. Ctrl-C turns it off")
         last = time.time()
         while not stop.wait(POLL_SECONDS):
@@ -393,13 +605,12 @@ def serve(github, lima, login):
     finally:
         try:
             github.switch(None)
+            pool.on = False
             log("off: new runs use GitHub's machines")
         except Exception as error:
             log(f"NOT off: {error}. Run `scripts/ci/vm.py off`")
         try:
-            for run_id in list(pool.busy):
-                log(f"run {run_id} was cut off: cancel it, then run it again")
-                pool.release(run_id)
+            pool.close()
             while pool.booting or pool.building:
                 time.sleep(0.5)
         finally:

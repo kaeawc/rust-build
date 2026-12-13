@@ -30,28 +30,67 @@ def a_run(number=1, **changes):
         "event": "pull_request", "path": vm.WORKFLOW,
         "repository": {"full_name": REPO}, "head_repository": {"full_name": REPO},
         "actor": {"login": ME}, "triggering_actor": {"login": ME},
+        "head_sha": "c" * 40, "run_started_at": f"2026-12-13T00:{number:02}:00Z",
     }
     return run | changes
 
 
 class FakeGitHub:
+    """Lists and cancels runs the way GitHub does, as far as vm.py depends on it."""
+
     repo = REPO
+    page = 50
 
     def __init__(self):
-        self.all, self.hosted, self.made, self.forgotten, self.head = [], set(), [], [], "a" * 40
+        self.all, self.hosted, self.made, self.forgotten, self.main_at = [], set(), [], [], "a" * 40
         self.broken, self.waits = False, ["fmt", "lint", "test"]
+        self.running = []  # Jobs that a runner of ours has started.
+        self.heads, self.cancels, self.reruns = {"topic": "c" * 40}, [], []
+        self.variable, self.switches = None, []
+        self.sticky = False  # Does a run that runs again ask for the pool again?
 
     def runs(self):
-        return copy.deepcopy(self.all)
+        newest_first = sorted(self.all, key=lambda run: run["id"], reverse=True)
+        return copy.deepcopy(newest_first[:self.page])
 
     def run(self, run_id):
+        return copy.deepcopy(self.find(run_id))
+
+    def find(self, run_id):
         return next(run for run in self.all if run["id"] == run_id)
 
     def jobs(self, run):
         return [
-            {"status": "queued", "labels": ["ubuntu-latest"] if run["id"] in self.hosted else [vm.label(run, job)]}
-            for job in self.waits
+            {"status": status, "labels": ["ubuntu-latest"] if run["id"] in self.hosted else [vm.label(run, job)]}
+            for status, jobs in (("queued", self.waits), ("in_progress", self.running)) for job in jobs
         ]
+
+    def cancel(self, run_id, force):
+        self.cancels.append((run_id, force))
+        if force:  # Without it `ci`, which has `if: always()`, still waits for its runner.
+            self.end(run_id, "cancelled")
+
+    def end(self, run_id, conclusion):
+        self.find(run_id).update(status="completed", conclusion=conclusion)
+
+    def rerun(self, run_id):
+        run = self.find(run_id)
+        if run["status"] != "completed":
+            raise RuntimeError("This workflow is already running")
+        self.reruns.append((run_id, self.variable))
+        run.update(status="queued", conclusion=None, run_attempt=run["run_attempt"] + 1)
+        if self.variable != ME and not self.sticky:
+            self.hosted.add(run_id)
+
+    def head(self, branch):
+        return self.heads.get(branch)
+
+    def switch(self, value):
+        self.variable = value
+        self.switches.append(value)
+
+    def switched(self):
+        return self.variable
 
     def runner(self, run, job):
         if self.broken and job == "test":
@@ -63,7 +102,7 @@ class FakeGitHub:
         self.forgotten.append(run_id if jobs == vm.JOBS else (run_id, jobs))
 
     def main(self):
-        return self.head
+        return self.main_at
 
 
 class FakeLima:
@@ -109,7 +148,12 @@ class Serve(unittest.TestCase):
     def setUp(self):
         self.github, self.lima = FakeGitHub(), FakeLima()
         self.pool = vm.Pool(self.github, self.lima, ME, lambda work: work())
+        self.pool.open()
         self.pool.step()
+
+    def steps(self, start, seconds):
+        for now in range(start, start + seconds + 1, vm.POLL_SECONDS):
+            self.pool.step(now)
 
     def test_a_run_gets_its_own_vm_and_the_vm_goes_with_it(self):
         self.github.all = [a_run()]
@@ -176,6 +220,46 @@ class Serve(unittest.TestCase):
         self.pool.step()
         self.assertEqual(list(self.lima.started["vm1"]), ["lint", "test"])
 
+    def test_many_failures_spare_the_jobs_that_still_run(self):
+        self.github.all, self.github.waits = [a_run()], ["lint"]
+        self.pool.step()
+        self.github.waits, self.github.running, self.github.broken = ["test"], ["lint"], True
+        for _ in range(vm.TRIES + 2):
+            self.pool.step()
+        self.assertIn("vm1", self.lima.alive)
+        self.assertEqual(self.github.forgotten, [(1, ["test"])] * vm.TRIES)
+        # `lint` has ended: now `test` gets another VM.
+        self.github.running, self.github.broken = [], False
+        self.pool.step()
+        self.assertNotIn("vm1", self.lima.alive)
+        self.assertEqual(list(self.lima.started["vm2"]), ["test"])
+
+    def test_the_run_that_waited_longest_goes_first(self):
+        self.github.all = [a_run(number) for number in (1, 2, 3)]
+        self.assertEqual([run["id"] for run in self.github.runs()], [3, 2, 1])
+        self.pool.step()
+        self.pool.step()
+        self.assertEqual((vm.MAX_RUNS, list(self.pool.busy)), (2, [1, 2]))
+        self.github.end(1, "success")
+        self.pool.step()
+        self.assertEqual(list(self.pool.busy), [2, 3])
+
+    def test_a_run_started_again_waits_from_then(self):
+        self.github.all = [a_run(1, run_attempt=2, run_started_at="2026-12-13T01:00:00Z"), a_run(2)]
+        self.pool.step()
+        self.assertEqual(list(self.pool.busy), [2])
+
+    def test_a_waiting_run_that_github_no_longer_lists_is_served(self):
+        self.github.page = 3
+        self.github.all = [a_run(number) for number in (1, 2, 3)]
+        self.pool.step()
+        self.pool.step()
+        self.github.all += [a_run(number) for number in (4, 5, 6)]
+        self.github.hosted = {4, 5, 6}
+        self.github.end(1, "success")
+        self.pool.step()
+        self.assertEqual(list(self.pool.busy), [2, 3])
+
     def test_a_run_that_never_works_is_given_up(self):
         self.github.all, self.github.broken = [a_run()], True
         for _ in range(vm.TRIES + 2):
@@ -194,13 +278,144 @@ class Serve(unittest.TestCase):
         self.assertEqual((self.pool.busy, self.lima.alive), ({}, {"vm2"}))
 
     def test_the_base_follows_main_and_the_spare_follows_the_base(self):
-        self.github.head = "b" * 40
+        self.github.main_at = "b" * 40
         self.pool.step(now=vm.REFRESH_SECONDS - 1)
         self.assertEqual(self.lima.at, "a" * 12)
         self.pool.step(now=vm.REFRESH_SECONDS)
         self.assertEqual(self.lima.at, "b" * 12)
         self.pool.step(now=vm.REFRESH_SECONDS + 1)
         self.assertEqual(self.lima.alive, {"vm2"})
+
+
+    def test_a_short_queue_keeps_the_pool_on(self):
+        self.github.all = [a_run(number) for number in (1, 2, 3)]
+        self.steps(0, 20)
+        self.assertEqual((self.github.switches, self.github.cancels), ([ME], []))
+
+    def test_a_queue_that_is_long_only_for_the_next_run_moves_none(self):
+        self.github.all = [a_run(number) for number in (1, 2, 3, 4)]
+        self.steps(0, 20)
+        self.assertEqual((self.github.switches, self.github.cancels), ([ME, vm.PAUSED], []))
+
+    def test_a_long_queue_sends_new_runs_and_the_last_ones_to_github(self):
+        self.github.all = [a_run(number) for number in range(1, 7)]
+        self.steps(0, 20)
+        self.assertEqual(self.github.switches, [ME, vm.PAUSED])
+        self.assertEqual(list(self.pool.busy), [1, 2])
+        # 3 waits for one run to end. 4 does too, for the other one. 5 and 6 would wait for two.
+        self.assertEqual(self.github.reruns, [(5, vm.PAUSED), (6, vm.PAUSED)])
+        self.assertEqual(self.github.cancels, [(5, False), (6, False), (5, True), (6, True)])
+        self.assertEqual(self.pool.moving, {})
+        # While anything waits here, it stays paused.
+        self.github.end(1, "success")
+        self.steps(22, 4)
+        self.assertEqual((list(self.pool.busy), self.github.variable), ([2, 3], vm.PAUSED))
+        for number in (2, 3):
+            self.github.end(number, "success")
+        self.steps(28, 10)
+        self.assertEqual((list(self.pool.busy), self.github.variable), ([4], vm.PAUSED))
+        self.steps(40, vm.GITHUB_SECONDS)
+        self.assertEqual(self.github.switches, [ME, vm.PAUSED, ME])
+
+    def test_runs_that_hang_do_not_hold_up_the_next_one(self):
+        self.github.all = [a_run(number) for number in (1, 2, 3)]
+        self.steps(0, 2 * vm.GITHUB_SECONDS)
+        self.assertEqual(self.github.reruns, [])
+        self.steps(2 * vm.GITHUB_SECONDS + 2, 20)
+        self.assertEqual(self.github.reruns, [(3, vm.PAUSED)])
+
+    def test_no_run_waits_for_a_vm_that_does_not_boot(self):
+        def boot():
+            raise RuntimeError("no boot")
+
+        self.lima.boot = boot
+        self.github.all = [a_run(1), a_run(2)]
+        self.steps(0, vm.GITHUB_SECONDS + 20)
+        self.assertEqual((list(self.pool.busy), self.github.reruns), ([1], [(2, vm.PAUSED)]))
+
+    def test_the_measured_time_decides(self):
+        # Runs that take 10 s here: a queue of four is still faster than GitHub's machines.
+        self.pool.took.extend([10] * 5)
+        self.github.all = [a_run(number) for number in range(1, 7)]
+        self.steps(0, 4)
+        self.assertEqual((self.github.switches, self.github.cancels), ([ME], []))
+
+    def test_off_from_elsewhere_is_final(self):
+        self.github.variable = None
+        self.github.all = [a_run(number) for number in range(1, 7)]
+        self.steps(0, 20)
+        for number in range(1, 7):
+            self.github.end(number, "success")
+        self.steps(22, 3 * vm.GITHUB_SECONDS)
+        self.assertEqual((self.github.variable, self.github.switches), (None, [ME]))
+
+    def test_off_while_paused_is_final(self):
+        self.github.all = [a_run(number) for number in range(1, 7)]
+        self.steps(0, 20)
+        self.github.variable = None
+        for number in range(1, 7):
+            self.github.end(number, "success")
+        self.steps(22, 3 * vm.GITHUB_SECONDS)
+        self.assertEqual((self.github.variable, self.github.switches), (None, [ME, vm.PAUSED]))
+
+    def test_a_run_given_up_is_moved_once(self):
+        self.github.all, self.github.broken, self.github.sticky = [a_run()], True, True
+        self.steps(0, 60)
+        self.assertEqual(self.github.reruns, [(1, vm.PAUSED)])
+        # It came back asking for the pool and failed again: cancelled, not left waiting.
+        self.assertEqual(self.github.find(1)["conclusion"], "cancelled")
+
+    def test_a_moved_run_that_asks_for_the_pool_again_is_served(self):
+        self.github.all, self.github.sticky = [a_run(number) for number in range(1, 6)], True
+        self.steps(0, 20)
+        self.assertEqual(self.github.reruns, [(5, vm.PAUSED)])
+        for number in (1, 2, 3, 4):
+            self.github.end(number, "success")
+        self.steps(22, 4)
+        self.assertEqual((list(self.pool.busy), self.github.reruns), ([5], [(5, vm.PAUSED)]))
+
+    def test_an_older_commits_run_is_not_run_again(self):
+        # It would cancel the newer commit's run.
+        self.github.all = [a_run(number) for number in range(1, 6)]
+        self.pool.step(0)
+        self.pool.step(2)
+        self.github.heads["topic"] = "d" * 40
+        self.steps(4, 20)
+        self.assertEqual((self.github.find(5)["status"], self.github.reruns), ("completed", []))
+
+    def test_a_run_that_ended_by_itself_is_not_run_again(self):
+        self.github.all = [a_run()]
+        self.pool.move(1, 1, "a test")
+        self.github.end(1, "failure")
+        self.pool.step()
+        self.assertEqual((self.pool.moving, self.github.cancels, self.github.reruns), ({}, [], []))
+
+    def test_the_end_of_serve_strands_no_run(self):
+        self.github.all = [a_run(number) for number in (1, 2, 3)] + [a_run(4, actor={"login": "someone"})]
+        self.steps(0, 4)
+        self.github.switch(None)
+        self.pool.on = False
+        self.close()
+        self.assertEqual(sorted(self.github.reruns), [(1, None), (2, None), (3, None)])
+        self.assertEqual((self.pool.busy, self.pool.moving), ({}, {}))
+        self.assertEqual(self.github.find(4)["run_attempt"], 1)
+        self.assertLess(self.now, vm.CLOSE_SECONDS)
+
+    def test_the_end_of_serve_does_not_wait_for_ever(self):
+        self.github.all = [a_run()]
+        self.pool.step()
+        self.github.cancel = lambda run_id, force: None
+        self.close()
+        self.assertEqual((list(self.pool.moving), self.github.reruns), ([1], []))
+        self.assertLessEqual(self.now, 4 + vm.CLOSE_SECONDS + vm.POLL_SECONDS)
+
+    def close(self):
+        self.now = 4
+
+        def sleep(seconds):
+            self.now += seconds
+
+        self.pool.close(lambda: self.now, sleep)
 
 
 class Machines(unittest.TestCase):
@@ -244,6 +459,8 @@ class Workflow(unittest.TestCase):
         )
         self.assertEqual(text.count(guard), len(vm.JOBS))
         self.assertEqual(text.count("LINUX_VM_POOL"), 4 * len(vm.JOBS))
+        # ci.yml must never take the paused value for someone's login.
+        self.assertIsNone(re.fullmatch(r"[A-Za-z0-9-]+", vm.PAUSED))
 
 
 unittest.main(argv=["vm.py"], verbosity=0)
