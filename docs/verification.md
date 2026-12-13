@@ -54,7 +54,7 @@ scripts/verify.sh tla                # TLC on each <Spec>.cfg (needs java; fetch
 scripts/verify.sh tla-all            # every config, liveness included
 scripts/verify.sh loom               # each crate's loom_tests, under --cfg loom
 scripts/verify.sh kani [crate...]    # Kani harnesses (default: every crate with one)
-git diff --name-only origin/main... | scripts/ci/changes.sh --stdin   # which of them it touches (a PR runs no Kani)
+git diff --name-only --no-renames origin/main... | scripts/ci/changes.sh --stdin   # which of them it touches (a PR runs no Kani)
 ```
 
 There is no pre-push hook in this repository yet; run the line for what you changed.

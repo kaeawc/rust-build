@@ -81,5 +81,16 @@ commit other
 event push "rust=true kani=" "the last commit touched no Kani crate"
 event repository_dispatch "rust=true kani=proved" "a dispatch runs every harness"
 event workflow_dispatch "rust=true kani=proved" "a dispatch runs every harness"
+# A rename counts at its old path too: git would otherwise report only where the file went.
+mkdir -p "$repo/docs"
+echo '#[cfg(kani)] mod more {}' >"$repo/crates/proved/src/more.rs"
+commit "a second file with harnesses"
+git -C "$repo" mv crates/proved/src/lib.rs docs/moved.md
+commit "code moved to docs"
+event pull_request "rust=true kani=" "code moved to docs/"
+event push "rust=true kani=proved" "code moved out of a Kani crate"
+git -C "$repo" mv docs/moved.md docs/again.md
+commit "docs moved"
+event pull_request "rust=false kani=" "a document moved within docs/"
 [[ $fail == 0 ]] && echo "changes.sh: ok"
 exit $fail

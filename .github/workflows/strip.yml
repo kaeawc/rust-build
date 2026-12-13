@@ -59,7 +59,8 @@ jobs:
         run: |
           set -euo pipefail
           full=true
-          if [[ "$EVENT" == pull_request ]] && ! git diff --name-only HEAD^1 HEAD | grep -q '^scripts/template/strip'; then
+          if [[ "$EVENT" == pull_request ]]; then changed=$(git diff --name-only --no-renames HEAD^1 HEAD); fi
+          if [[ "$EVENT" == pull_request ]] && ! grep -q '^scripts/template/strip' <<<"$changed"; then
             full=false
           fi
           echo "full=$full" | tee -a "$GITHUB_OUTPUT"
