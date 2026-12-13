@@ -26,8 +26,10 @@ bin=$(scripts/ci/pinned-binary.sh kaeawc/lock-rules) || {
 failed=0
 # Every check runs, so one run reports everything.
 "$bin" stale --lock desktop/Cargo.lock --with Cargo.lock || failed=1 # strip:desktop
-# A repository's first commit has nothing to compare with.
-if [[ $# -gt 0 ]] || git cat-file -p HEAD | sed '/^$/q' | grep '^parent ' >/dev/null; then
+# A repository's first commit has nothing to compare with. Read HEAD first: in a pipeline, git failing
+# would look like a first commit.
+head=$(git cat-file -p HEAD)
+if [[ $# -gt 0 || "${head%%$'\n\n'*}" == *$'\nparent '* ]]; then
   "$bin" --base "${1:-HEAD^1}" --warn duplicate --warn source || failed=1
 fi
 exit "$failed"

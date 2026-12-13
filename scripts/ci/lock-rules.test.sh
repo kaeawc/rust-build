@@ -48,6 +48,12 @@ out=$(check) || fail "the first commit: $out"
 commit second
 out=$(check) || fail "both checks pass: $out"
 grep -qx 'ran --base HEAD^1 --warn duplicate --warn source' <<<"$out" || fail "the change wasn't checked: $out"
+# A long commit message, and git failing, must not read as a first commit.
+printf 'long\n\n%s\n' "$(printf 'x%.0s' {1..200000})" >"$tmp/message"
+git -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false commit -q --allow-empty -F "$tmp/message"
+out=$(check) || fail "a long commit message: $out"
+grep -q -- '--base HEAD^1' <<<"$out" || fail "a long commit message skipped the check: $out"
+! out=$(GIT_DIR=/nonexistent check) || fail "git failing must fail: $out"
 out=$(check origin/main) || fail "an explicit base: $out"
 grep -q -- '--base origin/main' <<<"$out" || fail "the base was ignored: $out"
 ! out=$(FAKE_FAIL=change check) || fail "a failed change check must fail: $out"
