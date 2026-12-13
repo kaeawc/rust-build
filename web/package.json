@@ -37,7 +37,7 @@
     "@axe-core/playwright": "4.14.1",
     "@eslint/js": "10",
     "@happy-dom/global-registrator": "21.0.4",
-    "@playwright/test": "1.65.2",
+    "@playwright/test": "1.66.0",
     "@stylistic/eslint-plugin": "6.1.0",
     "@tailwindcss/vite": "4.3.5",
     "@tanstack/router-plugin": "1.170.1",
