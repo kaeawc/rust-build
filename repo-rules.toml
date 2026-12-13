@@ -147,3 +147,12 @@ why = "line coverage only goes up: raise the floor, never lower it"
 file = "Makefile"
 pattern = '^COVERAGE_FLOOR := (\d+)'
 may = "rise"
+
+# strip:desktop begin
+# Every step of the nightly's build job runs in desktop/. A wrong path shows up only at night.
+[[forbid]]
+id = "desktop-script-path"
+why = "the job runs in desktop/: call the script as ../scripts/..."
+files = [".github/workflows/desktop.yml"]
+pattern = '^\s*(- )?run: (bash )?scripts/'
+# strip:desktop end

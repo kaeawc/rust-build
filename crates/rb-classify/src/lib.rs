@@ -7,11 +7,13 @@
 //!   cache key hashes (#105).
 //! - [`reads`]: files code reads from the checkout, and the audit that fails when a change to one
 //!   could skip the job that runs its reader.
+//! - [`trace`]: the files tests really read, from an strace log of a run, checked against those.
 
 pub mod event;
 pub mod git;
 pub mod reads;
 pub mod rules;
+pub mod trace;
 
 use rules::{Formal, formal, not_rust};
 use std::path::Path;
@@ -40,12 +42,14 @@ pub fn inputs(root: &Path, tracked: &[String]) -> Vec<(String, String)> {
     out
 }
 
-/// Every read in the checkout at `root` (scanned and declared) and the audit's findings.
+/// Every read in the checkout at `root` (scanned and declared) and the audit's findings. Only
+/// sources a change to which runs the Rust jobs are scanned: the audit is about the code those
+/// jobs run, and code built elsewhere (a skill's template, say) is not, nor would its change rerun this.
 #[expect(clippy::case_sensitive_file_extension_comparisons, reason = "a Rust source is `*.rs`, as cargo names them")]
 pub fn audit_checkout(root: &Path) -> Result<(Vec<reads::Read>, Vec<reads::Finding>), String> {
     let tracked = git::tracked(root)?;
     let mut all = Vec::new();
-    for source in tracked.iter().filter(|p| p.ends_with(".rs")) {
+    for source in tracked.iter().filter(|p| p.ends_with(".rs") && !not_rust(p)) {
         let Ok(bytes) = std::fs::read(root.join(source)) else { continue };
         all.extend(reads::scan(source, reads::crate_of(source, &tracked), &String::from_utf8_lossy(&bytes)));
     }

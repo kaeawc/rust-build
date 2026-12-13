@@ -20,13 +20,14 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 
 # A path that can't affect the Rust jobs (lint, test, coverage, build). Everything else can: when
-# unsure, a path is Rust. Tests read README.md, CONTRIBUTING.md, docs/benchmarks.md and the web
-# workflows' BUN_VERSION (`rb-classify audit` lists what tests read; crates/rb-classify/src/rules.rs
-# has the same rules).
+# unsure, a path is Rust. Tests read README.md, CONTRIBUTING.md, docs/benchmarks.md, every
+# Cargo.toml (e2e's license test) and the web workflows' BUN_VERSION (`rb-classify audit` lists
+# what tests read; crates/rb-classify/src/rules.rs has the same rules).
 # The web UI has its own workflow and web/dist isn't committed. # strip:web
 not_rust() {
   case "$1" in
     docs/benchmarks.md | README.md | AGENTS.md | CONTRIBUTING.md) return 1 ;;
+    Cargo.toml | */Cargo.toml) return 1 ;;
     docs/* | .claude/* | .github/ISSUE_TEMPLATE/* | changelog.d/*) return 0 ;;
     web/*) return 0 ;; # strip:web
     .github/workflows/desktop.yml) return 0 ;; # strip:desktop

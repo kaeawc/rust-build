@@ -63,10 +63,11 @@ const NOT_RUST: &[Pat] = &[
     Pat::Exact(".editorconfig"),
 ];
 
-/// Whether a change to `path` can skip the Rust jobs. When unsure, a path is Rust.
+/// Whether a change to `path` can skip the Rust jobs. When unsure, a path is Rust. Every
+/// Cargo.toml is: e2e's license test reads them all, a separate workspace's too.
 #[expect(clippy::case_sensitive_file_extension_comparisons, reason = "changes.sh matches `*.md` case-sensitively; the port must agree")]
 pub fn not_rust(path: &str) -> bool {
-    if ALWAYS_RUST.contains(&path) {
+    if ALWAYS_RUST.contains(&path) || path == "Cargo.toml" || path.ends_with("/Cargo.toml") {
         return false;
     }
     if NOT_RUST.iter().any(|p| p.matches(path)) {
@@ -243,7 +244,9 @@ mod tests {
         check("rust=true", &[".github/workflows/web.yml"]); // strip:web
         check("rust=true", &[".github/workflows/audit.yml"]);
         check("rust=false", &[".github/ISSUE_TEMPLATE/bug.yml", ".github/pull_request_template.md"]);
-        check("rust=false", &["fuzz/fuzz_targets/token_verify.rs", "fuzz/Cargo.toml", ".github/workflows/fuzz.yml"]); // strip:fuzz
+        check("rust=false", &["fuzz/fuzz_targets/token_verify.rs", ".github/workflows/fuzz.yml"]); // strip:fuzz
+        check("rust=true", &["fuzz/Cargo.toml"]); // strip:fuzz
+        check("rust=true", &[".claude/skills/new-tool/files/Cargo.toml"]);
         check("rust=false", &[".github/workflows/hosts.yml", ".github/workflows/strip.yml", "changelog.d/x.fixed.md"]);
         check("rust=false", &["_typos.toml", ".shellcheckrc"]);
         check("rust=false", &[".bazelrc", "bazel/crate.bzl", "buildbuddy.yaml", "docs/bazel.md"]); // strip:bazel
