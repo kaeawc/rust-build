@@ -188,9 +188,9 @@ jobs:
         env:
           RUSTDOCFLAGS: -D warnings
       # Saved from main's pushes only, after the build passed (docs/ci.md "Caches").
-      - if: steps.changes.outputs.rust == 'true' && runner.environment == 'github-hosted' && github.event_name == 'push'
+      - if: steps.changes.outputs.rust == 'true' && runner.environment == 'github-hosted'
         run: scripts/ci/workspace-cache.sh pack "$HOME/.cache/rb-workspace"
-      - if: steps.changes.outputs.rust == 'true' && runner.environment == 'github-hosted' && github.event_name == 'push'
+      - if: steps.changes.outputs.rust == 'true' && runner.environment == 'github-hosted'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/rb-workspace
@@ -417,9 +417,9 @@ jobs:
           PBT_SEED: "20261212"
           PBT_FAILURE_DIR: none
       # Saved from main's pushes only, after the build passed (docs/ci.md "Caches").
-      - if: steps.changes.outputs.rust == 'true' && runner.environment == 'github-hosted' && github.event_name == 'push'
+      - if: steps.changes.outputs.rust == 'true' && runner.environment == 'github-hosted'
         run: scripts/ci/workspace-cache.sh pack "$HOME/.cache/rb-workspace"
-      - if: steps.changes.outputs.rust == 'true' && runner.environment == 'github-hosted' && github.event_name == 'push'
+      - if: steps.changes.outputs.rust == 'true' && runner.environment == 'github-hosted'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/rb-workspace
