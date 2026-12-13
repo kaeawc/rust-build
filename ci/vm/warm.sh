@@ -18,7 +18,7 @@ checkout() {
   git -C "$dir" checkout -q --detach "$commit"
 }
 
-jobs=(fmt scripts lint deny semver test ci)
+jobs=(static lint semver test ci)
 for job in "${jobs[@]}"; do
   if [[ ! -d "$HOME/$job" ]]; then
     mkdir "$HOME/$job"
@@ -33,7 +33,7 @@ for job in "${jobs[@]}"; do
 done
 at() { cd "$HOME/$1/_work/$name/$name"; }
 
-at scripts
+at static
 scripts/cloud-env-setup.sh --strict --no-warm
 scripts/ci/vm-tools.sh --stamp
 
@@ -48,5 +48,5 @@ RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --no-deps --all-featur
 at test
 cargo nextest run --locked --cargo-profile ci --profile ci --no-run
 
-at deny
+at static
 cargo deny --locked check

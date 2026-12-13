@@ -42,7 +42,12 @@ for c in "${checks[@]}"; do
     zizmor) run zizmor zizmor zizmor --offline --quiet --min-severity medium .github/workflows ;;
     # Offline: files and #anchors only, so a flaky site can't fail a PR.
     links) run links python3 python3 -I scripts/ci/links.py ;;
-    scripts) run scripts bash bash -c 'for t in scripts/*.test.sh scripts/*/*.test.sh; do "$t" || exit 1; done' ;;
+    # All at once: each works in a temporary directory of its own.
+    scripts)
+      tests=()
+      for t in scripts/*.test.sh scripts/*/*.test.sh; do tests+=("${t#scripts/}" "$t"); done
+      run scripts bash env -u GITHUB_ACTIONS scripts/ci/together.sh "${tests[@]}"
+      ;;
     *)
       echo "unknown check: $c" >&2
       exit 2
