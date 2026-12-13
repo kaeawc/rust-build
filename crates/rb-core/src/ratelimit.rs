@@ -128,6 +128,7 @@ mod tests {
         assert_eq!(b.wait_time(4), Duration::MAX);
         assert!(b.allow_n(3));
         assert_eq!(b.wait_time(1), Duration::from_millis(100));
+        assert_eq!(b.wait_time(3), Duration::from_millis(300), "exactly the burst does come back");
     }
 
     /// Model test (tear-pbt): any sequence of takes and clock jumps, at any rate and burst,

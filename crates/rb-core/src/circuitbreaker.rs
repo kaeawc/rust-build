@@ -230,6 +230,19 @@ mod tests {
         assert_eq!(b.state(), State::Closed);
     }
 
+    #[test]
+    fn only_one_probe_is_admitted_at_a_time() {
+        let clock = Fake::default();
+        let b = Breaker::new(1, Duration::from_secs(10), Arc::new(clock.clone()));
+        let _ = fail(&b);
+        clock.advance(Duration::from_secs(10));
+        let mut probe = std::pin::pin!(b.call(std::future::pending::<Result<(), &str>>, |_| true));
+        let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+        assert!(probe.as_mut().poll(&mut cx).is_pending(), "the probe is admitted");
+        assert_eq!(succeed(&b), Err(Error::Open), "a second call waits for the probe's result");
+        assert_eq!(b.state(), State::HalfOpen);
+    }
+
     /// Model test (tear-pbt): any sequence of successes, counted and uncounted failures, calls
     /// cancelled mid-flight and clock jumps, under a fake clock. A call is rejected exactly when
     /// the breaker last reported opening less than `cooldown` ago; otherwise it is admitted.
