@@ -12,15 +12,17 @@ together (coalesced), so every merge is checked within at most two runs. That's 
 argument below relies on.
 The baseline rows (C1–C9) were measured before #97 merged.
 
-> **Updated the same day:** timing one test or one crate, instead of the whole suite, shows that a
-> one-second check of changed code is possible ([U6](../benchmarks.md#one-target-at-a-time)).
+> **Updated the same day:** this note timed the whole suite. Checking only the changed crate (format,
+> clippy and its unit tests) takes 0.30–0.46 s on a machine that already has the build
+> ([U6](../benchmarks.md#one-target-at-a-time)). That leaves out the crates that depend on it, and the
+> checkout and cache restore a fresh machine needs first.
 
 ## The short answer
 
 - **A GitHub-hosted job can't answer in one second.** The fastest job in a week of runs finished
   5 s after its run was created, and the median job waited 2 s just to start
   ([C3](../benchmarks.md#ci-wall-time)). So a one-second check is not an Actions job.
-- **No executor here can check changed code in one second, even on a warm machine.** On an
+- **No executor here can run the whole suite on changed code in one second, even on a warm machine.** On an
   always-warm machine, a one-line edit takes 3.9–4.6 s to reach a verdict
   ([L13](../benchmarks.md#ci-work-locally)). Running the tests alone takes 2.15 s
   ([L4](../benchmarks.md#ci-work-locally)), and the slowest single test takes 1.18 s

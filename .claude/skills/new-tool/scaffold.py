@@ -61,7 +61,7 @@ def values(dest, owner_repo, about):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--repo", required=True, help="owner/name; the binary is called name")
-    ap.add_argument("--about", required=True, help="one sentence: the question the tool answers")
+    ap.add_argument("--about", required=True, help="one sentence: the question the tool answers; plain words, no identifiers")
     ap.add_argument("--from", dest="source", default=TEMPLATE, help="template repository (default: GitHub)")
     ap.add_argument("dest", type=Path)
     a = ap.parse_args()
