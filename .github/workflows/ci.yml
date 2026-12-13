@@ -78,14 +78,6 @@ jobs:
           tool: ${{ steps.tools.outputs.list }}
       - if: runner.environment == 'github-hosted'
         run: scripts/ci/actionlint.sh
-      # `semver` has something to check, and gets a runner, only once a crate has a release.
-      - name: Released crates
-        id: released
-        if: github.event_name == 'pull_request'
-        run: |
-          crates=$(bash scripts/release/publish.sh released)
-          echo "${crates:-none}"
-          echo "crates=$(paste -sd, - <<<"$crates")" >> "$GITHUB_OUTPUT"
       - name: Checks
         env:
           TLA: ${{ steps.changes.outputs.tla }}
@@ -116,6 +108,14 @@ jobs:
           # other slow configs run nightly (properties.yml).
           if [[ "$TLA" == true ]]; then checks+=(tla 'scripts/verify.sh --require tla'); fi
           scripts/ci/together.sh "${checks[@]}"
+      # `semver` has something to check, and gets a runner, only once a crate has a release.
+      - name: Released crates
+        id: released
+        if: github.event_name == 'pull_request'
+        run: |
+          crates=$(bash scripts/release/publish.sh released)
+          echo "${crates:-none}"
+          echo "crates=$(paste -sd, - <<<"$crates")" >> "$GITHUB_OUTPUT"
 
   # Clippy runs in check mode (metadata only, no codegen or linking) with its own cache.
   lint:
@@ -250,10 +250,10 @@ jobs:
           RUSTFLAGS: -D warnings
 
   # crates.io semver: a PR must not break the public API of a crate that is already published
-  # (scripts/release/publish.sh api; README "Releases → crates.io"). Starts
-  # only once a crate has a release, which `static` looks up: until then it would hold a runner to
-  # find nothing. An intended break: label the PR `breaking-change` and re-run this job (the label
-  # is read at run time, so a re-run sees it).
+  # (scripts/release/publish.sh api; README "Releases → crates.io"). An intended
+  # break: label the PR `breaking-change` and re-run this job (the label is read at run time, so a
+  # re-run sees it). It starts only once a crate has a release, which `static` looks up: until then
+  # it would hold a runner to find nothing.
   semver:
     needs: static
     if: github.event_name == 'pull_request' && needs.static.outputs.released != ''
