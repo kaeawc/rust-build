@@ -47,7 +47,7 @@ pattern = 'env!\("CARGO_MANIFEST_DIR"\)'
 # Today: scripts/check-unsafe.sh, which also checks the boundary crates' lints.
 [[forbid]]
 id = "unsafe"
-why = "move the unsafe into a boundary crate and list it in AGENTS.md (docs/unsafe-boundaries.md)"
+why = "move the unsafe into a boundary crate, listed in AGENTS.md and in this rule's allow (docs/unsafe-boundaries.md)"
 files = ["**/*.rs"]
 pattern = '\bunsafe\s*(\{|fn\b|impl\b|trait\b|extern\b)|#!?\[unsafe\('
 allow = [{ files = "crates/rb-boundary-example/**", why = "the listed boundary crate" }] # strip:boundary-example
