@@ -143,6 +143,46 @@ out="$(
 )" || fail "main with GIT_DIR set failed"
 [[ "$out" == "GIT_DIR=unset" ]] || fail "the hook's git environment reached the steps: $out"
 
+# --publish without --attest is a usage error.
+rc=0
+bash "$here/prepush.sh" --publish origin >/dev/null 2>&1 || rc=$?
+[[ "$rc" == 2 ]] || fail "--publish alone: want exit 2, got $rc"
+
+# --attest, with the steps and the signer stubbed, in a scratch repository: the plan runs in a clean
+# worktree of HEAD (an untracked file in the checkout isn't there), the steps that ran are signed,
+# and the attestation lands in refs/attest/<sha>.
+TIMINGS=$'12 fmt\n40 clippy\n'
+[[ "$(ran_steps)" == "fmt,clippy" ]] || fail "ran_steps: $(ran_steps)"
+TIMINGS=""
+[[ -z "$(ran_steps)" ]] || fail "ran_steps of nothing: $(ran_steps)"
+attest_repo="$(mktemp -d "${TMPDIR:-/tmp}/rb-test-attest.XXXXXX")"
+trap 'rm -rf "$attest_repo"' EXIT
+out="$(
+  set -e
+  export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid \
+    GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid RB_ATTEST_KEY="$attest_repo/key"
+  cd "$attest_repo"
+  git init -q
+  echo key >key
+  echo 'fn main() {}' >main.rs
+  echo key >.gitignore
+  git add main.rs .gitignore
+  git commit -q -m one
+  echo dirty >untracked.rs
+  PREPUSH_CHANGED=main.rs
+  run_plan() { [[ ! -e untracked.rs ]] || echo "untracked file in the worktree"; TIMINGS=$'5 fmt\n9 test\n'; }
+  attest_sign() { printf 'signed %s %s %s\n' "$1" "$2" "$3"; }
+  attest_head normal ""
+  git show "refs/attest/$(git rev-parse HEAD):attestation"
+  attest_head normal "" >/dev/null # a second run reuses the worktree
+)" || fail "attest_head failed: $out"
+sha="$(git -C "$attest_repo" rev-parse HEAD)"
+grep -q 'untracked file in the worktree' <<<"$out" && fail "the attested worktree saw an untracked file: $out"
+grep -q "^prepush: attested pass (fmt,test): refs/attest/$sha\$" <<<"$out" || fail "no attested line: $out"
+grep -q "^signed $sha fmt,test pass\$" <<<"$out" || fail "stored attestation: $out"
+out="$(RB_ATTEST_KEY="$attest_repo/missing" attest_head normal "" 2>&1)" && fail "attest_head without a key passed"
+grep -q 'needs a signing key' <<<"$out" || fail "no missing-key message: $out"
+
 if ((failures > 0)); then
   echo "prepush.test: $failures failure(s)" >&2
   exit 1

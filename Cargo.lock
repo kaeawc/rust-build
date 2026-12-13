@@ -1604,6 +1604,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "rb-attest"
+version = "0.1.0"
+dependencies = [
+ "rb-testkit",
+ "ring",
+ "tear-pbt",
+ "thiserror",
+]
+
+[[package]]
 name = "rb-boundary-example"
 version = "0.1.0"
 

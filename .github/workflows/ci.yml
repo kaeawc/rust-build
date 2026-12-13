@@ -356,6 +356,42 @@ jobs:
         run: bash scripts/release/publish.sh api
 
   # Tests through nextest: one process per test, parallel across binaries, JUnit output.
+  # Pre-push attestations (docs/attest.md): verifies the gate's signed statement for the PR head
+  # (refs/attest/<sha>) against the base's signer allowlist and the gate's plan for this change, and
+  # says in the summary whether it was verified, absent, not eligible or rejected. Red only on a
+  # rejection. Informational for now: `ci` doesn't need it and no job is skipped on its account.
+  # Forks get no attested path.
+  attest:
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The head commit, not the merge: the gate signed the head's tree.
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+      - id: fetch
+        run: scripts/ci/attest.sh fetch >> "$GITHUB_OUTPUT"
+        env:
+          REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_REF: ${{ github.head_ref }}
+          GH_TOKEN: ${{ github.token }}
+      - if: steps.fetch.outputs.verify == 'true'
+        uses: ./.github/actions/toolchain
+      - if: steps.fetch.outputs.verify == 'true'
+        run: scripts/ci/attest.sh verify
+        env:
+          REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_REF: ${{ github.head_ref }}
+
   test:
     if: contains(format(',{0},', inputs.jobs || github.event.client_payload.jobs || 'all'), ',test,') || (inputs.jobs || github.event.client_payload.jobs || 'all') == 'all'
     runs-on: ${{ vars.LINUX_VM_POOL && vars.LINUX_VM_POOL == github.event.pull_request.user.login && vars.LINUX_VM_POOL == github.actor && vars.LINUX_VM_POOL == github.triggering_actor && github.event.pull_request.head.repo.full_name == github.repository && format('vm-{0}-{1}-test', github.run_id, github.run_attempt) || 'ubuntu-latest' }}
