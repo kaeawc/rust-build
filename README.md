@@ -336,8 +336,8 @@ The design is in `docs/research/release-pipeline.md`.
   mode (`scripts/release/plan.sh`, version pinned in `ci/tools.txt`). A push to `main` that raised `workspace.package.version` to a version with no tag is a **release**; any other
   push to `main` is a **skip** (nothing else runs). "Run workflow", the release PR, any other PR
   that raises the version and PRs touching the release machinery are a **dry run**; other PRs that
-  touch `Cargo.toml` skip. A version that went down to one with no tag, an internal pin or a
-  desktop version that isn't the workspace's, or a fact it can't read, fails the job. A pushed `vX.Y.Z` tag is still a release, for the manual path
+  touch `Cargo.toml` skip. A version that went down to one with no tag, versions that
+  don't agree, or a fact it can't read, fails the job. A pushed `vX.Y.Z` tag is still a release, for the manual path
   (`scripts/release/bump.sh 0.2.0 --push` commits and tags locally); it must match the version.
 - **The tag comes last:** the release is a draft until everything is uploaded, attested and
   verified; publishing it creates `v0.2.0` at the merged commit. A failed release leaves no tag.
