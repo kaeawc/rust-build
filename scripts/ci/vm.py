@@ -48,6 +48,7 @@ TRIES = 3  # VMs for one attempt of a run, and failures to start jobs in one VM.
 BUILD_SECONDS = 1800  # For each step of building a base; the first downloads the Ubuntu image.
 GITHUB_SECONDS = 55  # A pull request on GitHub's machines (docs/benchmarks.md, C22).
 CANCEL_SECONDS = 5  # Between two requests to cancel a run.
+RERUNS = 6  # Requests to run it again, 5 s apart at first, then twice as long each time.
 SETTLE_SECONDS = 10  # At the end, how long to watch for runs that still ask for a VM.
 CLOSE_SECONDS = 90  # At the end, how long to try to move the runs that are left.
 REFRESH_SECONDS = 600  # At most this often, the base catches up with main while nothing runs.
@@ -310,6 +311,7 @@ class Moving:
         self.attempt = attempt
         self.asked = None  # When it was last told to cancel.
         self.reruns = 0  # Requests to run it again.
+        self.next = float("-inf")  # When the next of those may go.
 
 
 class Pool:
@@ -325,6 +327,7 @@ class Pool:
         self.waited = set()  # Run ids that waited at the last step. GitHub lists only the newest runs.
         self.moving = {}  # run id -> Moving
         self.moved = set()  # (run id, attempt) that a move created.
+        self.left = {}  # run id -> attempt, cancelled but not run again
         self.changed = float("-inf")  # When the last move ended.
         self.unborn = set()  # Run ids without a job yet, such as one that waits for an older run to end.
         self.took = deque([GITHUB_SECONDS], maxlen=5)  # Seconds the last runs took here. A guess to start.
@@ -413,6 +416,9 @@ class Pool:
         runs = {run["id"]: run for run in self.github.runs()}
         for run_id in (self.waited | self.busy.keys()) - runs.keys():
             runs[run_id] = self.github.run(run_id)
+        for run_id in self.left.keys() & runs.keys():
+            if runs[run_id]["run_attempt"] != self.left[run_id]:  # Someone ran it again.
+                del self.left[run_id]
         return runs
 
     def queue(self, runs):
@@ -453,10 +459,7 @@ class Pool:
     def look(self):
         """After a write that failed, read what the variable is: the write may have worked."""
         if self.on is None:
-            value = self.github.switched()
-            self.on = value == self.login
-            if value not in (self.login, PAUSED):
-                self.hold()
+            self.on = self.github.switched() == self.login
 
     def pause(self, now):
         """New runs use GitHub's machines. Raises if ci.yml may still send them here."""
@@ -474,7 +477,7 @@ class Pool:
     def resume(self):
         if self.github.switched() == PAUSED:
             self.open()
-            log("on again: there is room")
+            log(f"on: pull requests by {self.login} run here. Ctrl-C turns it off")
         else:
             self.hold()
 
@@ -524,13 +527,17 @@ class Pool:
             return False
         if moving.asked is None or run["conclusion"] == "success":  # It ended by itself.
             return True
+        if now < moving.next:
+            return False
         if self.github.head(run["head_branch"]) != run["head_sha"]:
             # Run again, it would cancel the newer commit's run: they share a concurrency group.
             log(f"run {run_id}: cancelled. {run['head_branch']} has moved on or is gone")
             return True
-        if (run_id, moving.attempt) in self.moved or moving.reruns >= TRIES:
+        if (run_id, moving.attempt) in self.moved or moving.reruns >= RERUNS:
             log(f"run {run_id}: cancelled, but not moved. Run `gh run rerun {run_id}`")
+            self.left[run_id] = moving.attempt
             return True
+        moving.next = now + CANCEL_SECONDS * 2**moving.reruns
         moving.reruns += 1
         self.github.rerun(run_id)
         self.moved.add((run_id, moving.attempt + 1))
@@ -605,7 +612,7 @@ class Pool:
                 log(f"{error}")
             # A run created just before may not have its jobs yet, and they may ask for a VM.
             if looked and not self.moving and not self.unborn and now - self.changed >= SETTLE_SECONDS:
-                return True
+                break
             if now - start >= CLOSE_SECONDS:
                 break
             sleep(POLL_SECONDS)
@@ -613,29 +620,34 @@ class Pool:
             log("NOT off: new runs wait for a VM. Run `scripts/ci/vm.py off`")
         for run_id in self.moving:
             log(f"run {run_id} is not moved. Run `gh run cancel --force {run_id}`, then `gh run rerun {run_id}`")
+        for run_id in self.left:
+            log(f"run {run_id} is cancelled. Run `gh run rerun {run_id}`")
         for run_id in self.unborn:
             log(f"run {run_id} has no jobs yet. If they wait for a VM, move it as docs/ci.md says")
         if not looked:
             log("GitHub didn't answer, so more runs may wait for a VM: see docs/ci.md")
-        return False
+        return looked and not (self.moving or self.left or self.unborn)
+
+
+def on_a_thread(work):
+    threading.Thread(target=work, daemon=True).start()
 
 
 def serve(github, lima, login, clock=time.monotonic, sleep=time.sleep):
     if not lima.base():
         sys.exit("vm.py: no base VM yet: run `scripts/ci/vm.py bake`")
-    lima.clear()
-    github.forget()
     stop = threading.Event()
     for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
         signal.signal(number, lambda *_: stop.set())
-    pool = Pool(github, lima, login, lambda work: threading.Thread(target=work, daemon=True).start())
+    pool = Pool(github, lima, login, on_a_thread)
     try:
+        # A killed `serve` may have left the pool on. The steps turn it on once a VM has booted, and
+        # move the runs that wait if none does.
+        pool.write(PAUSED)
+        lima.clear()
+        github.forget()
+        log("booting a VM")
         pool.refill()
-        while not pool.spare and not stop.wait(0.5):
-            pool.refill()
-        if not stop.is_set():
-            pool.open()
-            log(f"on: pull requests by {login} run here. Ctrl-C turns it off")
         last = time.time()
         while not stop.wait(POLL_SECONDS):
             if time.time() - last > 60:  # The Mac slept, and the booted VM's clock may be behind.

@@ -419,16 +419,43 @@ class Serve(unittest.TestCase):
         self.assertEqual((self.pool.moving, self.github.cancels, self.github.reruns), ({}, [(1, False)], []))
 
     def test_a_run_that_github_will_not_run_again_is_dropped(self):
-        asked = []
-
-        def rerun(run_id):
-            asked.append(run_id)
-            raise RuntimeError("no")
-
-        self.github.all, self.github.rerun = [a_run()], rerun
+        asked = self.refuse_reruns(100)
+        self.github.all = [a_run()]
         self.pool.move(1, 1, "a test")
-        self.steps(0, 40)
-        self.assertEqual((asked, self.pool.moving), ([1] * vm.TRIES, {}))
+        self.steps(0, 120)
+        self.assertEqual((len(asked), list(self.pool.moving)), (vm.RERUNS - 1, [1]))
+        self.steps(122, 250)
+        self.assertEqual((len(asked), self.pool.moving), (vm.RERUNS, {}))
+        # It doesn't count as moved, unless its owner runs it again.
+        self.assertFalse(self.close())
+        self.github.find(1).update(run_attempt=2)
+        self.assertTrue(self.close())
+
+    def refuse_reruns(self, times):
+        asked, rerun = [], self.github.rerun
+
+        def refuse(run_id):
+            asked.append(run_id)
+            if len(asked) <= times:
+                raise RuntimeError("no")
+            rerun(run_id)
+
+        self.github.rerun = refuse
+        return asked
+
+    def test_the_end_of_serve_outlasts_a_few_refused_reruns(self):
+        self.github.all = [a_run()]
+        self.pool.step()
+        self.refuse_reruns(4)
+        self.assertTrue(self.close())
+        self.assertEqual(self.github.reruns, [(1, None)])
+
+    def test_the_end_of_serve_names_a_run_that_stays_cancelled(self):
+        self.github.all = [a_run()]
+        self.pool.step()
+        self.refuse_reruns(100)
+        self.assertFalse(self.close())
+        self.assertEqual(self.github.find(1)["conclusion"], "cancelled")
 
     def test_the_pool_stays_paused_while_a_run_waits(self):
         self.github.all = [a_run(number) for number in (1, 2, 3, 4)]
@@ -479,6 +506,17 @@ class Serve(unittest.TestCase):
                 self.github.all += [a_run(number) for number in range(5, 10)]
                 self.steps(76, 4)
                 self.assertEqual(self.github.variable, vm.PAUSED)
+
+    def test_off_from_elsewhere_after_an_unclear_write_is_final(self):
+        self.github.all = [a_run(number) for number in (1, 2, 3, 4)]
+        self.pool.step(0)
+        self.github.lost = [True]
+        self.try_step(2)
+        self.github.variable = None
+        for number in (1, 2, 3, 4):
+            self.github.end(number, "success")
+        self.steps(4, 3 * vm.GITHUB_SECONDS)
+        self.assertEqual((self.github.variable, self.pool.on), (None, False))
 
     def test_the_end_of_serve_strands_no_run(self):
         self.github.all = [a_run(number) for number in (1, 2, 3)] + [a_run(4, actor={"login": "someone"})]
@@ -549,6 +587,26 @@ class Serve(unittest.TestCase):
 
         return self.pool.close(lambda: self.now, sleep)
 
+    def serve(self, lima, stop_when):
+        """The whole of `serve`, on a clock that moves when it is read. `stop_when` gets the Ctrl-C."""
+        self.now, handlers = 0, {}
+
+        def clock():
+            self.now += 1
+            return self.now
+
+        def sleep(seconds):
+            self.now += seconds
+
+        with (
+            mock.patch.object(vm, "POLL_SECONDS", 0),
+            mock.patch.object(vm, "on_a_thread", lambda work: work()),
+            mock.patch.object(vm.signal, "signal", handlers.__setitem__),
+            mock.patch.object(sys, "stdout", io.StringIO()),
+        ):
+            stop_when(lambda: handlers[vm.signal.SIGHUP]())
+            vm.serve(self.github, lima, ME, clock, sleep)
+
     def test_closing_the_terminal_ends_serve_properly(self):
         class ClosedTerminal:
             def write(self, _):
@@ -556,24 +614,75 @@ class Serve(unittest.TestCase):
 
             flush = write
 
-        self.now, handlers = 0, {}
+        def stop_when(stop):
+            def runner(run, job):  # The terminal goes away while a run starts.
+                stop()
+                sys.stdout = ClosedTerminal()
+                return f"config-{job}"
 
-        def sleep(seconds):
-            self.now += max(seconds, 1)
+            self.github.runner = runner
 
-        def runner(run, job):  # The terminal goes away while a run starts.
-            handlers[vm.signal.SIGHUP]()
-            sys.stdout = ClosedTerminal()
-            return f"config-{job}"
-
-        self.github.all, self.github.runner = [a_run()], runner
-        lima = FakeLima()
-        with (
-            mock.patch.object(vm, "log", real_log), mock.patch.object(vm, "POLL_SECONDS", 0),
-            mock.patch.object(vm.signal, "signal", handlers.__setitem__), mock.patch.object(sys, "stdout", io.StringIO()),
-        ):
-            vm.serve(self.github, lima, ME, lambda: self.now, sleep)
+        self.github.all, lima = [a_run()], FakeLima()
+        with mock.patch.object(vm, "log", real_log):
+            self.serve(lima, stop_when)
         self.assertEqual((self.github.variable, self.github.reruns, lima.alive), (None, [(1, None)], set()))
+
+    def test_serve_turns_the_pool_on_once_a_vm_has_booted(self):
+        self.github.switches.clear()
+
+        def stop_when(stop):
+            switch = self.github.switch
+
+            def switched(value):
+                self.assertTrue(value != ME or lima.booted)
+                switch(value)
+                if value == ME:
+                    stop()
+
+            self.github.switch = switched
+
+        lima = FakeLima()
+        self.serve(lima, stop_when)
+        self.assertEqual(self.github.switches, [vm.PAUSED, ME, None])
+
+    def test_serve_without_a_vm_turns_off_what_a_killed_one_left_on(self):
+        self.github.all, self.github.variable = [a_run()], ME
+        self.github.switches.clear()
+        lima, boots = FakeLima(), []
+
+        def stop_when(stop):
+            rerun = self.github.rerun
+
+            def boot():
+                boots.append(1)
+                if len(boots) > 1000:
+                    stop()
+                raise RuntimeError("no boot")
+
+            def moved(run_id):
+                rerun(run_id)
+                stop()
+
+            lima.boot, self.github.rerun = boot, moved
+
+        self.serve(lima, stop_when)
+        self.assertEqual(self.github.reruns, [(1, vm.PAUSED)])
+        self.assertEqual(self.github.switches, [vm.PAUSED, None])
+
+    def test_serve_that_leaves_the_pool_on_exits_with_1(self):
+        def stop_when(stop):
+            runs = self.github.runs
+
+            def listed():
+                self.github.lost = [False] * 1000
+                stop()
+                return runs()
+
+            self.github.runs = listed
+
+        with self.assertRaises(SystemExit) as ended:
+            self.serve(FakeLima(), stop_when)
+        self.assertEqual(ended.exception.code, 1)
 
 
 class Machines(unittest.TestCase):
