@@ -6,14 +6,21 @@ name: Audit
 # - desktop/ (its own Cargo.lock, which the `deny` job doesn't check) # strip:desktop
 # - web/ (web/bun.lock) # strip:web
 # The `cache` job also keeps the Actions cache in budget (docs/ci.md "Caches").
+# A pull request that changes the audit runs its checks, and fails only if one can't run.
 on:
   schedule:
     - cron: "23 5 * * *"
   workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/audit.yml
+      - scripts/ci/audit.sh
+      - scripts/ci/tools.sh
+      - ci/tools.txt
 
 concurrency:
-  group: audit
-  cancel-in-progress: false
+  group: audit-${{ github.event_name == 'pull_request' && github.ref || 'main' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -31,13 +38,15 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     outputs:
-      root: ${{ steps.root.outcome }}
-      desktop: ${{ steps.desktop.outcome }} # strip:desktop
-      web: ${{ steps.web.outcome }} # strip:web
+      root: ${{ steps.root.outputs.result }}
+      desktop: ${{ steps.desktop.outputs.result }} # strip:desktop
+      web: ${{ steps.web.outputs.result }} # strip:web
+    # Each check says clean, advisories or broken (scripts/ci/audit.sh); `report` reads that.
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - run: echo "REPORT=$RUNNER_TEMP/report.txt" >> "$GITHUB_ENV"
       - id: tools
         run: echo "list=$(scripts/ci/tools.sh install-action cargo-deny)" >> "$GITHUB_OUTPUT"
       - uses: taiki-e/install-action@ddbdb3c12fbe943b2930a6348dda5ca57d70454f # v2.90.18
@@ -45,12 +54,12 @@ jobs:
           tool: ${{ steps.tools.outputs.list }}
       - id: root
         continue-on-error: true
-        run: set -o pipefail; cargo deny --locked check advisories 2>&1 | tee -a "$RUNNER_TEMP/report.txt"
+        run: scripts/ci/audit.sh cargo deny --locked check advisories
       # strip:desktop begin
       # The root deny.toml's advisory policy, applied to the desktop workspace's lockfile.
       - id: desktop
         continue-on-error: true
-        run: set -o pipefail; cargo deny --locked --manifest-path desktop/Cargo.toml check --config deny.toml advisories 2>&1 | tee -a "$RUNNER_TEMP/report.txt"
+        run: scripts/ci/audit.sh cargo deny --locked --manifest-path desktop/Cargo.toml --config deny.toml check advisories
       # strip:desktop end
       # strip:web begin
       - name: Install bun
@@ -58,18 +67,32 @@ jobs:
       - id: web
         continue-on-error: true
         working-directory: web
-        run: set -o pipefail; bun audit 2>&1 | tee -a "$RUNNER_TEMP/report.txt"
+        run: ../scripts/ci/audit.sh bun audit
       # strip:web end
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: audit-report
           path: ${{ runner.temp }}/report.txt
           retention-days: 14
+      - name: Every check ran
+        if: github.event_name == 'pull_request'
+        env:
+          ROOT: ${{ steps.root.outputs.result }}
+          DESKTOP: ${{ steps.desktop.outputs.result }} # strip:desktop
+          WEB: ${{ steps.web.outputs.result }} # strip:web
+        run: |
+          rc=0
+          # Empty: the step ended before it had a result.
+          ran() { case "$2" in clean | advisories) echo "$1: $2" ;; *) echo "::error::$1: not checked"; rc=1 ;; esac; }
+          ran root "$ROOT"
+          ran desktop "$DESKTOP" # strip:desktop
+          ran web "$WEB" # strip:web
+          exit $rc
 
   # One open issue with a fixed title, updated by each failing run and closed by the next clean one.
   report:
     needs: audit
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && github.event_name != 'pull_request' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -88,9 +111,17 @@ jobs:
           existing=$(gh api "repos/$REPO/issues?state=open&per_page=100" \
             --jq ".[] | select(.title == \"$title\") | .number" | head -1)
           failing=()
-          [[ "$ROOT" == success ]] || failing+=("root workspace (Cargo.lock)")
-          [[ "$DESKTOP" == success ]] || failing+=("desktop (desktop/Cargo.lock)") # strip:desktop
-          [[ "$WEB" == success ]] || failing+=("web (web/bun.lock)") # strip:web
+          # No result at all: the job ended before that check.
+          note() {
+            case "$2" in
+              clean) ;;
+              advisories) failing+=("$1: advisories found") ;;
+              *) failing+=("$1: **not checked**, the check itself failed") ;;
+            esac
+          }
+          note "root workspace (Cargo.lock)" "$ROOT"
+          note "desktop (desktop/Cargo.lock)" "$DESKTOP" # strip:desktop
+          note "web (web/bun.lock)" "$WEB" # strip:web
           if [[ ${#failing[@]} -eq 0 ]]; then
             if [[ -n "$existing" ]]; then
               gh api -X POST "repos/$REPO/issues/$existing/comments" -f body="Clean as of $RUN_URL; closing." >/dev/null
@@ -98,7 +129,7 @@ jobs:
             fi
             exit 0
           fi
-          body=$(printf "The daily audit found advisories in:\n\n%s\n\nReport: %s (artifact \`audit-report\`).\n\nFix by updating the dependency, or add an \`ignore\` with a reason in \`deny.toml\`.\n" \
+          body=$(printf "The daily audit is not clean:\n\n%s\n\nReport: %s (artifact \`audit-report\`).\n\nFix by updating the dependency, or add an \`ignore\` with a reason in \`deny.toml\`. A check that failed itself needs a fix in \`audit.yml\`.\n" \
             "$(printf -- '- %s\n' "${failing[@]}")" "$RUN_URL")
           if [[ -n "$existing" ]]; then
             gh api -X POST "repos/$REPO/issues/$existing/comments" -f body="$body" >/dev/null
@@ -110,6 +141,7 @@ jobs:
   # Superseded cache entries go (the newest per group and ref stays), then the total is checked
   # against the budget: past 10 GB GitHub evicts least-recently-used entries, CI's own included.
   cache:
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
