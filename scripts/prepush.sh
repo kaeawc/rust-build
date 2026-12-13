@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # The pre-push gate: CI's own commands, fastest first, only the ones your change can affect,
-# stopping at the first failure. Usage: scripts/prepush.sh [--quick] [--all] [--plan]
+# stopping at the first failure. Usage: scripts/prepush.sh [--quick] [--all] [--plan] [--attest]
 #   --quick  fmt, host clippy and tests only (still change-aware)
 #   --all    every step, whatever changed (what `make ci` runs)
 #   --plan   print the steps it would run, run nothing
+#   --attest check HEAD in a clean worktree of the commit, sign the result into refs/attest/<sha>
+#            (key: $RB_ATTEST_KEY; docs/attest.md); --publish REMOTE also pushes that ref on a pass
 # Changed files: everything since the merge-base with $PREPUSH_BASE (default origin/main), plus
 # uncommitted and untracked files. Prose no test reads runs nothing. Each step prints a whole
 # "start" line before it runs (a hung step is named) and its wall time after; a failure prints the
@@ -227,15 +229,86 @@ run_plan() {
   return "$rc"
 }
 
+# The steps that ran, from run_plan's TIMINGS ("ms step" lines), comma-separated in run order.
+ran_steps() {
+  local ms step out=""
+  while read -r ms step; do
+    [[ -n "$step" ]] && out="${out:+$out,}$step"
+  done <<<"$TIMINGS"
+  echo "$out"
+}
+
+# The signer: prints the attestation for commit $1, checks $2, result $3. Run in the worktree.
+attest_sign() {
+  cargo run --locked -q -p rb-attest --profile ci -- sign --key-file "$ATTEST_KEY" --commit "$1" --checks "$2" --result "$3"
+}
+
+# Stores attestation text $2 for commit $1 as refs/attest/<commit>: a parentless commit whose tree
+# holds one file, `attestation`. Read one back: git show refs/attest/<commit>:attestation
+store_attestation() {
+  local sha="$1" blob tree commit
+  blob="$(printf '%s\n' "$2" | git hash-object -w --stdin)"
+  tree="$(printf '100644 blob %s\tattestation\n' "$blob" | git mktree)"
+  commit="$(GIT_AUTHOR_NAME=rb-attest GIT_AUTHOR_EMAIL=rb-attest@localhost GIT_COMMITTER_NAME=rb-attest \
+    GIT_COMMITTER_EMAIL=rb-attest@localhost git commit-tree --no-gpg-sign "$tree" -m "rb-attest $sha")"
+  git update-ref "refs/attest/$sha" "$commit"
+}
+
+# --attest: run the plan for HEAD in a clean worktree of it (kept under the git dir, so its own
+# target/ stays warm between pushes, and nothing uncommitted or ignored in your checkout is read),
+# then sign (tree key, the steps that ran, tools hash, result). Returns the gate's status.
+attest_head() {
+  local mode="$1" remote="$2" sha wt plan rc=0 checks result att
+  ATTEST_KEY="${RB_ATTEST_KEY:-$HOME/.config/rb-attest/key.pk8}"
+  if [[ ! -f "$ATTEST_KEY" ]]; then
+    echo "prepush: --attest needs a signing key at $ATTEST_KEY (RB_ATTEST_KEY): see docs/attest.md" >&2
+    return 2
+  fi
+  sha="$(git rev-parse HEAD)"
+  wt="$(git rev-parse --path-format=absolute --git-common-dir)/rb-attest/worktree"
+  if [[ -e "$wt/.git" ]]; then
+    git -C "$wt" checkout -q --force --detach "$sha"
+    git -C "$wt" clean -q -f -d -x -e /target
+  else
+    git worktree add -q --detach "$wt" "$sha"
+  fi
+  echo "prepush: attesting $sha in $wt"
+  cd "$wt"
+  plan="$(changed_files | plan_steps "$mode")"
+  run_plan "$plan" || rc=$?
+  checks="$(ran_steps)"
+  if [[ -z "$checks" ]]; then
+    echo "prepush: no check ran: nothing to attest"
+    return "$rc"
+  fi
+  result=pass
+  [[ "$rc" == 0 ]] || result=fail
+  att="$(attest_sign "$sha" "$checks" "$result")" || { echo "prepush: signing failed" >&2; return 2; }
+  store_attestation "$sha" "$att"
+  echo "prepush: attested $result ($checks): refs/attest/$sha"
+  if [[ -n "$remote" && "$rc" == 0 ]]; then
+    git push -q --no-verify "$remote" "refs/attest/$sha:refs/attest/$sha"
+    echo "prepush: published refs/attest/$sha to $remote"
+  fi
+  return "$rc"
+}
+
 main() {
-  local mode=normal plan_only=0 arg plan
-  for arg in "$@"; do
+  local mode=normal plan_only=0 attest=0 remote="" arg plan
+  while (($# > 0)); do
+    arg="$1"
+    shift
     case "$arg" in
       --quick | --all)
         [[ "$mode" == normal ]] || { echo "prepush: --quick and --all exclude each other" >&2; return 2; }
         mode="${arg#--}" ;;
       --plan) plan_only=1 ;;
-      -h | --help) sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'; return 0 ;;
+      --attest) attest=1 ;;
+      --publish)
+        (($# > 0)) || { echo "prepush: --publish needs a remote" >&2; return 2; }
+        remote="$1"
+        shift ;;
+      -h | --help) sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; return 0 ;;
       *) echo "prepush: unknown argument: $arg (try --help)" >&2; return 2 ;;
     esac
   done
@@ -244,6 +317,14 @@ main() {
   # init`, `commit` and `tag` in scratch directories would write to this repository instead.
   # shellcheck disable=SC2046 # a list of variable names
   unset $(git rev-parse --local-env-vars)
+  if [[ -n "$remote" && "$attest" == 0 ]]; then
+    echo "prepush: --publish goes with --attest" >&2
+    return 2
+  fi
+  if [[ "$attest" == 1 && "$plan_only" == 0 ]]; then
+    attest_head "$mode" "$remote"
+    return
+  fi
   plan="$(changed_files | plan_steps "$mode")"
   if [[ "$plan_only" == 1 ]]; then
     [[ -n "$plan" ]] && echo "$plan"

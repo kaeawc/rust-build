@@ -138,6 +138,7 @@ safe crates.
 
 - `crates/rb-core` — clock, idgen, random, retry, circuitbreaker, ratelimit, kv, eventbus, paginator, stats, wait.
 - `crates/rb-tokens` — HS256 tokens.
+- `crates/rb-attest` — pre-push attestations: tree key, signed statement, signer allowlist, verify; the `rb-attest` binary (docs/attest.md).
 - `crates/rb-testkit` — test support (dev-dependency only): `Scratch` directories removed on drop.
 - `crates/rb-tls` — rustls (ring) server/client configs, self-signed certs, key file permissions (`keyfile`: the `cfg`-gating example).
 - `crates/rb-server` — axum router (`api.rs`), capability table (`methods.rs`) and its MCP front (`mcp.rs`), serve loop (`serve.rs`), state/probes, traffic recorder, `UserStore`.

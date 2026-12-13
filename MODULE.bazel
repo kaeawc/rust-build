@@ -21,6 +21,7 @@ crate.from_cargo(
     manifests = [
         "//:Cargo.toml",
         "//apps/rb:Cargo.toml",
+        "//crates/rb-attest:Cargo.toml",
         "//crates/rb-boundary-example:Cargo.toml",  # strip:boundary-example
         "//crates/rb-client:Cargo.toml",
         "//crates/rb-core:Cargo.toml",

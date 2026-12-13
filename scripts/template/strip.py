@@ -79,6 +79,7 @@ COMPONENTS = {
             "docs/bazel.md",
             "tools/ci-spikes/scripts/bazel-bench.py",
             "apps/rb/BUILD.bazel",
+            "crates/rb-attest/BUILD.bazel",
             "crates/rb-boundary-example/BUILD.bazel",
             "crates/rb-client/BUILD.bazel",
             "crates/rb-core/BUILD.bazel",
