@@ -144,6 +144,17 @@ jobs:
         with:
           shared-key: clippy
           save-if: ${{ github.event_name == 'push' }}
+      # The workspace crates, which rust-cache leaves out: main's last entry, its sources dated so
+      # cargo rebuilds only what this commit changed (scripts/ci/workspace-cache.sh, docs/ci.md).
+      - id: workspace
+        if: steps.changes.outputs.rust == 'true' && runner.environment == 'github-hosted'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/rb-workspace
+          key: workspace-lint-${{ runner.os }}-${{ runner.arch }}-${{ github.sha }}
+          restore-keys: workspace-lint-${{ runner.os }}-${{ runner.arch }}-
+      - if: steps.changes.outputs.rust == 'true' && runner.environment == 'github-hosted'
+        run: scripts/ci/workspace-cache.sh unpack "$HOME/.cache/rb-workspace"
       # recover.sh: a broken-cache failure gets its narrow fix and one retry, not a cold rebuild
       # (docs/ci.md, "A broken target dir"); any other failure fails as it is.
       - if: steps.changes.outputs.rust == 'true'
@@ -156,6 +167,14 @@ jobs:
         run: scripts/ci/recover.sh cargo doc --locked --workspace --no-deps --all-features --profile ci
         env:
           RUSTDOCFLAGS: -D warnings
+      # Saved from main's pushes only, after the build passed (docs/ci.md "Caches").
+      - if: steps.changes.outputs.rust == 'true' && runner.environment == 'github-hosted' && github.event_name == 'push'
+        run: scripts/ci/workspace-cache.sh pack "$HOME/.cache/rb-workspace"
+      - if: steps.changes.outputs.rust == 'true' && runner.environment == 'github-hosted' && github.event_name == 'push'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/rb-workspace
+          key: ${{ steps.workspace.outputs.cache-primary-key }}
       # Not on PRs. A push runs the Kani harnesses of the crates it changed, a dispatch runs every one
       # (docs/verification.md), and so does the nightly run (properties.yml). Kani brings its own pinned nightly toolchain and bundle.
       - name: Kani (${{ steps.changes.outputs.kani }})
@@ -324,6 +343,17 @@ jobs:
         with:
           shared-key: test
           save-if: ${{ github.event_name == 'push' }}
+      # The workspace crates, which rust-cache leaves out: main's last entry, its sources dated so
+      # cargo rebuilds only what this commit changed (scripts/ci/workspace-cache.sh, docs/ci.md).
+      - id: workspace
+        if: steps.changes.outputs.rust == 'true' && runner.environment == 'github-hosted'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/rb-workspace
+          key: workspace-test-${{ runner.os }}-${{ runner.arch }}-${{ github.sha }}
+          restore-keys: workspace-test-${{ runner.os }}-${{ runner.arch }}-
+      - if: steps.changes.outputs.rust == 'true' && runner.environment == 'github-hosted'
+        run: scripts/ci/workspace-cache.sh unpack "$HOME/.cache/rb-workspace"
       - id: tools
         if: steps.changes.outputs.rust == 'true' && runner.environment == 'github-hosted'
         shell: bash
@@ -343,6 +373,14 @@ jobs:
         env:
           PBT_SEED: "20261212"
           PBT_FAILURE_DIR: none
+      # Saved from main's pushes only, after the build passed (docs/ci.md "Caches").
+      - if: steps.changes.outputs.rust == 'true' && runner.environment == 'github-hosted' && github.event_name == 'push'
+        run: scripts/ci/workspace-cache.sh pack "$HOME/.cache/rb-workspace"
+      - if: steps.changes.outputs.rust == 'true' && runner.environment == 'github-hosted' && github.event_name == 'push'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/rb-workspace
+          key: ${{ steps.workspace.outputs.cache-primary-key }}
       # A test that passed only on retry: a warning on the PR and a line in the summary.
       - if: always() && steps.changes.outputs.rust == 'true'
         run: scripts/ci/flaky.sh
@@ -513,6 +551,28 @@ jobs:
         with:
           name: rb-linux-x86_64
           path: target/release/rb
+
+  # After a main push saved its workspace entries (lint, test): the copies they supersede go now,
+  # not at the daily Audit, so one entry per job and push doesn't fill the 10 GB cache in a busy
+  # day (scripts/ci/cache-prune.sh, docs/ci.md "Caches"). Not in `ci`'s needs: a failed prune
+  # doesn't judge the merge; the Audit sweep and budget check still run daily.
+  cache-prune:
+    if: always() && github.event_name == 'push' && (needs.lint.result == 'success' || needs.test.result == 'success')
+    needs: [lint, test]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/ci
+      - run: scripts/ci/cache-prune.sh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
 
   # The one check to require: red if any job above failed or was cancelled, green if the rest
   # passed or were skipped. On main it also lists the merges this run covers; on a pull request,
