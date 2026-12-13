@@ -93,9 +93,10 @@ step_missing() {
         # CI still checks it. Any other failure is the step's own to report.
         "$PREPUSH_DIR/ci/pinned-binary.sh" kaeawc/repo-rules 2>&1 | grep 'no prebuilt binary' || true
       fi ;;
-    repo-rules | lock-rules)
-      # CI still checks it. Any other failure is the step's own to report.
-      "$PREPUSH_DIR/ci/pinned-binary.sh" "kaeawc/$1" 2>&1 | grep 'no prebuilt binary' || true ;;
+    # CI still checks them. Any other failure is the step's own to report. (The repositories are
+    # spelled out: scripts/template/init.py keeps only those it knows.)
+    repo-rules) "$PREPUSH_DIR/ci/pinned-binary.sh" kaeawc/repo-rules 2>&1 | grep 'no prebuilt binary' || true ;;
+    lock-rules) "$PREPUSH_DIR/ci/pinned-binary.sh" kaeawc/lock-rules 2>&1 | grep 'no prebuilt binary' || true ;;
     shear) command -v cargo-shear >/dev/null 2>&1 || echo "cargo-shear not installed: cargo binstall cargo-shear" ;;
     web) command -v bun >/dev/null 2>&1 || echo "bun not installed" ;; # strip:web
   esac
