@@ -14,7 +14,7 @@ on:
   workflow_dispatch:
     inputs:
       jobs:
-        description: "Comma-separated job ids (fmt,scripts,lint,features,deny,test,integration,coverage,build) or all"
+        description: "Comma-separated job ids (static,lint,cross,features,test,integration,coverage,build) or all"
         required: false
         default: all
         type: string
@@ -43,37 +43,14 @@ env:
   RUSTUP_MAX_RETRIES: 10
 
 jobs:
-  # Formatting needs no compilation and no cache: seconds, and the fastest signal.
-  fmt:
-    if: contains(format(',{0},', inputs.jobs || github.event.client_payload.jobs || 'all'), ',fmt,') || (inputs.jobs || github.event.client_payload.jobs || 'all') == 'all'
-    runs-on: ${{ vars.LINUX_VM_POOL && vars.LINUX_VM_POOL == github.event.pull_request.user.login && vars.LINUX_VM_POOL == github.actor && vars.LINUX_VM_POOL == github.triggering_actor && github.event.pull_request.head.repo.full_name == github.repository && format('vm-{0}-{1}-fmt', github.run_id, github.run_attempt) || 'ubuntu-latest' }}
+  # Everything that builds nothing, at the same time on one runner (scripts/ci/together.sh): seconds.
+  # One job, because each job of a pull request waits for a runner of its own.
+  static:
+    if: contains(format(',{0},', inputs.jobs || github.event.client_payload.jobs || 'all'), ',static,') || (inputs.jobs || github.event.client_payload.jobs || 'all') == 'all'
+    runs-on: ${{ vars.LINUX_VM_POOL && vars.LINUX_VM_POOL == github.event.pull_request.user.login && vars.LINUX_VM_POOL == github.actor && vars.LINUX_VM_POOL == github.triggering_actor && github.event.pull_request.head.repo.full_name == github.repository && format('vm-{0}-{1}-static', github.run_id, github.run_attempt) || 'ubuntu-latest' }}
     timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          ref: ${{ inputs.ref || github.event.client_payload.ref }}
-      - if: runner.environment == 'self-hosted'
-        run: scripts/ci/vm-tools.sh
-      - uses: ./.github/actions/toolchain
-        if: runner.environment == 'github-hosted'
-        with:
-          save: "true"
-      - run: cargo fmt --all --check
-      # strip:desktop begin
-      # rustfmt directly (not `cargo fmt`) so the desktop workspace's Rune git dep isn't fetched.
-      - run: rustfmt --check --edition 2024 desktop/src/main.rs
-      # strip:desktop end
-      # `unsafe` only in the boundary crates AGENTS.md lists (docs/unsafe-boundaries.md).
-      - run: scripts/check-unsafe.sh
-
-  # Workflows (actionlint + shellcheck over run: blocks), shell scripts, spelling, workflow
-  # security (zizmor) and the scripts' own tests: no Rust build, seconds (scripts/lint.sh). Also
-  # TLC on the TLA+ safety configs when a spec changed (docs/verification.md).
-  scripts:
-    if: contains(format(',{0},', inputs.jobs || github.event.client_payload.jobs || 'all'), ',scripts,') || (inputs.jobs || github.event.client_payload.jobs || 'all') == 'all'
-    runs-on: ${{ vars.LINUX_VM_POOL && vars.LINUX_VM_POOL == github.event.pull_request.user.login && vars.LINUX_VM_POOL == github.actor && vars.LINUX_VM_POOL == github.triggering_actor && github.event.pull_request.head.repo.full_name == github.repository && format('vm-{0}-{1}-scripts', github.run_id, github.run_attempt) || 'ubuntu-latest' }}
-    timeout-minutes: 5
+    outputs:
+      released: ${{ steps.released.outputs.crates }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -86,22 +63,59 @@ jobs:
           EVENT: ${{ github.event_name }}
       - if: runner.environment == 'self-hosted'
         run: scripts/ci/vm-tools.sh
+      - uses: ./.github/actions/toolchain
+        if: runner.environment == 'github-hosted'
+        with:
+          save: "true"
       - id: tools
         if: runner.environment == 'github-hosted'
-        run: echo "list=$(scripts/ci/tools.sh install-action shellcheck typos zizmor)" >> "$GITHUB_OUTPUT"
+        shell: bash
+        # Pinned in ci/tools.txt (one version for CI and `make tools`).
+        run: echo "list=$(scripts/ci/tools.sh install-missing shellcheck typos zizmor cargo-deny cargo-shear)" >> "$GITHUB_OUTPUT"
       - uses: taiki-e/install-action@ddbdb3c12fbe943b2930a6348dda5ca57d70454f # v2.90.18
         if: runner.environment == 'github-hosted'
         with:
           tool: ${{ steps.tools.outputs.list }}
-      - name: actionlint (PyPI wheel, pinned in ci/tools.txt)
-        if: runner.environment == 'github-hosted'
-        run: pip install --user --no-deps "actionlint-py==$(scripts/ci/tools.sh version actionlint-py)"
-      - run: scripts/lint.sh --require
-      # The runner image has Java; the pinned tla2tools.jar is downloaded and checksummed. The
-      # liveness and other slow configs run nightly (properties.yml).
-      - name: TLA+ safety
-        if: steps.changes.outputs.tla == 'true'
-        run: scripts/verify.sh --require tla
+      - if: runner.environment == 'github-hosted'
+        run: scripts/ci/actionlint.sh
+      - name: Checks
+        env:
+          TLA: ${{ steps.changes.outputs.tla }}
+        run: |
+          checks=(fmt 'cargo fmt --all --check')
+          # strip:desktop begin
+          # rustfmt directly (not `cargo fmt`) so the desktop workspace's Rune git dep isn't fetched.
+          checks+=(fmt-desktop 'rustfmt --check --edition 2024 desktop/src/main.rs')
+          # strip:desktop end
+          # `unsafe` only in the boundary crates repo-rules.toml lists, under their lints (docs/unsafe-boundaries.md).
+          checks+=(unsafe scripts/check-unsafe.sh)
+          # Written rules about this repository's own files (repo-rules.toml), with a pinned binary.
+          checks+=(repo-rules scripts/ci/repo-rules.sh)
+          # What the change did to Cargo.lock, with a pinned binary.
+          checks+=(lock-rules scripts/ci/lock-rules.sh)
+          # Workflows, shell scripts and their tests, spelling, workflow security, Markdown links.
+          for check in actionlint shellcheck typos zizmor links scripts; do
+            checks+=("$check" "scripts/lint.sh --require $check")
+          done
+          # Dependency policy (deny.toml): one version per crate, no aws-lc/OpenSSL, RustSec
+          # advisories, licenses, sources. Reads Cargo.lock only.
+          checks+=(deny 'cargo deny --locked check')
+          # Unused dependencies, from the manifests and sources. A false positive goes in
+          # [package.metadata.cargo-shear] ignored = [...], with a reason.
+          checks+=(shear 'cargo shear')
+          # TLC on the TLA+ safety configs when a spec changed (docs/verification.md). The runner
+          # image has Java; the pinned tla2tools.jar is downloaded and checksummed. The liveness and
+          # other slow configs run nightly (properties.yml).
+          if [[ "$TLA" == true ]]; then checks+=(tla 'scripts/verify.sh --require tla'); fi
+          scripts/ci/together.sh "${checks[@]}"
+      # `semver` has something to check, and gets a runner, only once a crate has a release.
+      - name: Released crates
+        id: released
+        if: github.event_name == 'pull_request'
+        run: |
+          crates=$(bash scripts/release/publish.sh released)
+          echo "${crates:-none}"
+          echo "crates=$(paste -sd, - <<<"$crates")" >> "$GITHUB_OUTPUT"
 
   # Clippy runs in check mode (metadata only, no codegen or linking) with its own cache.
   lint:
@@ -128,24 +142,39 @@ jobs:
       - if: steps.changes.outputs.rust == 'true' && runner.environment == 'github-hosted'
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          shared-key: lint
+          shared-key: clippy
           save-if: ${{ github.event_name == 'push' }}
+      # The workspace crates, which rust-cache leaves out: main's last entry, its sources dated so
+      # cargo rebuilds only what this commit changed (scripts/ci/workspace-cache.sh, docs/ci.md).
+      - id: workspace
+        if: steps.changes.outputs.rust == 'true' && runner.environment == 'github-hosted'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/rb-workspace
+          key: workspace-lint-${{ runner.os }}-${{ runner.arch }}-${{ github.sha }}
+          restore-keys: workspace-lint-${{ runner.os }}-${{ runner.arch }}-
+      - if: steps.changes.outputs.rust == 'true' && runner.environment == 'github-hosted'
+        run: scripts/ci/workspace-cache.sh unpack "$HOME/.cache/rb-workspace"
+      # recover.sh: a broken-cache failure gets its narrow fix and one retry, not a cold rebuild
+      # (docs/ci.md, "A broken target dir"); any other failure fails as it is.
       - if: steps.changes.outputs.rust == 'true'
-        run: cargo clippy --locked --all-targets --profile ci -- -D warnings
+        run: scripts/ci/recover.sh cargo clippy --locked --all-targets --profile ci -- -D warnings
       # Optional features (OpenTelemetry, database backends) compile and lint too.
       - if: steps.changes.outputs.rust == 'true'
-        run: cargo clippy --locked --all-targets --all-features --profile ci -- -D warnings
-      # macOS- and Windows-only code (`cfg(unix)`/`cfg(not(unix))` arms, `target_os` gates) is
-      # type-checked and linted here, on Linux: clippy stops before codegen, so no SDK or linker.
-      - if: steps.changes.outputs.rust == 'true'
-        run: scripts/cross-clippy.sh aarch64-apple-darwin --locked --all-features --profile ci
-      - if: steps.changes.outputs.rust == 'true'
-        run: scripts/cross-clippy.sh x86_64-pc-windows-msvc --locked --all-features --profile ci
+        run: scripts/ci/recover.sh cargo clippy --locked --all-targets --all-features --profile ci -- -D warnings
       # Doctests are off, so this is what compiles the docs: broken intra-doc links fail here.
       - if: steps.changes.outputs.rust == 'true'
-        run: cargo doc --locked --workspace --no-deps --all-features --profile ci
+        run: scripts/ci/recover.sh cargo doc --locked --workspace --no-deps --all-features --profile ci
         env:
           RUSTDOCFLAGS: -D warnings
+      # Saved from main's pushes only, after the build passed (docs/ci.md "Caches").
+      - if: steps.changes.outputs.rust == 'true' && runner.environment == 'github-hosted' && github.event_name == 'push'
+        run: scripts/ci/workspace-cache.sh pack "$HOME/.cache/rb-workspace"
+      - if: steps.changes.outputs.rust == 'true' && runner.environment == 'github-hosted' && github.event_name == 'push'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/rb-workspace
+          key: ${{ steps.workspace.outputs.cache-primary-key }}
       # Not on PRs. A push runs the Kani harnesses of the crates it changed, a dispatch runs every one
       # (docs/verification.md), and so does the nightly run (properties.yml). Kani brings its own pinned nightly toolchain and bundle.
       - name: Kani (${{ steps.changes.outputs.kani }})
@@ -157,6 +186,50 @@ jobs:
           cargo kani setup
           # shellcheck disable=SC2086 # one argument per crate
           scripts/verify.sh --require kani $CRATES
+
+  # The code for macOS and Windows, and the loom tests: a job of their own because `lint` and `test`
+  # decide when a pull request is done, and these don't need what those two build.
+  cross:
+    if: contains(format(',{0},', inputs.jobs || github.event.client_payload.jobs || 'all'), ',cross,') || (inputs.jobs || github.event.client_payload.jobs || 'all') == 'all'
+    runs-on: ${{ vars.LINUX_VM_POOL && vars.LINUX_VM_POOL == github.event.pull_request.user.login && vars.LINUX_VM_POOL == github.actor && vars.LINUX_VM_POOL == github.triggering_actor && github.event.pull_request.head.repo.full_name == github.repository && format('vm-{0}-{1}-cross', github.run_id, github.run_attempt) || 'ubuntu-latest' }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # A VM of the pool comes with main's build in target/ (docs/ci.md).
+          clean: ${{ runner.environment == 'github-hosted' }}
+          ref: ${{ inputs.ref || github.event.client_payload.ref }}
+          fetch-depth: 2
+      # Docs- or web-only PR: the steps below skip and the check stays green.
+      - id: changes
+        run: scripts/ci/changes.sh
+        env:
+          EVENT: ${{ github.event_name }}
+      - if: runner.environment == 'self-hosted' && steps.changes.outputs.rust == 'true'
+        run: scripts/ci/vm-tools.sh
+      - if: steps.changes.outputs.rust == 'true' && runner.environment == 'github-hosted'
+        uses: ./.github/actions/toolchain
+      # Two more targets for the lints below. They download while the cache restores; the first
+      # lint waits for them.
+      - if: steps.changes.outputs.rust == 'true' && runner.environment == 'github-hosted'
+        run: scripts/cross-clippy.sh --prefetch aarch64-apple-darwin x86_64-pc-windows-msvc
+      - if: steps.changes.outputs.rust == 'true' && runner.environment == 'github-hosted'
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: cross
+          save-if: ${{ github.event_name == 'push' }}
+      # macOS- and Windows-only code (`cfg(unix)`/`cfg(not(unix))` arms, `target_os` gates) is
+      # type-checked and linted here, on Linux: clippy stops before codegen, so no SDK or linker.
+      - if: steps.changes.outputs.rust == 'true'
+        run: scripts/cross-clippy.sh aarch64-apple-darwin --locked --all-features --profile ci
+      - if: steps.changes.outputs.rust == 'true'
+        run: scripts/cross-clippy.sh x86_64-pc-windows-msvc --locked --all-features --profile ci
+      # loom model tests (docs/verification.md), when a file with loom tests changed: under
+      # --cfg loom, in their own target dir so they don't evict another build.
+      - name: loom
+        if: steps.changes.outputs.rust == 'true' && steps.changes.outputs.loom == 'true'
+        run: scripts/verify.sh --require loom
 
   # Each feature on its own, per package (cargo-hack, check mode): a feature-gated import that only
   # compiles under --all-features, or a crate that leans on a feature another crate turned on
@@ -195,39 +268,14 @@ jobs:
         env:
           RUSTFLAGS: -D warnings
 
-  # Dependency policy (deny.toml): one version per crate, no aws-lc/OpenSSL, RustSec advisories,
-  # licenses, sources. Reads Cargo.lock only — no compilation.
-  deny:
-    if: contains(format(',{0},', inputs.jobs || github.event.client_payload.jobs || 'all'), ',deny,') || (inputs.jobs || github.event.client_payload.jobs || 'all') == 'all'
-    runs-on: ${{ vars.LINUX_VM_POOL && vars.LINUX_VM_POOL == github.event.pull_request.user.login && vars.LINUX_VM_POOL == github.actor && vars.LINUX_VM_POOL == github.triggering_actor && github.event.pull_request.head.repo.full_name == github.repository && format('vm-{0}-{1}-deny', github.run_id, github.run_attempt) || 'ubuntu-latest' }}
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          ref: ${{ inputs.ref || github.event.client_payload.ref }}
-      - if: runner.environment == 'self-hosted'
-        run: scripts/ci/vm-tools.sh
-      - id: tools
-        if: runner.environment == 'github-hosted'
-        shell: bash
-        # Pinned in ci/tools.txt (one version for CI and `make tools`).
-        run: echo "list=$(scripts/ci/tools.sh install-action cargo-deny cargo-shear)" >> "$GITHUB_OUTPUT"
-      - uses: taiki-e/install-action@ddbdb3c12fbe943b2930a6348dda5ca57d70454f # v2.90.18
-        if: runner.environment == 'github-hosted'
-        with:
-          tool: ${{ steps.tools.outputs.list }}
-      - run: cargo deny --locked check
-      # Unused dependencies, from the manifests and sources, without a build. A false positive
-      # goes in [package.metadata.cargo-shear] ignored = [...], with a reason.
-      - run: cargo shear
-
   # crates.io semver: a PR must not break the public API of a crate that is already published
-  # (scripts/release/publish.sh api; README "Releases → crates.io"). A no-op until a crate has a
-  # release. An intended break: label the PR `breaking-change` and re-run this job (the label is
-  # read at run time, so a re-run sees it).
+  # (scripts/release/publish.sh api; README "Releases → crates.io"). An intended
+  # break: label the PR `breaking-change` and re-run this job (the label is read at run time, so a
+  # re-run sees it). It starts only once a crate has a release, which `static` looks up: until then
+  # it would hold a runner to find nothing.
   semver:
-    if: github.event_name == 'pull_request'
+    needs: static
+    if: github.event_name == 'pull_request' && needs.static.outputs.released != ''
     runs-on: ${{ vars.LINUX_VM_POOL && vars.LINUX_VM_POOL == github.event.pull_request.user.login && vars.LINUX_VM_POOL == github.actor && vars.LINUX_VM_POOL == github.triggering_actor && github.event.pull_request.head.repo.full_name == github.repository && format('vm-{0}-{1}-semver', github.run_id, github.run_attempt) || 'ubuntu-latest' }}
     timeout-minutes: 20
     permissions:
@@ -238,36 +286,34 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ inputs.ref || github.event.client_payload.ref }}
-      - name: Released crates
-        id: released
+      - name: Intended break
+        id: label
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
         run: |
           set -euo pipefail
-          crates=$(bash scripts/release/publish.sh released)
-          echo "${crates:-none}"
           labels=$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR/labels" --jq '.[].name')
           if grep -qxF breaking-change <<<"$labels"; then
             echo "::notice::labelled breaking-change: semver check skipped"
             check=false
-          elif [[ -n "$crates" ]]; then check=true; else check=false; fi
+          else check=true; fi
           echo "check=$check" >> "$GITHUB_OUTPUT"
-      - if: runner.environment == 'self-hosted' && steps.released.outputs.check == 'true'
+      - if: runner.environment == 'self-hosted' && steps.label.outputs.check == 'true'
         run: scripts/ci/vm-tools.sh
-      - if: steps.released.outputs.check == 'true' && runner.environment == 'github-hosted'
+      - if: steps.label.outputs.check == 'true' && runner.environment == 'github-hosted'
         uses: ./.github/actions/toolchain
       - id: tools
-        if: steps.released.outputs.check == 'true' && runner.environment == 'github-hosted'
+        if: steps.label.outputs.check == 'true' && runner.environment == 'github-hosted'
         shell: bash
         # Pinned in ci/tools.txt (one version for CI and `make tools`).
         run: echo "list=$(scripts/ci/tools.sh install-action cargo-semver-checks)" >> "$GITHUB_OUTPUT"
-      - if: steps.released.outputs.check == 'true' && runner.environment == 'github-hosted'
+      - if: steps.label.outputs.check == 'true' && runner.environment == 'github-hosted'
         uses: taiki-e/install-action@ddbdb3c12fbe943b2930a6348dda5ca57d70454f # v2.90.18
         with:
           tool: ${{ steps.tools.outputs.list }}
       - name: No accidental breaking change
-        if: steps.released.outputs.check == 'true'
+        if: steps.label.outputs.check == 'true'
         run: bash scripts/release/publish.sh api
 
   # Tests through nextest: one process per test, parallel across binaries, JUnit output.
@@ -333,6 +379,17 @@ jobs:
         with:
           shared-key: test
           save-if: ${{ github.event_name == 'push' }}
+      # The workspace crates, which rust-cache leaves out: main's last entry, its sources dated so
+      # cargo rebuilds only what this commit changed (scripts/ci/workspace-cache.sh, docs/ci.md).
+      - id: workspace
+        if: steps.changes.outputs.rust == 'true' && runner.environment == 'github-hosted'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/rb-workspace
+          key: workspace-test-${{ runner.os }}-${{ runner.arch }}-${{ github.sha }}
+          restore-keys: workspace-test-${{ runner.os }}-${{ runner.arch }}-
+      - if: steps.changes.outputs.rust == 'true' && runner.environment == 'github-hosted'
+        run: scripts/ci/workspace-cache.sh unpack "$HOME/.cache/rb-workspace"
       - id: tools
         if: steps.changes.outputs.rust == 'true' && runner.environment == 'github-hosted'
         shell: bash
@@ -348,15 +405,18 @@ jobs:
       # (rb_testkit::Scratch removes each on drop, panics included) or a process in its session
       # (one a test orphaned, which nextest's leak-timeout can't see once it lets go of the output).
       - if: steps.changes.outputs.rust == 'true'
-        run: scripts/leak-check.sh cargo nextest run --locked --cargo-profile ci --profile ci
+        run: scripts/leak-check.sh scripts/ci/recover.sh cargo nextest run --locked --cargo-profile ci --profile ci
         env:
           PBT_SEED: "20261212"
           PBT_FAILURE_DIR: none
-      # loom model tests (docs/verification.md), when a file with loom tests changed: under
-      # --cfg loom, in their own target dir so they don't evict this job's build.
-      - name: loom
-        if: steps.changes.outputs.rust == 'true' && steps.changes.outputs.loom == 'true'
-        run: scripts/verify.sh --require loom
+      # Saved from main's pushes only, after the build passed (docs/ci.md "Caches").
+      - if: steps.changes.outputs.rust == 'true' && runner.environment == 'github-hosted' && github.event_name == 'push'
+        run: scripts/ci/workspace-cache.sh pack "$HOME/.cache/rb-workspace"
+      - if: steps.changes.outputs.rust == 'true' && runner.environment == 'github-hosted' && github.event_name == 'push'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/rb-workspace
+          key: ${{ steps.workspace.outputs.cache-primary-key }}
       # A test that passed only on retry: a warning on the PR and a line in the summary.
       - if: always() && steps.changes.outputs.rust == 'true'
         run: scripts/ci/flaky.sh
@@ -370,20 +430,15 @@ jobs:
   # The Postgres and Valkey backends against real servers, on every Postgres major still in
   # community support: the `*_on_test_backend` tests (which `test` runs on the fakes) on a
   # throwaway database each, PgStore's contract suite, TLS to Postgres (self-signed cert from
-  # `rb cert`, trusted through RB_PG_CA) and ValkeyCache. Add a major when it ships, drop one at
-  # its end of life.
+  # `rb cert`, trusted through RB_PG_CA) and ValkeyCache. One job for every major: the tests take
+  # about a second, and the setup and build before them about 30. Add a major to POSTGRES_MAJORS when it
+  # ships, drop one at its end of life.
   integration:
-    name: integration (postgres ${{ matrix.postgres }})
     if: github.event_name != 'pull_request' && (contains(format(',{0},', inputs.jobs || github.event.client_payload.jobs || 'all'), ',integration,') || (inputs.jobs || github.event.client_payload.jobs || 'all') == 'all')
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        postgres: ["15", "16", "17", "18"]
     env:
-      RB_TEST_DATABASE_URL: postgres://rb:rb@localhost:5432/rb?sslmode=disable
-      RB_TEST_DATABASE_TLS_URL: postgres://rb:rb@localhost:5432/rb?sslmode=require
+      POSTGRES_MAJORS: "15 16 17 18"
       RB_PG_CA: ${{ github.workspace }}/pgtls/cert.pem
       RB_TEST_VALKEY_URL: redis://localhost:6379/0
     steps:
@@ -400,9 +455,9 @@ jobs:
       # Postgres and Valkey start here, in the background, and are pulled and ready by the time the
       # build is (job services would start before the first step, even when no Rust changed).
       - if: steps.changes.outputs.rust == 'true'
-        run: scripts/ci/services.sh start "$POSTGRES_MAJOR"
-        env:
-          POSTGRES_MAJOR: ${{ matrix.postgres }}
+        run: |
+          # shellcheck disable=SC2086 # one argument per major
+          scripts/ci/services.sh start $POSTGRES_MAJORS
       - if: steps.changes.outputs.rust == 'true'
         uses: ./.github/actions/toolchain
       - if: steps.changes.outputs.rust == 'true'
@@ -419,31 +474,33 @@ jobs:
         uses: taiki-e/install-action@ddbdb3c12fbe943b2930a6348dda5ca57d70454f # v2.90.18
         with:
           tool: ${{ steps.tools.outputs.list }}
+      # Builds the `rb` binary too, for the certificate below.
       - if: steps.changes.outputs.rust == 'true'
-        run: cargo build --locked --profile ci -p rb --features postgres,valkey
+        run: cargo nextest run --no-run --locked --cargo-profile ci --profile ci -p rb --features postgres,valkey --test e2e
       - if: steps.changes.outputs.rust == 'true'
         run: scripts/ci/services.sh wait
       # Postgres starts without TLS: install a cert for `localhost` and turn ssl on (reload only).
       - name: Enable TLS on Postgres
         if: steps.changes.outputs.rust == 'true'
-        env:
-          PG: ci-postgres
         run: |
           target/ci/rb cert --hosts localhost --out pgtls
-          docker cp pgtls/. "$PG":/var/lib/postgresql/tls
-          docker exec -u root "$PG" sh -c 'chown -R postgres:postgres /var/lib/postgresql/tls && chmod 600 /var/lib/postgresql/tls/key.pem'
-          docker exec -u postgres "$PG" psql -U rb -d rb \
-            -c "ALTER SYSTEM SET ssl_cert_file = '/var/lib/postgresql/tls/cert.pem'" \
-            -c "ALTER SYSTEM SET ssl_key_file = '/var/lib/postgresql/tls/key.pem'" \
-            -c "ALTER SYSTEM SET ssl = on" \
-            -c "SELECT pg_reload_conf()"
-          for _ in $(seq 20); do
-            [ "$(docker exec -u postgres "$PG" psql -U rb -d rb -Atc 'SHOW ssl')" = on ] && exit 0
-            sleep 0.5
+          scripts/ci/services.sh tls pgtls
+      # Every major runs, also after one failed.
+      - name: Tests on each Postgres major
+        if: steps.changes.outputs.rust == 'true'
+        run: |
+          failed=()
+          for major in $POSTGRES_MAJORS; do
+            echo "== Postgres $major"
+            db="postgres://rb:rb@localhost:54$major/rb"
+            RB_TEST_DATABASE_URL="$db?sslmode=disable" RB_TEST_DATABASE_TLS_URL="$db?sslmode=require" \
+              cargo nextest run --locked --cargo-profile ci --profile ci -p rb --features postgres,valkey \
+              --test e2e -E 'test(/postgres|valkey|on_test_backend/)' || failed+=("$major")
           done
-          echo "Postgres did not turn ssl on" >&2; docker logs "$PG" | tail -20; exit 1
-      - if: steps.changes.outputs.rust == 'true'
-        run: cargo nextest run --locked --cargo-profile ci --profile ci -p rb --features postgres,valkey --test e2e -E 'test(/postgres|valkey|on_test_backend/)'
+          if ((${#failed[@]} > 0)); then
+            echo "::error title=integration::failed on Postgres ${failed[*]}"
+            exit 1
+          fi
 
   # Line coverage under nextest. llvm-cov instruments every crate, so it can't share `test`'s
   # build: its own cache key. Fails below COVERAGE_FLOOR (Makefile), a floor that only rises.
@@ -527,11 +584,33 @@ jobs:
           name: rb-linux-x86_64
           path: target/release/rb
 
+  # After a main push saved its workspace entries (lint, test): the copies they supersede go now,
+  # not at the daily Audit, so one entry per job and push doesn't fill the 10 GB cache in a busy
+  # day (scripts/ci/cache-prune.sh, docs/ci.md "Caches"). Not in `ci`'s needs: a failed prune
+  # doesn't judge the merge; the Audit sweep and budget check still run daily.
+  cache-prune:
+    if: always() && github.event_name == 'push' && (needs.lint.result == 'success' || needs.test.result == 'success')
+    needs: [lint, test]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/ci
+      - run: scripts/ci/cache-prune.sh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+
   # The one check to require: red if any job above failed or was cancelled, green if the rest
   # passed or were skipped. On main it also lists the merges this run covers.
   ci:
     if: always()
-    needs: [fmt, scripts, lint, features, deny, semver, test, integration, coverage, build]
+    needs: [static, lint, cross, features, semver, test, integration, coverage, build]
     runs-on: ${{ vars.LINUX_VM_POOL && vars.LINUX_VM_POOL == github.event.pull_request.user.login && vars.LINUX_VM_POOL == github.actor && vars.LINUX_VM_POOL == github.triggering_actor && github.event.pull_request.head.repo.full_name == github.repository && format('vm-{0}-{1}-ci', github.run_id, github.run_attempt) || 'ubuntu-latest' }}
     timeout-minutes: 5
     permissions:

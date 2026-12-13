@@ -262,7 +262,7 @@ What makes it fast, and why:
   does TCP + rustls itself instead of pulling in reqwest + hyper-rustls + a platform verifier.
   ([not yet measured](docs/benchmarks.md#not-yet-measured))
 - **One version per crate.** `deny.toml` bans duplicate crate versions (each duplicate compiles a
-  crate and its subtree twice), aws-lc and OpenSSL; the CI `deny` job enforces it. Versions of
+  crate and its subtree twice), aws-lc and OpenSSL; the CI `static` job enforces it. Versions of
   crates a framework also uses track the framework: `tokio-tungstenite` stays on the version axum
   uses and moves when axum does. ([not yet measured](docs/benchmarks.md#not-yet-measured))
 - **Minimal features.** axum, hyper, hyper-util, tokio, tower-http, clap: default features off,
@@ -285,11 +285,11 @@ What makes it fast, and why:
   ([S3](docs/benchmarks.md#sizes)). `make worktree NAME=<branch>` and the recommended setup for
   running several on one machine are in [docs/development.md](docs/development.md#working-in-several-worktrees).
 
-CI (`.github/workflows/ci.yml`): `fmt` (no compile, no cache) · `lint` (clippy, check-mode cache,
-plus macOS and Windows targets from Linux via `scripts/cross-clippy.sh`)
+CI (`.github/workflows/ci.yml`): `static` (formatting, dependency policy, scripts, written rules: no compile) · `lint` (clippy, check-mode cache)
+· `cross` (clippy for the macOS and Windows targets from Linux via `scripts/cross-clippy.sh`, loom tests)
 · `test` (nextest, JUnit) · `coverage` (`cargo llvm-cov nextest`, fails below the line-coverage
 floor `COVERAGE_FLOOR` in the `Makefile`, which only ever rises; `lcov.info` artifact) ·
-`integration` (matrix over Postgres 15–18, each with Valkey 8, TLS to Postgres) · `build` (release `rb` artifact),
+`integration` (one build, tested on Postgres 15–18 and Valkey 8, TLS to Postgres) · `build` (release `rb` artifact),
 each with its own
 [rust-cache](https://github.com/Swatinem/rust-cache) key saved only from `main`, `--locked`,
 `CARGO_INCREMENTAL=0`, debuginfo-free `ci` profile, prebuilt tools via `taiki-e/install-action`.
@@ -333,10 +333,12 @@ lockfiles without upgrading anything, folds the fragments and any `[Unreleased]`
 that section as its body. Merging it runs `.github/workflows/release.yml`.
 The design is in `docs/research/release-pipeline.md`.
 
-- **What runs:** the `verify` job (`scripts/release/version.sh`) picks a mode. A push to `main`
-  that changed `workspace.package.version` to a version with no tag is a **release**; any other
-  push to `main` is a **skip** (nothing else runs). "Run workflow", the release PR and PRs touching
-  the release machinery are a **dry run**; other PRs that touch `Cargo.toml` skip. A pushed `vX.Y.Z` tag is still a release, for the manual path
+- **What runs:** in the `verify` job, [release-plan](https://github.com/kaeawc/release-plan) picks a
+  mode (`scripts/release/plan.sh`, version pinned in `ci/tools.txt`). A push to `main` that raised `workspace.package.version` to a version with no tag is a **release**; any other
+  push to `main` is a **skip** (nothing else runs). "Run workflow", the release PR, any other PR
+  that raises the version and PRs touching the release machinery are a **dry run**; other PRs that
+  touch `Cargo.toml` skip. A version that went down to one with no tag, versions that
+  don't agree, or a fact it can't read, fails the job. A pushed `vX.Y.Z` tag is still a release, for the manual path
   (`scripts/release/bump.sh 0.2.0 --push` commits and tags locally); it must match the version.
 - **The tag comes last:** the release is a draft until everything is uploaded, attested and
   verified; publishing it creates `v0.2.0` at the merged commit. A failed release leaves no tag.

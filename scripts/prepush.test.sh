@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Tests for scripts/prepush.sh: which steps a change plans, the timing lines, and the runner's
 # stop-at-first-failure and rerun output. No cargo, no network: steps are stubbed.
-# Run: bash scripts/prepush.test.sh (scripts/lint.sh runs it, so CI's `scripts` job does).
+# Run: bash scripts/prepush.test.sh (scripts/lint.sh runs it, so CI's `static` job does).
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=scripts/prepush.sh
@@ -34,7 +34,8 @@ expect_plan "" normal docs/guide.md changelog.d/x.fixed.md
 expect_plan "test" normal README.md
 expect_plan "test" normal docs/benchmarks.md
 expect_plan "test" normal .github/workflows/release.yml
-expect_plan "" normal .github/workflows/web.yml # strip:web
+expect_plan "test" normal CONTRIBUTING.md
+expect_plan "test" normal .github/workflows/web.yml # strip:web
 
 # A Rust change outside the DTO crates: fmt, both clippy passes, tests; no deny, types, web.
 expect_plan "fmt unsafe shear clippy clippy-all-features doc test" normal crates/rb-tls/src/lib.rs
@@ -56,9 +57,17 @@ expect_plan "deny shear test" normal deny.toml
 expect_plan "web" normal web/src/routes/index.tsx # strip:web
 expect_plan "fmt-desktop unsafe test desktop-clippy desktop-test" normal desktop/src/view.rs # strip:desktop
 
-# The unsafe-boundary list (AGENTS.md) and its checker plan the unsafe check.
-expect_plan "unsafe test" normal AGENTS.md
+# The unsafe-boundary list (repo-rules.toml) and its checker plan the unsafe check.
+expect_plan "unsafe test" normal repo-rules.toml
 expect_plan "unsafe test" normal scripts/check-unsafe.sh
+
+# Without a prebuilt repo-rules for the machine, the unsafe step says so and is skipped.
+intel=$(mktemp -d)
+printf '#!/bin/sh\nif [ "$1" = -m ]; then echo x86_64; else echo Darwin; fi\n' >"$intel/uname"
+chmod +x "$intel/uname"
+out="$(PATH="$intel:$PATH" step_missing unsafe)"
+rm -rf "$intel"
+[[ "$out" == *"no prebuilt binary"* || "$out" == *"needs python"* ]] || fail "unsafe isn't skipped on an Intel Mac: $out"
 
 # The gate tests itself when it changes.
 expect_plan "script-tests test" normal scripts/prepush.sh

@@ -44,9 +44,9 @@ OWN = (
     "scripts/template/new-tool-check.sh",
     TEMPLATE_FILE,
 )
-# Text that names the template's owner on purpose and stays: links to outside evidence and the
-# waaagh App broker action (docs/template.md says when to delete its workflow).
-KEEP = re.compile(r"kaeawc/(golang-build|simee|auto-mobile|waaagh)\b|~/kaeawc/")
+# Text that names the template's owner on purpose and stays: links to outside evidence, the
+# repo-rules tool and the waaagh App broker action (docs/template.md says when to delete its workflow).
+KEEP = re.compile(r"kaeawc/(golang-build|simee|auto-mobile|waaagh|lock-rules|release-plan|repo-rules)\b|~/kaeawc/")
 
 
 # --license: the SPDX expression, the license files it keeps, and the README's License section.
@@ -81,8 +81,25 @@ CONTRIBUTING_LICENSE = re.compile(
 )
 
 
-def git(*args, capture=True):
-    return subprocess.run(["git", *args], check=True, text=True, capture_output=capture).stdout
+def git(*args, capture=True, stdin=None):
+    return subprocess.run(["git", *args], check=True, text=True, capture_output=capture, input=stdin).stdout
+
+
+def move(moves):
+    """`git mv` for every {old: new}, with one git call for the index instead of one per file."""
+    taken = [new for new in moves.values() if os.path.lexists(new)]
+    if taken:
+        sys.exit(f"init: can't move onto a path that exists: {', '.join(sorted(taken))}")
+    index = []
+    for entry in git("ls-files", "-sz").split("\0"):
+        info, _, path = entry.partition("\t")
+        if path in moves:
+            none = "0" * len(info.split()[1])
+            index += [f"0 {none}\t{path}", f"{info}\t{moves[path]}"]
+    for old, new in moves.items():
+        os.makedirs(os.path.dirname(new) or ".", exist_ok=True)
+        os.rename(old, new)
+    git("update-index", "-z", "--index-info", stdin="".join(f"{e}\0" for e in index))
 
 
 def rules(name, bin_, owner, repo):
@@ -272,10 +289,8 @@ def main():
     for old, new in sorted(moves.items()):
         if a.dry_run:
             print(f"move {old} -> {new}")
-        else:
-            os.makedirs(os.path.dirname(new) or ".", exist_ok=True)
-            git("mv", old, new)
     if not a.dry_run:
+        move(moves)
         # Directories the moves emptied (symlinked license files leave none behind).
         for old in moves:
             d = os.path.dirname(old)

@@ -32,7 +32,7 @@ fmt:
 deny:             ## dependency policy: duplicates, banned crates, advisories, licenses
 	cargo deny check
 
-unsafe:           ## unsafe only in the boundary crates AGENTS.md lists
+unsafe:           ## unsafe only in the boundary crates repo-rules.toml lists
 	scripts/check-unsafe.sh
 
 ci:               ## CI's commands, fastest first (coverage, integration, cross-target clippy stay in CI); `scripts/prepush.sh` alone runs only what your change affects
@@ -111,7 +111,7 @@ docker-dev:       ## quick local image (release profile, incremental)
 tools:            ## dev tools as prebuilt binaries, at CI's versions (ci/tools.txt)
 	@command -v cargo-binstall >/dev/null || cargo install --locked $$(scripts/ci/tools.sh binstall cargo-binstall)
 	cargo binstall -y --locked $$(scripts/ci/tools.sh binstall cargo-nextest bacon sccache cargo-deny cargo-llvm-cov typos zizmor)
-	pip install --user --no-deps "actionlint-py==$$(scripts/ci/tools.sh version actionlint-py)"
+	scripts/ci/actionlint.sh
 	@echo "shellcheck $$(scripts/ci/tools.sh version shellcheck): install it from its release or your package manager"
 
 props:            ## property and model tests (tear) at 20x the runs, random seed (docs/development.md)

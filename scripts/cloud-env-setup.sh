@@ -19,7 +19,7 @@
 #
 # Versions: the toolchain from rust-toolchain.toml, every other tool from ci/tools.txt (the file
 # CI reads), and the SHA-256 of each downloaded tarball from ci/tools.sha256. Binaries go in
-# $CARGO_HOME/bin (rustup puts it on PATH), except actionlint, which pip puts in ~/.local/bin.
+# $CARGO_HOME/bin (rustup puts it on PATH).
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
 
@@ -45,7 +45,7 @@ mapfile -t crates < <(awk '!/^#/ && NF >= 2 && $3 != "-" && $1 != "cargo-binstal
 
 if $plan; then
   echo "rust $toolchain"
-  for t in cargo-binstall "${crates[@]}" shellcheck actionlint-py; do echo "$t $(version "$t")"; done
+  for t in cargo-binstall "${crates[@]}" shellcheck actionlint; do echo "$t $(version "$t")"; done
   echo "bun $(version bun)" # strip:web
   scripts/low-disk.sh status | head -1
   exit 0
@@ -81,9 +81,8 @@ trap 'rm -rf "$tmp"' EXIT
 as_root() { if [[ $(id -u) == 0 ]]; then "$@"; else sudo "$@"; fi; }
 
 system_packages() {
-  # A C compiler for ring, git and curl for everything else, xz and unzip for the tarballs, pip
-  # for actionlint.
-  local want=(build-essential pkg-config git curl ca-certificates xz-utils unzip python3-pip)
+  # A C compiler for ring, git and curl for everything else, xz and unzip for the tarballs.
+  local want=(build-essential pkg-config git curl ca-certificates xz-utils unzip)
   $desktop && want+=(libxkbcommon-dev libwayland-dev) # strip:desktop
   local missing=() p
   for p in "${want[@]}"; do
@@ -136,16 +135,6 @@ shellcheck_bin() {
     shellcheck -V | sed -n 's/^version: /shellcheck /p'
 }
 
-actionlint_py() {
-  local v
-  v=$(version actionlint-py)
-  python3 -m pip show actionlint-py 2>/dev/null | grep -qx "Version: $v" && { echo "actionlint-py $v"; return 0; }
-  # --user keeps it out of the system's packages; Ubuntu 24.04's pip refuses even that without
-  # --break-system-packages, which older pips don't know.
-  python3 -m pip install -q --user --no-deps "actionlint-py==$v" 2>/dev/null ||
-    python3 -m pip install -q --user --no-deps --break-system-packages "actionlint-py==$v"
-}
-
 # strip:web begin
 bun_bin() {
   local v bun_arch=${arch/x86_64/x64}
@@ -194,7 +183,7 @@ echo "== rust $toolchain"; rust || warn "rust $toolchain"
 echo "== cargo-binstall"; binstall || warn cargo-binstall
 echo "== cargo tools"; cargo_tools || warn "cargo tools"
 echo "== shellcheck"; shellcheck_bin || warn shellcheck
-echo "== actionlint"; actionlint_py || warn actionlint
+echo "== actionlint"; scripts/ci/actionlint.sh "$bin" || warn actionlint
 echo "== bun"; bun_bin || warn bun # strip:web
 echo "== low-disk mode"; low_disk || warn "low-disk mode"
 if $warm; then echo "== warm caches"; warm || warn "warm caches"; fi

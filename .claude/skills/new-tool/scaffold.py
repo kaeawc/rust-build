@@ -39,6 +39,7 @@ def values(dest, owner_repo, about):
     ci = (dest / ".github/workflows/ci.yml").read_text()
     pins = dict(re.findall(r"uses: ([\w./-]+)(@[0-9a-f]{40} # v[\d.]+)", ci))
     tools = dict(re.findall(r"^([\w-]+) +(\d[\w.]*)", (dest / "ci/tools.txt").read_text(), re.M))
+    sums = {name: sha for sha, name in re.findall(r"^([0-9a-f]{64}) +(\S+)", (dest / "ci/tools.sha256").read_text(), re.M)}
 
     def value(m):
         kind, _, name = m.group(1).partition(":")
@@ -52,6 +53,7 @@ def values(dest, owner_repo, about):
             "repo": owner_repo,
             "bin": owner_repo.split("/")[1],
             "about": about,
+            "actionlint-sha256": sums[f"actionlint_{tools['actionlint']}_linux_amd64.tar.gz"],
             "msrv": tomllib.loads(manifest)["workspace"]["package"]["rust-version"],
         }[kind]
 

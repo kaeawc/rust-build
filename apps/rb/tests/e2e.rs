@@ -1257,12 +1257,6 @@ fn repo_root() -> std::path::PathBuf {
     std::path::absolute(&manifest).expect("an absolute manifest dir").join("../..")
 }
 
-/// Lines in Rust `source` that bake the manifest dir into a binary at compile time.
-fn baked_manifest_dirs(source: &str) -> Vec<usize> {
-    let needle = concat!("env!(", "\"CARGO_MANIFEST_DIR\")");
-    source.lines().enumerate().filter(|(_, l)| l.contains(needle)).map(|(i, _)| i + 1).collect()
-}
-
 fn rust_sources(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
     let Ok(entries) = std::fs::read_dir(dir) else { return };
     for entry in entries.flatten() {
@@ -1276,64 +1270,6 @@ fn rust_sources(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
             out.push(path);
         }
     }
-}
-
-/// One version per tool (ci/tools.txt): every tarball `scripts/cloud-env-setup.sh` downloads at
-/// the pinned version has a SHA-256 in ci/tools.sha256, so bumping a version without its hash fails
-/// here, not on someone's new VM.
-/// The web workflows' `BUN_VERSION` is the pinned bun too. strip:web
-#[test]
-fn tool_pins_agree_across_ci_and_the_setup_script() {
-    let tools = repo_file("ci/tools.txt");
-    let version = |tool: &str| {
-        tools
-            .lines()
-            .filter(|l| !l.starts_with('#'))
-            .find_map(|l| {
-                let mut f = l.split_whitespace();
-                (f.next() == Some(tool)).then(|| f.next().expect("a version").to_string())
-            })
-            .unwrap_or_else(|| panic!("ci/tools.txt: no {tool}"))
-    };
-    let sums = repo_file("ci/tools.sha256");
-    let names: Vec<&str> = sums.lines().filter_map(|l| l.split_whitespace().nth(1)).collect();
-    let (binstall, shellcheck) = (version("cargo-binstall"), version("shellcheck"));
-    let mut wants = Vec::new();
-    for arch in ["x86_64", "aarch64"] {
-        wants.push(format!("cargo-binstall-{binstall}-{arch}-unknown-linux-musl.tgz"));
-        wants.push(format!("shellcheck-v{shellcheck}.linux.{arch}.tar.xz"));
-    }
-    // strip:web begin
-    let bun = version("bun");
-    for wf in ["web.yml", "audit.yml", "release.yml"] {
-        let text = repo_file(&format!(".github/workflows/{wf}"));
-        let pinned: Vec<&str> = text.lines().filter_map(|l| l.trim().strip_prefix("BUN_VERSION:")).map(str::trim).collect();
-        assert_eq!(pinned, [bun.as_str()], "{wf}: BUN_VERSION vs ci/tools.txt");
-    }
-    for arch in ["x64", "aarch64"] {
-        wants.push(format!("bun-{bun}-linux-{arch}.zip"));
-    }
-    // strip:web end
-    for want in &wants {
-        assert!(names.contains(&want.as_str()), "ci/tools.sha256 has no {want}: add its SHA-256");
-    }
-}
-
-/// MSRV policy (docs/development.md#msrv): `rust-version` is the pinned toolchain's minor version,
-/// and clippy's `msrv` says the same, so a toolchain bump moves all three together.
-#[test]
-fn msrv_matches_the_pinned_toolchain() {
-    fn quoted_value(file: &str, key: &str) -> String {
-        let text = repo_file(file);
-        let line = text.lines().find(|l| l.trim_start().starts_with(key)).unwrap_or_else(|| panic!("{file}: no {key}"));
-        line.split('"').nth(1).unwrap_or_else(|| panic!("{file}: {key} is not quoted")).to_string()
-    }
-    let channel = quoted_value("rust-toolchain.toml", "channel");
-    let minor: String = channel.split('.').take(2).collect::<Vec<_>>().join(".");
-    let rust_version = quoted_value("Cargo.toml", "rust-version");
-    let clippy_msrv = quoted_value("clippy.toml", "msrv");
-    assert_eq!(rust_version, minor, "Cargo.toml rust-version vs rust-toolchain.toml channel {channel}");
-    assert_eq!(clippy_msrv, rust_version, "clippy.toml msrv vs Cargo.toml rust-version");
 }
 
 // strip:bazel begin
@@ -1357,24 +1293,6 @@ fn bazel_names_every_crate_and_the_pinned_toolchain() {
     assert!(module.contains(&format!("versions = [\"{channel}\"]")), "MODULE.bazel: toolchain isn't {channel}");
 }
 // strip:bazel end
-
-#[test]
-fn no_compile_time_manifest_dir_outside_build_scripts() {
-    let root = repo_root();
-    let mut files = Vec::new();
-    for dir in ["apps", "crates", "desktop"] {
-        rust_sources(&root.join(dir), &mut files);
-    }
-    assert!(files.len() > 10, "found only {files:?}");
-    let hits: Vec<String> = files
-        .iter()
-        .flat_map(|f| {
-            let src = std::fs::read_to_string(f).unwrap_or_default();
-            baked_manifest_dirs(&src).into_iter().map(move |n| format!("{}:{n}", f.display()))
-        })
-        .collect();
-    assert!(hits.is_empty(), "read CARGO_MANIFEST_DIR at run time (std::env::var_os), not with env!: {hits:?}");
-}
 
 /// Lines in `source` (at `depth` directories below its crate root) whose `include_str!` or
 /// `include_bytes!` path climbs out of the crate. `cargo package` leaves such files out, so the
@@ -1434,13 +1352,6 @@ fn include_outside_crate_is_found() {
     assert_eq!(includes_outside_crate(src, 1), vec![2]);
     assert_eq!(includes_outside_crate(src, 0), vec![1, 2]);
     assert_eq!(includes_outside_crate("include_str!(concat!(\"../migrations/\", $file))", 1), Vec::<usize>::new());
-}
-
-#[test]
-fn baked_manifest_dir_is_found() {
-    let src = concat!("let a = 1;\nlet p = env!(", "\"CARGO_MANIFEST_DIR\");\n");
-    assert_eq!(baked_manifest_dirs(src), vec![2]);
-    assert_eq!(baked_manifest_dirs("std::env::var_os(\"CARGO_MANIFEST_DIR\")"), [] as [usize; 0]);
 }
 
 /// `rb devup` drives the repo's `docker-compose.yml`; `rb devup env` must point at what it
@@ -1663,15 +1574,24 @@ fn index_line(name: &str, vers: &str) -> String {
     format!("{{\"name\":\"{name}\",\"vers\":\"{vers}\"}}\n")
 }
 
-#[test]
+/// `publish_workspace` with its sparse index (layout 2/ab, 3/a/abc, be/ta/beta): `ab` is up,
+/// `abc` has only an older release, `beta` has none. Returns (workspace, index).
 #[cfg(unix)]
-fn publish_skips_crates_on_the_index_and_a_rerun_publishes_nothing() {
-    let ws = publish_workspace("publish");
+fn publish_workspace_with_index(name: &str) -> (rb_testkit::Scratch, std::path::PathBuf) {
+    let ws = publish_workspace(name);
     let index = ws.join("index");
-    // Sparse index layout: 2/ab, 3/a/abc, be/ta/beta. `ab` is up, `abc` has only an older release.
     write(&index.join("2/ab"), &index_line("ab", "0.2.0"));
     write(&index.join("3/a/abc"), &index_line("abc", "0.1.0"));
+    (ws, index)
+}
 
+// publish.sh's cases are separate tests, each on its own workspace, so nextest runs them in
+// parallel (benchmarks L5, #103).
+
+#[test]
+#[cfg(unix)]
+fn publish_lists_packages_and_finds_the_crates_not_on_the_index() {
+    let (ws, index) = publish_workspace_with_index("publish-list");
     let (ok, out, calls) = publish_sh(&ws, &index, "list");
     assert!(ok && calls.is_empty());
     assert_eq!(out, "ab 0.2.0\nabc 0.2.0\nbeta 0.2.0\n", "gamma has publish = false");
@@ -1681,16 +1601,27 @@ fn publish_skips_crates_on_the_index_and_a_rerun_publishes_nothing() {
     let (ok, out, _) = publish_sh(&ws, &index, "pending");
     assert!(ok);
     assert_eq!(out, "abc 0.2.0\nbeta 0.2.0\n");
-    let (ok, _, calls) = publish_sh(&ws, &index, "semver");
-    assert!(ok);
-    assert_eq!(calls, "semver-checks check-release -p abc\n", "beta has no earlier release to compare with");
     let (ok, out, _) = publish_sh(&ws, &index, "unpublished");
     assert!(ok);
     assert_eq!(out, "beta\n", "only beta has no version at all: trusted publishing can't create it");
+}
+
+#[test]
+#[cfg(unix)]
+fn publish_skips_crates_on_the_index() {
+    let (ws, index) = publish_workspace_with_index("publish");
+    let (ok, _, calls) = publish_sh(&ws, &index, "semver");
+    assert!(ok);
+    assert_eq!(calls, "semver-checks check-release -p abc\n", "beta has no earlier release to compare with");
     let (ok, _, calls) = publish_sh(&ws, &index, "publish");
     assert!(ok);
     assert_eq!(calls, "publish --locked -p abc -p beta\n");
+}
 
+#[test]
+#[cfg(unix)]
+fn publish_rerun_carries_on_and_a_finished_release_publishes_nothing() {
+    let (ws, index) = publish_workspace_with_index("publish-rerun");
     // Stopped after abc reached the index (a rate limit, say): the rerun carries on with beta.
     write(&index.join("3/a/abc"), &(index_line("abc", "0.1.0") + &index_line("abc", "0.2.0")));
     let (ok, _, calls) = publish_sh(&ws, &index, "publish");
@@ -1884,20 +1815,7 @@ fn set_version_rewrites_the_workspace_version_and_internal_pins() {
     assert_eq!(run("1.2").status.code(), Some(2), "a malformed version is refused");
 }
 
-/// The repository itself: internal deps carry the exact pin set-version.sh rewrites.
-#[test]
-fn internal_dependencies_are_pinned_to_the_workspace_version() {
-    let root = repo_file("Cargo.toml");
-    let version =
-        root.split("[workspace.package]\nversion = \"").nth(1).and_then(|r| r.split('"').next()).expect("workspace.package.version");
-    let pins: Vec<&str> = root.lines().filter(|l| l.starts_with("rb-") && l.contains("path = ")).collect();
-    assert_ne!(pins, [] as [&str; 0]);
-    for pin in pins {
-        assert!(pin.contains(&format!("version = \"={version}\"")), "{pin}: pin it with version = \"={version}\"");
-    }
-}
-
-// The release-PR flow (README "Releases"): changelog.sh, version.sh, release.sh and notes.sh,
+// The release-PR flow (README "Releases"): changelog.sh, release.sh and notes.sh,
 // run against throwaway git repositories with a local bare origin and stand-ins for cargo and gh.
 
 /// Runs `git args` in `dir` with a fixed identity; panics on failure. Returns stdout.
@@ -1956,11 +1874,6 @@ fn release_repo(name: &str, changelog: &str) -> rb_testkit::Scratch {
     git(&dir, &["add", "-A"]);
     git(&dir, &["commit", "-qm", "init"]);
     dir
-}
-
-#[cfg(unix)]
-fn mode(out: &str) -> &str {
-    out.lines().find_map(|l| l.strip_prefix("mode=")).unwrap_or_else(|| panic!("no mode in {out}"))
 }
 
 #[test]
@@ -2236,86 +2149,6 @@ fn license_is_one_choice_everywhere() {
     let (code, out, err) = release_script(&root, "license.sh", &["--brew"], &[]);
     let brew = if files.len() == 2 { "license any_of: [\"MIT\", \"Apache-2.0\"]".to_owned() } else { format!("license \"{spdx}\"") };
     assert_eq!((code, out.trim()), (Some(0), brew.as_str()), "{err}");
-}
-
-#[test]
-#[cfg(unix)]
-fn version_decides_release_skip_or_dry_run() {
-    let dir = release_repo("version", CHANGELOG);
-    let first = git(&dir, &["rev-parse", "HEAD"]);
-    let version = |env: &[(&str, &str)]| release_script(&dir, "version.sh", &[], env);
-    let main = |before: &str| version(&[("EVENT", "push"), ("REF_TYPE", "branch"), ("REF_NAME", "main"), ("BEFORE", before)]);
-
-    // A push to main that didn't move the version: nothing to release.
-    let (code, out, err) = main(&first);
-    assert_eq!(code, Some(0), "{err}");
-    assert_eq!(mode(&out), "skip");
-    assert!(out.contains("\npublish=false\n"));
-
-    // A merged release PR: the version moved and has no tag.
-    let (code, _, err) = release_script(&dir, "set-version.sh", &["0.9.0"], &[]);
-    assert_eq!(code, Some(0), "{err}");
-    git(&dir, &["commit", "-qam", "Release v0.9.0"]);
-    let (_, out, _) = main(&first);
-    assert_eq!(mode(&out), "release", "{out}");
-    for line in ["version=0.9.0", "tag=v0.9.0", "label=0.9.0", "publish=true", "prerelease=false"] {
-        assert!(out.lines().any(|l| l == line), "{line} missing from {out}");
-    }
-    let (_, out, _) = main("0000000000000000000000000000000000000000");
-    assert_eq!(mode(&out), "release", "an unknown previous version counts as changed");
-
-    // Once published the tag exists: rerunning that push (or a manual bump.sh push) is a skip.
-    git(&dir, &["tag", "v0.9.0"]);
-    let (_, out, _) = main(&first);
-    assert_eq!(mode(&out), "skip", "{out}");
-
-    // A pushed tag releases when it matches, and is an error when it doesn't.
-    let (code, out, _) = version(&[("EVENT", "push"), ("REF_TYPE", "tag"), ("REF_NAME", "v0.9.0")]);
-    assert_eq!((code, mode(&out)), (Some(0), "release"));
-    let (code, _, err) = version(&[("EVENT", "push"), ("REF_TYPE", "tag"), ("REF_NAME", "v0.9.1")]);
-    assert_eq!(code, Some(1));
-    assert!(err.contains("does not match"), "{err}");
-    let (code, _, _) = version(&[("EVENT", "push"), ("REF_TYPE", "tag"), ("REF_NAME", "vnext")]);
-    assert_eq!(code, Some(1));
-
-    // Dispatch is a dry run, labeled as a dev build.
-    let (_, out, _) = version(&[("EVENT", "workflow_dispatch"), ("REF_TYPE", "branch"), ("REF_NAME", "x")]);
-    assert_eq!(mode(&out), "dry-run");
-    assert!(out.lines().any(|l| l.starts_with("label=0.9.0-dev.")), "{out}");
-
-    // PRs: the release PR and PRs that edit the release build are dry runs; a PR that only
-    // touched Cargo.toml (a dependency bump) skips.
-    let base = git(&dir, &["rev-parse", "HEAD"]);
-    let pr = |head_ref: &str, base: &str| version(&[("EVENT", "pull_request"), ("HEAD_REF", head_ref), ("BASE", base)]);
-    let toml = std::fs::read_to_string(dir.join("Cargo.toml")).expect("read Cargo.toml");
-    write(&dir.join("Cargo.toml"), &format!("{toml}\n# a dependency bump\n"));
-    git(&dir, &["commit", "-qam", "bump a dependency"]);
-    let (code, out, err) = pr("dependabot/cargo/x", &base);
-    assert_eq!((code, mode(&out)), (Some(0), "skip"), "{out}{err}");
-    let (_, out, _) = pr("release/v0.9.1", &base);
-    assert_eq!(mode(&out), "dry-run", "the release PR builds everything before it merges");
-    assert!(out.lines().any(|l| l == "publish=false"), "{out}");
-    let (_, out, _) = pr("dependabot/cargo/x", "");
-    assert_eq!(mode(&out), "dry-run", "unknown changed files run the build");
-    std::fs::create_dir_all(dir.join("scripts/release")).expect("mkdir");
-    write(&dir.join("scripts/release/new.sh"), "true\n");
-    git(&dir, &["add", "-A"]);
-    git(&dir, &["commit", "-qm", "edit the release build"]);
-    let (_, out, _) = pr("feature", &base);
-    assert_eq!(mode(&out), "dry-run", "{out}");
-
-    // A prerelease version.
-    release_script(&dir, "set-version.sh", &["1.0.0-rc.1"], &[]);
-    let (_, out, _) = version(&[("EVENT", "workflow_dispatch")]);
-    assert!(out.lines().any(|l| l == "prerelease=true"), "{out}");
-    // strip:desktop begin
-    // A desktop version that drifted.
-    let desktop = std::fs::read_to_string(dir.join("desktop/Cargo.toml")).expect("read desktop");
-    write(&dir.join("desktop/Cargo.toml"), &desktop.replace("1.0.0-rc.1", "1.0.0"));
-    let (code, _, err) = version(&[("EVENT", "workflow_dispatch")]);
-    assert_eq!(code, Some(1));
-    assert!(err.contains("desktop/Cargo.toml version 1.0.0"), "{err}");
-    // strip:desktop end
 }
 
 /// A repo (`release_repo`) pushed to a local bare origin, and stand-ins for cargo and gh that

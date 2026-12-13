@@ -2,8 +2,8 @@
 
 The workspace sets `unsafe_code = "forbid"` (`[workspace.lints.rust]`), and that stays the default.
 When `unsafe` is unavoidable (FFI, mmap, signal masks, zero-copy buffers), it goes in a **boundary
-crate**: a thin crate listed under "Unsafe boundaries" in AGENTS.md. Nothing else uses `unsafe`,
-and nobody scatters `#[allow]`s or drops the workspace lints to get there.
+crate**: a thin crate listed in `allow` of the rule `unsafe` in `repo-rules.toml`. Nothing else uses
+`unsafe`, and nobody scatters `#[allow]`s or drops the workspace lints to get there.
 
 `crates/rb-boundary-example` is the compiled example.
 
@@ -48,6 +48,8 @@ and nobody scatters `#[allow]`s or drops the workspace lints to get there.
    `cargo +nightly miri test -p <crate>`. For FFI-heavy crates, AddressSanitizer
    (`RUSTFLAGS=-Zsanitizer=address`, nightly, Linux) is the complement.
 
-6. **List it.** Add the crate to "Unsafe boundaries" in AGENTS.md in the same PR.
-   `scripts/check-unsafe.sh` (CI `fmt` job) fails on `unsafe` outside listed paths and on a listed
-   crate missing the boundary lints.
+6. **List it.** Add `<crate directory>/**`, with the reason it needs `unsafe`, to `allow` of the rule
+   `unsafe` in `repo-rules.toml`, in the same PR. It is the only list. `scripts/check-unsafe.sh` (CI's
+   `static` job and the pre-push gate) fails on `unsafe` or an `unsafe_code` opt-out outside the
+   listed crates, and on a listed crate that doesn't exist, uses no `unsafe` or lacks a boundary lint
+   (`unsafe_op_in_unsafe_fn`, `undocumented_unsafe_blocks`, `multiple_unsafe_ops_per_block`).

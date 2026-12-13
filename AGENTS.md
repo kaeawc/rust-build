@@ -9,7 +9,7 @@ Rust port of golang-build: API server, CLI clients, TLS tunnel, and a Rune deskt
 - New dependencies go in root `[workspace.dependencies]` with `default-features = false` and only
   the features used; crates reference them with `{ workspace = true }`. Never add a crate that
   pulls `aws-lc-rs`/`aws-lc-sys` — TLS stays on `ring` (`cargo tree -i aws-lc-rs` must fail).
-- One version of every crate (`deny.toml`, CI `deny` job). If a bump would duplicate a crate a
+- One version of every crate (`deny.toml`, CI `static` job). If a bump would duplicate a crate a
   framework also uses (`tokio-tungstenite` under axum), match the framework's version, bump both
   together, and add a Dependabot `ignore`. A `skip` in `deny.toml` only for duplicates we can't
   control, with a reason.
@@ -35,7 +35,7 @@ Rust port of golang-build: API server, CLI clients, TLS tunnel, and a Rune deskt
   TLA+, loom, Kani: docs/verification.md.
 - Data-layer behavior is checked against the real server, not only the fake: write the test once
   as `*_on_test_backend`, opening its store through `test_database()` (the fake, or a throwaway
-  Postgres database when `RB_TEST_DATABASE_URL` is set); CI's `integration` matrix runs it on
+  Postgres database when `RB_TEST_DATABASE_URL` is set); CI's `integration` job runs it on
   every supported Postgres major. Passing on the fake but failing on Postgres is a bug; a check
   skipped for a gap in the fake cites the issue filed for it.
 - Doctests are disabled.
@@ -54,9 +54,7 @@ Rust port of golang-build: API server, CLI clients, TLS tunnel, and a Rune deskt
   targets): a module that parses them sets `#![deny(clippy::arithmetic_side_effects)]`
   (`rb_tunnel::target`) and uses `checked_*`/`try_from`; the `i686` workflow tests on 32 bits.
 - Line coverage has a floor (`COVERAGE_FLOOR`, `make coverage`): raise it, never lower it.
-- No `unsafe` outside the crates in "Unsafe boundaries" below; the workspace forbids it. A new
-  boundary crate follows `docs/unsafe-boundaries.md` and is listed there in the same PR
-  (`scripts/check-unsafe.sh` enforces both).
+- No `unsafe` outside the boundary crates ("Unsafe boundaries" below); the workspace forbids it.
 - Web: schedule through `Timer` (`web/src/lib/timer.ts`), never bare `setTimeout`; pages take the
   `ApiClient` interface, and tests use `test/fakes` instead of mocking libraries. After changing a
   serialized DTO, run `make types` and commit `web/src/api/gen`. Add shadcn components with
@@ -115,12 +113,13 @@ cargo fmt --all
 cargo deny check             # dependency policy (cargo binstall cargo-deny)
 scripts/cross-clippy.sh x86_64-pc-windows-msvc   # lint another target's cfg arms (also aarch64-apple-darwin)
 scripts/check-unsafe.sh      # unsafe only in listed boundary crates, with SAFETY lints
+scripts/ci/repo-rules.sh origin/main   # repo-rules.toml
 cd desktop && cargo test     # Rune headless view tests
 make web-test                # web: lint, types, unit tests + coverage gate, knip, build (bun)
 make web-e2e                 # web: Playwright + axe against rb serve --features web
 # Postgres/Valkey integration (`*_on_test_backend` use the fakes and the rest skip unless
 # RB_TEST_DATABASE_URL, RB_TEST_DATABASE_TLS_URL + RB_PG_CA, RB_TEST_VALKEY_URL are set; CI's
-# `integration` matrix sets them, once per supported Postgres major):
+# `integration` job sets them, once per supported Postgres major):
 cargo nextest run -p rb --features postgres,valkey --test e2e -E 'test(/postgres|valkey|on_test_backend/)'
 ```
 
@@ -128,11 +127,10 @@ After any change: `cargo c && cargo lint && cargo t`. Before pushing: `scripts/p
 
 ## Unsafe boundaries
 
-The only paths allowed to use `unsafe`. Each must set the boundary lints (`// SAFETY:` on every
-block) and run its tests under Miri (`.github/workflows/miri.yml`). Keep them thin: logic stays in
-safe crates.
-
-- `crates/rb-boundary-example` — template example: a `MaybeUninit` byte ring buffer.
+The only crates allowed to use `unsafe` are the `allow` entries of the rule `unsafe` in
+`repo-rules.toml`. Each must set the boundary lints (`// SAFETY:` on every block) and run its tests
+under Miri (`.github/workflows/miri.yml`). `scripts/check-unsafe.sh` checks the list and the lints.
+Keep them thin: logic stays in safe crates. To add one, follow `docs/unsafe-boundaries.md`.
 
 ## Map
 
@@ -140,6 +138,7 @@ safe crates.
 - `crates/rb-tokens` — HS256 tokens.
 - `crates/rb-attest` — pre-push attestations: tree key, signed statement, signer allowlist, verify; the `rb-attest` binary (docs/attest.md).
 - `crates/rb-testkit` — test support (dev-dependency only): `Scratch` directories removed on drop.
+- `crates/rb-classify` — CI change classifier (`changes.sh`'s rules, kept in step by a test), per-job inputs, audit of files tests read (`ci/runtime-reads.txt`), and of an strace log of a test run (`trace.rs`, `reads.yml` on main).
 - `crates/rb-tls` — rustls (ring) server/client configs, self-signed certs, key file permissions (`keyfile`: the `cfg`-gating example).
 - `crates/rb-server` — axum router (`api.rs`), capability table (`methods.rs`) and its MCP front (`mcp.rs`), serve loop (`serve.rs`), state/probes, traffic recorder, `UserStore`.
 - `crates/rb-db` — Postgres pool + TLS (`pg.rs`, feature `postgres`), golang-migrate-compatible migrations (`migrate.rs`, files in `crates/rb-db/migrations`), `ValkeyCache` (`valkey.rs`, feature `valkey`). Features on `apps/rb`: `postgres`, `valkey`, `full`.

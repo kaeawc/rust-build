@@ -74,16 +74,15 @@ pass on files your branch changed, and CI, which builds from scratch, disagrees.
 
 So code that reads repository files resolves the path at run time:
 `std::env::var_os("CARGO_MANIFEST_DIR")`, which cargo and nextest set for test processes and
-`cargo run`. Build scripts may use it either way. The e2e test
-`no_compile_time_manifest_dir_outside_build_scripts` fails on any `env!("CARGO_MANIFEST_DIR")`
-outside a `build.rs`. If you do move a worktree, run `cargo clean -p <crate>` for any crate whose
-build output still records a path.
+`cargo run`, and cargo sets for build scripts. The `baked-manifest-dir` rule in `repo-rules.toml`
+(CI's `static` job) fails on any `env!("CARGO_MANIFEST_DIR")`. If you do move a worktree, run
+`cargo clean -p <crate>` for any crate whose build output still records a path.
 
 ## MSRV
 
 The minimum supported Rust version follows the pinned toolchain: `rust-version` in `Cargo.toml`
 is `rust-toolchain.toml`'s `channel` without the patch, and `clippy.toml`'s `msrv` matches it
-(the e2e test `msrv_matches_the_pinned_toolchain` fails when they drift). Resolver 3 picks
+(the `msrv` rule in `repo-rules.toml`, which CI's `static` job checks). Resolver 3 picks
 dependency versions compatible with `rust-version`, so a wrong value silently changes resolution.
 
 Bump them together, with Rune's toolchain (`desktop/`). Dependabot's `rust-toolchain` PR is the
@@ -122,6 +121,34 @@ failures show up on purpose (docs/timing-tests.md). CI does not retry a failed t
 retry ever be configured, `scripts/ci/flaky.sh` lists every test that passed only on retry as a
 warning on the PR and in the job summary. A heavy test joins a nextest test group (`.config/nextest.toml`)
 with a reason; a slow test gets an override with a reason, never a global timeout bump.
+
+### Which test runner
+
+Use `cargo t` (nextest) in the inner loop as well as in CI. On this suite it is the faster runner,
+quiet or loaded: 5.6 s against 6.7 s for `cargo test --workspace` on a quiet 4-CPU VM
+([B10](benchmarks.md#build-loop)), 17.8 s against 19.5 s under a CPU and fork burner
+([B11](benchmarks.md#build-loop)). libtest spends less CPU (no process per test), but it runs one
+binary after another, so each binary's few multi-second socket and process tests wait in line.
+nextest at 2× cores threads was faster still (5.2 s and 14.7 s), since many tests wait on sockets
+and child processes; `--test-threads 8` is yours to pass, not a default, until other hosts are
+measured.
+
+A workspace of hundreds of sub-millisecond tests can turn this around, since there the process per
+test dominates (reported in #147, not measured here: [pending](benchmarks-pending.md)). Re-run
+B10's command before switching runners, here or in a repository made from this template.
+
+`cargo test` stays the tool for what needs one process: `make props`, the first pass of
+`make stress`, and the scheduled `properties` and `i686` workflows. Two things to know when you
+read its results:
+
+- **A test that fails under `cargo test` and passes under nextest** usually shares process-wide
+  state with another test in its binary: a `static`, an environment variable, the current
+  directory. nextest's process per test hides that, and pull requests run only nextest, so the
+  first sign is often a scheduled libtest run after the merge. Treat it as a bug in the test or
+  the code, not as a flake.
+- **A SLOW report on a loaded host** is often process start and scheduling, not the test. Re-run
+  the test alone (`cargo nextest run -E 'test(=<name>)'`) before adding a timeout override or a
+  test group.
 
 
 ## Property and model tests
@@ -345,7 +372,7 @@ installs everything a session needs, and the versions match CI's:
   - nextest, deny, llvm-cov, typos, zizmor and the rest, through `cargo binstall`;
   - shellcheck, bun and cargo-binstall itself, as release tarballs checked against
     `ci/tools.sha256`;
-  - actionlint, from its PyPI wheel, as CI installs it.
+  - actionlint, the same way, through the script CI uses (`scripts/ci/actionlint.sh`).
 
 It then warms the caches with `cargo fetch`, `cargo check --all-targets` and
 `cargo nextest run --no-run`, so the first `cargo c` and `cargo t` don't start cold.
@@ -366,9 +393,9 @@ and the script exits 0 so that a setup hook still boots; `--strict` exits 1 inst
 - **Codespaces and VS Code.** `.devcontainer/devcontainer.json` runs the same script on create.
 - **Bumping a tool.** Change its line in `ci/tools.txt`. For a tool the script downloads as a
   tarball (cargo-binstall, shellcheck, bun), also add the new tarball's SHA-256 to
-  `ci/tools.sha256`, for both x86_64 and aarch64. Bun's release publishes its sums in
-  `SHASUMS256.txt`. The e2e test `tool_pins_agree_across_ci_and_the_setup_script` fails when a
-  hash is missing, or when the workflows' `BUN_VERSION` differs from `ci/tools.txt`.
+  `ci/tools.sha256`, for both x86_64 and aarch64; actionlint needs all four platforms. Bun's release publishes its sums in
+  `SHASUMS256.txt`. `scripts/ci/repo-rules.sh origin/main` (CI's `static` job) fails when a hash
+  is missing, or when the workflows' `BUN_VERSION` differs from `ci/tools.txt`.
 
 ## Small VMs: low-disk mode
 

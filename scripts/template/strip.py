@@ -81,6 +81,7 @@ COMPONENTS = {
             "apps/rb/BUILD.bazel",
             "crates/rb-attest/BUILD.bazel",
             "crates/rb-boundary-example/BUILD.bazel",
+            "crates/rb-classify/BUILD.bazel",
             "crates/rb-client/BUILD.bazel",
             "crates/rb-core/BUILD.bazel",
             "crates/rb-db/BUILD.bazel",
@@ -111,11 +112,11 @@ COMPONENTS = {
             ".github/workflows/miri.yml",
         ),
         edits=(
-            Edit("AGENTS.md", "and run its tests under Miri (`.github/workflows/miri.yml`).", "and run its tests under Miri (docs/unsafe-boundaries.md)."),
+            Edit("AGENTS.md", " and run its tests\nunder Miri (`.github/workflows/miri.yml`).", " and run its tests\nunder Miri."),
             Edit(
                 "AGENTS.md",
-                "- `crates/rb-boundary-example` — template example: a `MaybeUninit` byte ring buffer.\n",
-                "None yet: no crate may use `unsafe`.\n",
+                "To add one, follow `docs/unsafe-boundaries.md`.\n",
+                "None yet; to add one, follow `docs/unsafe-boundaries.md`.\n",
             ),
             Edit(
                 "docs/unsafe-boundaries.md",
@@ -186,7 +187,6 @@ COMPONENTS = {
                 "3. Optional repository variables: `RELEASE_DESKTOP=false` skips the desktop app,\n   `HOMEBREW_TAP=false` skips the tap.",
                 "3. Optional repository variable: `HOMEBREW_TAP=false` skips the tap.",
             ),
-            Edit("apps/rb/tests/e2e.rs", '["apps", "crates", "desktop"]', '["apps", "crates"]'),
             Edit("crates/rb-core/src/lib.rs", "the server, client, CLI and desktop app.", "the server, client and CLI."),
             Edit("crates/rb-server/src/store.rs", "//! tests, demos and the desktop app's embedded server.", "//! tests and demos."),
             Edit("apps/rb/tests/e2e.rs", "this checkout's Cargo.toml (and desktop/Cargo.toml) plus", "this checkout's Cargo.toml plus"),

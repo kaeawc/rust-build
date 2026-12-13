@@ -23,11 +23,11 @@ later run can drop more.
 | Component | Removes |
 | --- | --- |
 | `bazel` | `MODULE.bazel`, `bazel/`, every `BUILD.bazel`, `.bazel*`, `buildbuddy.yaml` and `docs/bazel.md`. Cargo builds everything on its own. |
-| `desktop` | `desktop/` (the Rune app, its own workspace and lockfile), `desktop.yml`, the release jobs `build-desktop` and `smoke-desktop` with `package-desktop.sh` and `smoke-desktop.sh`, the desktop parts of `version.sh`, `set-version.sh`, `bump.sh`, `release.sh`, `notes.sh` and their e2e tests, the audit and Dependabot entries, the `desktop*` Makefile targets and bacon job, and the README, AGENTS.md and docs sections. |
+| `desktop` | `desktop/` (the Rune app, its own workspace and lockfile), `desktop.yml`, the release jobs `build-desktop` and `smoke-desktop` with `package-desktop.sh` and `smoke-desktop.sh`, the desktop parts of `plan.sh`, `set-version.sh`, `bump.sh`, `release.sh`, `notes.sh` and their e2e tests, the audit and Dependabot entries, the `desktop*` Makefile targets and bacon job, and the README, AGENTS.md and docs sections. |
 | `web` | `web/`, `crates/rb-web`, the `web` feature of `apps/rb` (and its place in `full`), the ts-rs `ts` features and their `cfg_attr` lines, `web.yml`, the release `web` job and `web-dist` downloads, the Docker `web` stage, the audit and Dependabot entries, the `web*`/`types`/`serve-web` Makefile targets, the CLI smoke test's UI check, and the README "Web UI" section. |
 | `tunnel` | `crates/rb-tunnel`, `rb tunnel` (`apps/rb/src/cmd/tunnel.rs` and its registration), the tunnel e2e tests, the `rb_tunnel_*` metrics families in `rb-telemetry`, the README "Tunnel" section and command row, and the `tunnel_path` and `allow_rules` fuzz targets (from `fuzz/Cargo.toml`, `fuzz.yml` and `docs/fuzzing.md`) when `fuzz` stays. |
 | `fuzz` | `fuzz/` (its own workspace on nightly), `fuzz.yml`, `docs/fuzzing.md` and `cargo-fuzz` in `ci/tools.txt`. |
-| `boundary-example` | `crates/rb-boundary-example` and `miri.yml`. `scripts/check-unsafe.sh` and `docs/unsafe-boundaries.md` keep working with no boundary crate: `unsafe` is then allowed nowhere, and the doc says how to add the first one. |
+| `boundary-example` | `crates/rb-boundary-example` and `miri.yml`. The `allow` list of the rule `unsafe` in `repo-rules.toml` is then empty, so `unsafe` is allowed nowhere; `docs/unsafe-boundaries.md` says how to add the first crate. |
 
 Each component also leaves the workspace (`members`, `exclude`, `[workspace.dependencies]`),
 `Cargo.lock`, CI change detection (`scripts/ci/changes.sh`, `fragment.sh`, `dispatch.sh`) and
