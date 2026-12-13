@@ -83,7 +83,8 @@ id = "bun-sha256"
 why = "a new version needs its SHA-256 in ci/tools.sha256"
 at = [
     { file = "ci/tools.txt", pattern = '^bun\s+(\S+)' },
-    { file = "ci/tools.sha256", pattern = '  bun-([\d.]+)-linux-' },
+    { file = "ci/tools.sha256", pattern = '  bun-([\d.]+)-linux-x64\.' },
+    { file = "ci/tools.sha256", pattern = '  bun-([\d.]+)-linux-aarch64\.' },
 ]
 # strip:web end
 
@@ -92,7 +93,8 @@ id = "binstall-sha256"
 why = "a new version needs its SHA-256 in ci/tools.sha256"
 at = [
     { file = "ci/tools.txt", pattern = '^cargo-binstall\s+(\S+)' },
-    { file = "ci/tools.sha256", pattern = '  cargo-binstall-([\d.]+)-' },
+    { file = "ci/tools.sha256", pattern = '  cargo-binstall-([\d.]+)-x86_64-' },
+    { file = "ci/tools.sha256", pattern = '  cargo-binstall-([\d.]+)-aarch64-' },
 ]
 
 [[agree]]
@@ -100,7 +102,8 @@ id = "shellcheck-sha256"
 why = "a new version needs its SHA-256 in ci/tools.sha256"
 at = [
     { file = "ci/tools.txt", pattern = '^shellcheck\s+(\S+)' },
-    { file = "ci/tools.sha256", pattern = '  shellcheck-v([\d.]+)\.linux' },
+    { file = "ci/tools.sha256", pattern = '  shellcheck-v([\d.]+)\.linux\.x86_64\.' },
+    { file = "ci/tools.sha256", pattern = '  shellcheck-v([\d.]+)\.linux\.aarch64\.' },
 ]
 
 # strip:bazel begin
@@ -120,6 +123,13 @@ id = "include-outside-crate"
 why = "cargo package leaves the file out, so the crate can't be published"
 files = ["{apps,crates}/*/src/*.rs"]
 pattern = 'include_(str|bytes)!\((concat!\()?"(\.\./){2}'
+
+# The same, one directory deeper.
+[[forbid]]
+id = "include-outside-crate-deeper"
+why = "cargo package leaves the file out, so the crate can't be published"
+files = ["{apps,crates}/*/src/*/*.rs"]
+pattern = 'include_(str|bytes)!\((concat!\()?"(\.\./){3}'
 
 # Today: only prose, in AGENTS.md, CONTRIBUTING.md and the Makefile.
 [[ratchet]]
