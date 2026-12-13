@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # services.sh against a fake `docker`: start returns while the runs are still going, with its
 # output captured (a backgrounded run that kept the step's stdout would hold the step open); wait
-# passes once both are healthy, and fails by name on a failed run, an unhealthy or stopped
-# container, or the deadline.
+# passes once all are healthy, and fails by name on a failed run, an unhealthy or stopped
+# container, or the deadline; tls reaches every Postgres and fails by name when ssl stays off.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 tmp=$(mktemp -d)

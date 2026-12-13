@@ -342,7 +342,7 @@ jobs:
   # community support: the `*_on_test_backend` tests (which `test` runs on the fakes) on a
   # throwaway database each, PgStore's contract suite, TLS to Postgres (self-signed cert from
   # `rb cert`, trusted through RB_PG_CA) and ValkeyCache. One job for every major: the tests take
-  # about a second, and the build they need about 30. Add a major to POSTGRES_MAJORS when it
+  # about a second, and the setup and build before them about 30. Add a major to POSTGRES_MAJORS when it
   # ships, drop one at its end of life.
   integration:
     if: github.event_name != 'pull_request' && (contains(format(',{0},', inputs.jobs || github.event.client_payload.jobs || 'all'), ',integration,') || (inputs.jobs || github.event.client_payload.jobs || 'all') == 'all')
