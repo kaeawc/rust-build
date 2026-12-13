@@ -75,6 +75,13 @@ The `Strip` workflow strips throwaway copies of the template to fewer components
 the strip and its leftover check run, unless the PR changes the strip tool. Not part of the `ci`
 check either.
 
+`integration` starts Postgres and Valkey from a step, `scripts/ci/services.sh start`, rather than
+as job `services:`. Job services start before the first step, even when no Rust changed. The step
+pulls and starts them in the background while the job compiles. `services.sh wait` then blocks
+until both are healthy. It fails at once on a failed pull or a container that stops or turns
+unhealthy, and after 120 s otherwise. The images and ports are unchanged; Postgres's health check
+now asks over TCP, which the image's first-start setup server doesn't listen on.
+
 ## Caches
 
 `Swatinem/rust-cache` saves only from main's own runs (pushes, or the schedule for scheduled

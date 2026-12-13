@@ -323,21 +323,6 @@ jobs:
       fail-fast: false
       matrix:
         postgres: ["15", "16", "17", "18"]
-    services:
-      postgres:
-        image: postgres:${{ matrix.postgres }}
-        env:
-          POSTGRES_USER: rb
-          POSTGRES_PASSWORD: rb
-          POSTGRES_DB: rb
-        ports: ["5432:5432"]
-        options: >-
-          --health-cmd "pg_isready -U rb" --health-interval 2s --health-timeout 5s --health-retries 30
-      valkey:
-        image: valkey/valkey:8
-        ports: ["6379:6379"]
-        options: >-
-          --health-cmd "valkey-cli ping" --health-interval 2s --health-timeout 5s --health-retries 30
     env:
       RB_TEST_DATABASE_URL: postgres://rb:rb@localhost:5432/rb?sslmode=disable
       RB_TEST_DATABASE_TLS_URL: postgres://rb:rb@localhost:5432/rb?sslmode=require
@@ -354,6 +339,12 @@ jobs:
         run: scripts/ci/changes.sh
         env:
           EVENT: ${{ github.event_name }}
+      # Postgres and Valkey start here, in the background, and are pulled and ready by the time the
+      # build is (job services would start before the first step, even when no Rust changed).
+      - if: steps.changes.outputs.rust == 'true'
+        run: scripts/ci/services.sh start "$POSTGRES_MAJOR"
+        env:
+          POSTGRES_MAJOR: ${{ matrix.postgres }}
       - if: steps.changes.outputs.rust == 'true'
         uses: ./.github/actions/toolchain
       - if: steps.changes.outputs.rust == 'true'
@@ -372,11 +363,13 @@ jobs:
           tool: ${{ steps.tools.outputs.list }}
       - if: steps.changes.outputs.rust == 'true'
         run: cargo build --locked --profile ci -p rb --features postgres,valkey
-      # The service starts without TLS: install a cert for `localhost` and turn ssl on (reload only).
+      - if: steps.changes.outputs.rust == 'true'
+        run: scripts/ci/services.sh wait
+      # Postgres starts without TLS: install a cert for `localhost` and turn ssl on (reload only).
       - name: Enable TLS on Postgres
         if: steps.changes.outputs.rust == 'true'
         env:
-          PG: ${{ job.services.postgres.id }}
+          PG: ci-postgres
         run: |
           target/ci/rb cert --hosts localhost --out pgtls
           docker cp pgtls/. "$PG":/var/lib/postgresql/tls
