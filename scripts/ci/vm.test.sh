@@ -12,6 +12,7 @@ import copy
 import http.client
 import importlib.util
 import io
+import os
 import re
 import sys
 import tempfile
@@ -1048,6 +1049,44 @@ class Bake(unittest.TestCase):
         with self.assertRaises(OSError):
             self.build(VM("root"))
         self.assertIn("check E", self.lima.unsafe())
+
+    def test_a_failed_check_counts_even_if_the_rest_is_cut_off(self):
+        machine = VM("no IPv4 rule")
+
+        def answer(*command):
+            if command[-1] == "https://github.com/":  # D, after B and C.
+                raise KeyboardInterrupt
+            return machine(*command)
+
+        with self.assertRaises(KeyboardInterrupt):
+            self.build(answer)
+        self.assertEqual(self.again().unsafe(), f"{self.NEW} failed firewall check B, C")
+
+    def test_an_empty_mark_counts(self):
+        (self.lima.state / "unsafe").touch()
+        self.assertTrue(self.lima.unsafe())
+
+    def test_a_bake_clears_the_mark_only_after_the_switch(self):
+        self.answer_as(VM("root"))
+        with self.assertRaises(vm.Unsafe):
+            self.lima.check(self.OLD)
+        (self.lima.state / "base.new").mkdir()  # The switch fails.
+        with self.assertRaises(OSError):
+            self.build(VM())
+        marked = f"{self.OLD} failed firewall check E"
+        self.assertEqual((self.lima.base(), self.lima.unsafe(), self.again().unsafe()), (self.OLD, marked, marked))
+        (self.lima.state / "base.new").rmdir()
+        self.build(VM())
+        self.assertEqual((self.lima.base(), self.lima.unsafe(), self.again().unsafe()), (self.NEW, None, None))
+
+    def test_ctrl_c_does_not_reach_a_check(self):
+        # The terminal sends it to every process in the group of `serve`.
+        limactl = self.lima.state / "limactl"
+        limactl.write_text(f"#!{sys.executable}\nimport os\nprint(os.getpgrp())\n")
+        limactl.chmod(0o755)
+        with mock.patch.dict(os.environ, {"PATH": f"{self.lima.state}:{os.environ['PATH']}"}):
+            group = vm.Lima(REPO, ME).answer("a VM", "true")
+        self.assertNotEqual(int(group), os.getpgrp())
 
     def bake(self, free, answer=None):
         self.answer_as(answer or VM())

@@ -246,10 +246,10 @@ class Unsafe(RuntimeError):
 RESUME = "Find the cause, then run `scripts/ci/vm.py check`: once it passes, `serve` starts again"
 
 
-def firewall(run):
+def firewall(run, failing=lambda failed: None):
     """Test the firewall of ci/vm/provision.sh in a running VM, as the account that runs the jobs.
     `run` runs a command there as the admin account and returns what it prints. Returns the letters
-    of the checks that failed."""
+    of the checks that failed; `failing` gets those so far at each failure."""
     job, failed = ("sudo", "-u", "runner", "-H"), []
 
     def get(url, *account):
@@ -267,6 +267,7 @@ def firewall(run):
         log(f"{'ok    ' if good else 'FAILED'} {name}. Expected: {expected}. Got: {' / '.join(output.split(chr(10)))}")
         if not good:
             failed.append(name[0])
+            failing(failed)
 
     # curl's exit 7 is a connection that was refused at once. 28 is a timeout: the request left the VM.
     with Listener() as mac:
@@ -366,38 +367,48 @@ class Lima:
         except BaseException:  # Ctrl-C too.
             self.delete(new)
             raise
+        self.passed()  # Not before the switch: the mark may be about the last base.
         if old:
             self.delete(old)
 
     def unsafe(self):
-        """Why no job may run here, or None. A file keeps it, so `serve` can't just be started again."""
+        """Why no job may run here, or None. A file keeps it, so `serve` can't just be started again.
+        It counts when it is empty too, as a full disk leaves it."""
         try:
-            return self.reason or (self.state / "unsafe").read_text().strip()
+            return self.reason or (self.state / "unsafe").read_text().strip() or "an image failed a firewall check"
         except FileNotFoundError:
             return None
 
+    def passed(self):
+        (self.state / "unsafe").unlink(missing_ok=True)
+        self.reason = None
+
     def check(self, base):
         """Raise Unsafe unless a clone of this base passes every firewall check."""
-        log(f"testing the firewall of {base}")
-        name = self.boot(base)
-        try:
-            failed = firewall(lambda *command: self.answer(name, *command))
-        finally:
-            self.delete(name)
-        if failed:
+        def mark(failed):  # At once: the rest may hang or be cut off.
             error = Unsafe(base, failed)
             if not error.offline:
                 self.reason = str(error)
                 (self.state / "unsafe").write_text(self.reason + "\n")
-            raise error
-        (self.state / "unsafe").unlink(missing_ok=True)
-        self.reason = None
+
+        log(f"testing the firewall of {base}")
+        name = self.boot(base)
+        try:
+            failed = firewall(lambda *command: self.answer(name, *command), mark)
+        finally:
+            self.delete(name)
+        if failed:
+            raise Unsafe(base, failed)
+        if base == self.base():
+            self.passed()
 
     def answer(self, name, *command):
-        """What a command in the VM prints, errors included, whether it works or not."""
+        """What a command in the VM prints, errors included, whether it works or not. In its own session:
+        Ctrl-C on `serve` would end it too, and that would look like a failed check."""
         done = subprocess.run(
             ["limactl", "shell", "--workdir", "/", name, *command],
             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=60,
+            start_new_session=True,
         )
         return done.stdout.strip()
 
