@@ -377,7 +377,9 @@ under the default `dev` profile: incremental output is 470 MB of the 1.19 GB a t
 in `target/` ([S3](benchmarks.md#sizes)), and every parallel rustc or linker takes its own
 memory. Low-disk mode builds without incremental output or debuginfo, runs fewer jobs, and checks
 free disk before a build starts. After every gate, `target/` holds 629 MB in the mode
-([S6](benchmarks.md#sizes)).
+([S6](benchmarks.md#sizes)). In a 4 GiB, 4 CPU, 10 GB box, `scripts/check.sh` passes from a
+fresh clone with no manual cleanup, peaking at 1.77 GB of memory and using 1.03 GB of disk
+([S7](benchmarks.md#sizes)).
 
 Switch it on with `RB_LOW_DISK=1`. Without the variable, `scripts/low-disk.sh` switches it on by
 itself when the disk holding `target/` has less than 20 GB free (`RB_LOW_DISK_FREE_GB`) or the

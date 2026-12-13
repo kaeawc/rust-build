@@ -42,6 +42,7 @@ What you wait for between saving a file and seeing the result.
 | S4 | Root `target/` after S3, then a release `rb` | 1.71 GB (609 MB `incremental/`) | 1 (a size, not a timing) | 2026-12-11 | `cloud-4` | as S3, then `cargo build --release -p rb` |
 | S5 | `desktop/target/` of the same worktree after `cargo check --all-targets` | 626 MB | 1 (a size, not a timing) | 2026-12-11 | `cloud-4` | in `<dir>/desktop`: `cargo check --all-targets && du -sb target` |
 | S6 | Root `target/` of a fresh clone after `scripts/check.sh` in low-disk mode (fmt, clippy, deny, every test built and run; 2 build jobs) | 629 MB (no `incremental/`) | 1 (a size, not a timing) | 2026-12-12 | `cloud-4` | `RB_LOW_DISK=1 RB_LOW_DISK_MEM_KB=4194304 scripts/check.sh && du -sb target` |
+| S7 | `scripts/check.sh` of a fresh clone in a 4 GiB memory cgroup on 4 CPUs, with `target/` and `CARGO_HOME` on a 10 GB filesystem; the mode switched on by detection (no `RB_LOW_DISK`), 2 build jobs: peak memory · disk used | 1.77 GB (cgroup peak, page cache included; no OOM, `failcnt` 0) · 1.03 GB (629 MB `target/`, 328 MB `CARGO_HOME`; the 1.3 GB toolchain lives outside) | 1 (a size, not a timing) | 2026-12-13 | `cloud-4b` | a 10 GB ext4 loop file mounted at `/mnt/vm10`, cgroup v1 `memory.limit_in_bytes=4294967296`; in that cgroup, `git clone` to `/mnt/vm10/rust-build`, then `CARGO_HOME=/mnt/vm10/cargo-home taskset -c 0-3 scripts/check.sh`, read `memory.max_usage_in_bytes` and `df -B1 /mnt/vm10` |
 
 ## Runtime
 
