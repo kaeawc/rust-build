@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # Test for explain-red.sh, with no network: a throwaway main of five commits (c0 green, then the
-# merges m1..m4, m4 red), a fake `gh` that answers from saved JSON, and stand-in checks. One case
-# for each way it decides: something outside changed, the check can't run at the green commit (other
-# tests fail, or exit 127), the failure doesn't reproduce, the first failing merge, a job for another
-# host (the one merge, the merge that added the test), no green run, why the pull request was green
+# merges m1..m4, m4 red), a fake `gh` that answers from saved JSON, a fake `cargo`, and stand-in
+# checks. One case for each way it decides: something outside changed, the check can't run at the
+# green commit (other tests fail, exit 127, a crate added in the range, a build error), the failure
+# doesn't reproduce, the first failing merge, a job it doesn't rerun (another host, services: the one
+# merge, the merge that added the test), the environment it copies from the workflow (and the real
+# ci.yml's jobs it reruns or not), no green run, why the pull request was green
 # (never ran the workflow, skipped the job, failed and merged anyway, older main, nothing changed
 # underneath, no pull request), and the runs it refuses or can't finish.
 set -euo pipefail
@@ -31,6 +33,22 @@ echo "gh: HTTP 404 $1" >&2
 exit 1
 EOF
 chmod +x "$tmp/bin/gh"
+# cargo nextest run ... -p <crate>...: no crate (crates/<crate> absent) is cargo's own error, exit
+# 101; CARGO_BROKEN is a build error; a bad state fails wanted_test. Each call logs its PBT_SEED.
+cat >"$tmp/bin/cargo" <<'EOF'
+#!/usr/bin/env bash
+echo "seed=${PBT_SEED:-unset}" >>"$FAKE/cargo"
+if [[ -n "${CARGO_BROKEN:-}" ]]; then echo "error[E0425]: cannot find value 'x' in this scope"; exit 101; fi
+while (($#)); do
+  if [[ "$1" == -p && ! -e "crates/$2" ]]; then
+    echo "error: package ID specification '$2' did not match any packages"
+    exit 101
+  fi
+  shift
+done
+if grep -q bad state; then echo "        FAIL [   0.010s] (1/1) demo::e2e wanted_test"; exit 100; fi
+EOF
+chmod +x "$tmp/bin/cargo"
 export PATH="$tmp/bin:$PATH" FAKE=$tmp REPO=o/r EXPLAIN_RED_HOST=linux
 unset EXPLAIN_RED_DIR EXPLAIN_RED_CHECK
 
@@ -46,8 +64,31 @@ commit() {
   GIT_AUTHOR_DATE=$2 GIT_COMMITTER_DATE=$2 git commit -qam "$1"
   git rev-parse HEAD
 }
-mkdir src
+mkdir -p src .github/workflows
 echo ok >state
+# The workflow as the red commit has it: `test` copies PBT_SEED, `integration` needs services.
+cat >.github/workflows/ci.yml <<'EOF'
+on: push
+env:
+  CARGO_TERM_COLOR: always
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - id: changes
+        run: scripts/ci/changes.sh
+        env:
+          EVENT: push
+      - run: cargo nextest run --locked
+        env:
+          PBT_SEED: "42" # fixed
+          RELEASE: ${{ steps.changes.outputs.release }}
+  integration:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres
+EOF
 printf 'fn a() {}\n\n' >src/lib.rs
 git add -A
 c0=$(GIT_AUTHOR_DATE=2026-12-01T00:00:00Z GIT_COMMITTER_DATE=2026-12-01T00:00:00Z git commit -qm "base" && git rev-parse HEAD)
@@ -56,7 +97,9 @@ m1=$(commit "one (#1)" 2026-12-02T00:00:00Z)
 printf 'fn a() {}\nlet x = env!("X");\n' >src/lib.rs
 m2=$(commit "two (#2)" 2026-12-03T00:00:00Z)
 echo bad >state
-printf '#[test]\nfn wanted_test() {}\n' >src/test.rs && git add src/test.rs
+# The crate the failed test is in is new too: cargo can't find it before m3.
+printf '#[test]\nfn wanted_test() {}\n' >src/test.rs && mkdir -p crates/demo && : >crates/demo/Cargo.toml
+git add src/test.rs crates
 m3=$(commit "three (#3)" 2026-12-04T00:00:00Z)
 echo four >one
 m4=$(commit "four (#4)" 2026-12-05T00:00:00Z)
@@ -84,6 +127,7 @@ cat >"$j/jobs" <<'EOF'
 ]}
 EOF
 sed 's/"test", "conclusion"/"test (windows)", "conclusion"/; s/ubuntu-latest/windows-latest/' "$j/jobs" >"$j/jobs-windows"
+sed 's/"test", "conclusion"/"integration", "conclusion"/' "$j/jobs" >"$j/jobs-integration"
 cat >"$j/log" <<'EOF'
 2026-12-05T01:02:00.0000000Z   TRY 1 FAIL [   0.010s] (1/9) demo::e2e wanted_test
 2026-12-05T01:02:00.0000000Z     thread 'wanted_test' (12) panicked at src/test.rs:2:1:
@@ -177,6 +221,24 @@ has "$out" "can't run at the red commit" "127 at red"
 hasnt "$out" "something outside" "127 at red"
 hasnt "$out" "The first failing merge: **" "127 at red"
 
+# The derived nextest run, through the fake cargo: the failed test's crate came in with m3, so at
+# the green commit cargo doesn't find it (exit 101). That is can't-run, not something outside: it
+# bisects to m3. Every run gets the workflow's PBT_SEED.
+: >"$tmp/cargo"
+out=$(explain)
+has "$out" "It can't run at $(s "$c0")" "new crate at green"
+hasnt "$out" "something outside" "new crate at green"
+has "$out" "The first failing merge: **$(s "$m3") three (#3)**" "new crate, bisect"
+has "$out" "export PBT_SEED=42; cargo nextest run" "seed in the check"
+grep -q 'seed=42' "$tmp/cargo" || no "cargo didn't get PBT_SEED=42"
+! grep -q 'seed=unset' "$tmp/cargo" || no "a cargo run without PBT_SEED"
+# A build error everywhere: can't run at green nor at red, so no verdict at all.
+out=$(explain CARGO_BROKEN=1)
+has "$out" "can't run at the red commit" "build error"
+hasnt "$out" "something outside" "build error"
+hasnt "$out" "doesn't reproduce" "build error"
+hasnt "$out" "The first failing merge: **" "build error"
+
 # A work tree it can't check out in stops it, and the report says why.
 mkdir "$tmp/broken" && : >"$tmp/broken/.git"
 out=$(explain_fails EXPLAIN_RED_DIR="$tmp/broken" EXPLAIN_RED_CHECK='true')
@@ -246,12 +308,21 @@ has "$out" "came from no pull request" "pushed"
 # A Windows job can't run here: the merge that added the failed test, no check run.
 routes "repos/o/r/actions/runs/1/jobs*" jobs-windows
 out=$(explain EXPLAIN_RED_CHECK="$COUNT"'false')
-has "$out" "test (windows) (needs windows)" "other host"
+has "$out" "Inferred, not rerun: \`test (windows)\`: it needs windows." "other host"
 has "$out" "Inferred from the history: $(s "$m3") three (#3) (added the failed test \`wanted_test\`)" "other host culprit"
 has "$out" "scripts/ci/dispatch.sh ci <job> <sha>" "other host dispatch"
 ran 0 "other host"
+# On a Windows host it still isn't one of the jobs it reruns.
 out=$(explain EXPLAIN_RED_HOST=windows EXPLAIN_RED_CHECK="$COUNT"'! grep -q bad state')
-has "$out" "The first failing merge: **$(s "$m3")" "same host runs it"
+has "$out" "Inferred, not rerun: \`test (windows)\`: explain-red doesn't rerun ci/test (windows)." "same host"
+ran 0 "same host"
+# A job with services isn't rerun, so never called flaky: inferred.
+routes "repos/o/r/actions/runs/1/jobs*" jobs-integration
+out=$(explain EXPLAIN_RED_CHECK="$COUNT"'true')
+has "$out" "Inferred, not rerun: \`integration\`: explain-red doesn't rerun ci/integration." "integration"
+has "$out" "Inferred from the history: $(s "$m3") three (#3)" "integration culprit"
+hasnt "$out" "doesn't reproduce" "integration"
+ran 0 "integration"
 # One merge since the last green run (at m3): that one, inferred.
 routes "repos/o/r/actions/runs/1/jobs*" jobs-windows "repos/o/r/actions/workflows/7/runs*" runs-m3
 out=$(explain EXPLAIN_RED_CHECK="$COUNT"'false')
@@ -274,6 +345,22 @@ want together "$(cmd static Checks "$tmp/together")" "cargo deny --locked check 
 want step "$(cmd deny "Run cargo deny --locked check" "$tmp/empty")" "cargo deny --locked check"
 want "no shell" "$(cmd x 'Run cargo deny; curl x | sh' "$tmp/empty")" ""
 want unknown "$(cmd x "Run something" "$tmp/empty")" ""
+
+# What it reruns, from the workflow file: the real ci.yml's `test` keeps PBT_SEED, `static` runs
+# as is, `integration` is never rerun. A job that sets something it doesn't know is inferred: this
+# fails when ci.yml changes a rerun job without explain-red.sh knowing.
+real=$here/../../.github/workflows/ci.yml
+replay() { "$here/explain-red.sh" replay "$@"; }
+got=$(replay "$real" test) || no "ci.yml's test can't be rerun: $got"
+grep -qE '^PBT_SEED=[0-9]+$' <<<"$got" || no "ci.yml's test: no PBT_SEED in [$got]"
+got=$(replay "$real" static) || no "ci.yml's static can't be rerun: $got"
+if got=$(replay "$real" integration); then no "ci.yml's integration rerun: [$got]"; fi
+sed 's/PBT_SEED: "42" # fixed/&\n          RB_TEST_DATABASE_URL: x/' "$repo/.github/workflows/ci.yml" >"$tmp/ci.yml"
+if got=$(replay "$tmp/ci.yml" test); then no "an unknown env var rerun: [$got]"; fi
+want "unknown env" "$got" "it sets RB_TEST_DATABASE_URL, which explain-red doesn't know"
+sed 's/run: cargo nextest run --locked/run: cargo nextest run --features postgres/' "$repo/.github/workflows/ci.yml" >"$tmp/ci.yml"
+if got=$(replay "$tmp/ci.yml" test); then no "features rerun: [$got]"; fi
+want "the fake's test" "$(replay "$repo/.github/workflows/ci.yml" test)" "PBT_SEED=42"
 
 [[ ! -e "$tmp/failed" ]] || exit 1
 echo "explain-red.test.sh: ok"

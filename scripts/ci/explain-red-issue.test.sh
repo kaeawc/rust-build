@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Test for explain-red-issue.sh, with no network: a fake `gh` that keeps issues in a directory and
 # answers the API from saved JSON. Cases: open the issue, one comment per verdict, no issue when the
-# workflow is green again or the run was refused, a failed explain job, the red list read from the
-# runs (not the issue), two jobs that open an issue at once, and closing when nothing is red.
+# workflow is green again, a newer run of it finished or the run was refused, a verdict marker
+# pasted by someone else than the bot, a failed explain job, the red list read from the runs (not
+# the issue), two jobs that open an issue at once, and closing when nothing is red.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 tmp=$(mktemp -d)
@@ -13,7 +14,8 @@ no() {
 }
 
 # gh api <path> [--paginate] [--jq <filter>]: the first line of $FAKE/routes whose glob matches the
-# path names the answer. gh issue/label: issues in $FAKE/issues/<n>/{state,body,comments}.
+# path names the answer. gh issue/label: issues in $FAKE/issues/<n>/{state,body,comments}, the
+# bot's comments, and others' in human (both NUL-separated).
 mkdir "$tmp/bin" "$tmp/issues"
 cat >"$tmp/bin/gh" <<'EOF'
 #!/usr/bin/env bash
@@ -39,7 +41,11 @@ case "$1 ${2:-}" in
     done <"$FAKE/routes"
     if [[ "$path" =~ ^repos/o/r/issues/([0-9]+)/comments ]]; then
       d=$FAKE/issues/${BASH_REMATCH[1]}
-      jq -Rs '[split("\u0000")[] | select(. != "") | {body: .}]' "$d/comments" | jq -r "${filter:-.}"
+      touch "$d/human"
+      jq -s '.[0] + .[1]' \
+        <(jq -Rs '[split("\u0000")[] | select(. != "") | {body: ., user: {login: "github-actions[bot]"}}]' "$d/comments") \
+        <(jq -Rs '[split("\u0000")[] | select(. != "") | {body: ., user: {login: "someone"}}]' "$d/human") |
+        jq -r "${filter:-.}"
       exit
     fi
     echo "gh: HTTP 404 $path" >&2
@@ -88,12 +94,16 @@ EOF
 j=$tmp/json
 mkdir "$j"
 echo '{"workflows": [{"name": "CI", "id": 7}, {"name": "Hosts", "id": 8}, {"name": "Other", "id": 9}]}' >"$j/workflows"
-echo '{"name": "CI", "html_url": "https://github.com/o/r/actions/runs/1"}' >"$j/run-ci"
-echo '{"name": "Hosts", "html_url": "https://github.com/o/r/actions/runs/2"}' >"$j/run-hosts"
+echo '{"name": "CI", "workflow_id": 7, "created_at": "2026-12-05T00:00:00Z", "html_url": "https://github.com/o/r/actions/runs/1"}' >"$j/run-ci"
+echo '{"name": "Hosts", "workflow_id": 8, "created_at": "2026-12-05T00:00:00Z", "html_url": "https://github.com/o/r/actions/runs/2"}' >"$j/run-hosts"
 # Latest finished push runs on main, newest first: a cancelled one doesn't count.
-echo '{"workflow_runs": [{"conclusion": "cancelled"}, {"conclusion": "failure"}, {"conclusion": "success"}]}' >"$j/red"
+echo '{"workflow_runs": [{"id": 9, "conclusion": "cancelled", "created_at": "2026-12-06T00:00:00Z"},
+  {"id": 1, "conclusion": "failure", "created_at": "2026-12-05T00:00:00Z"}, {"id": 0, "conclusion": "success"}]}' >"$j/red"
 echo '{"workflow_runs": [{"conclusion": "success"}, {"conclusion": "failure"}]}' >"$j/green"
 echo '{"workflow_runs": [{"conclusion": "failure"}]}' >"$j/other-red"
+# Red, but run 1 went red, then green, then red again in run 5: run 1's report is stale.
+echo '{"workflow_runs": [{"id": 5, "conclusion": "failure", "created_at": "2026-12-07T00:00:00Z"},
+  {"id": 4, "conclusion": "success", "created_at": "2026-12-06T00:00:00Z"}]}' >"$j/red-newer"
 
 # state <CI> <Hosts>: each workflow's runs (red or green); Other is always red and never watched.
 state() {
@@ -141,6 +151,20 @@ has "$(cat "$tmp/issues/10/body")" "CI is red again" "body updated"
 [[ "$(comments 10 'CI is red again')" == 0 ]] || no "same verdict commented"
 issue report 1 "$tmp/r3" success >/dev/null
 [[ "$(comments 10 'CI: new')" == 1 ]] || no "new verdict not commented"
+
+# Someone else pastes a verdict marker in a comment: it doesn't stop the bot's comment.
+printf '%s\0' 'see <!-- explain-red verdict: CI culprit fed -->' >"$tmp/issues/10/human"
+printf '%s\n' '## CI: fed' '' '<!-- explain-red verdict: CI culprit fed -->' >"$tmp/r4"
+issue report 1 "$tmp/r4" success >/dev/null
+[[ "$(comments 10 'CI: fed')" == 1 ]] || no "a pasted marker suppressed the comment"
+
+# A newer run of CI finished on main since run 1: run 1's report is stale, nothing posted.
+state red-newer green
+printf '%s\n' '## CI: stale' '' '<!-- explain-red verdict: CI culprit old -->' >"$tmp/r5"
+out=$(issue report 1 "$tmp/r5" success)
+has "$out" "A newer run of CI on main finished (5): run 1's report is stale" "stale"
+hasnt "$(cat "$tmp/issues/10/body")" "CI: stale" "stale not in the body"
+[[ "$(comments 10 'CI: stale')" == 0 ]] || no "stale commented"
 
 # A refused run: nothing posted.
 printf '%s\n' '' '**explain-red failed**: refused: run 1 is a pull_request of fork/r:main' >"$tmp/refused"

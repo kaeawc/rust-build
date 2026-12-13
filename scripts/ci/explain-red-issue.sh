@@ -5,8 +5,11 @@
 #   GH_REPO=owner/name scripts/ci/explain-red-issue.sh close <run-id>
 #
 # report: the report becomes the issue's body, and a comment when its verdict is new. Nothing is
-# posted when the run's workflow isn't red on main any more (a fix landed meanwhile), or when
-# explain-red.sh refused the run. close: closes the issue when no workflow is red on main.
+# posted when the run's workflow isn't red on main any more (a fix landed meanwhile), when a newer
+# run of it on main has finished (its own report says what is red now), or when explain-red.sh
+# refused the run. A verdict counts as said only in the body or in a comment by the workflow's bot
+# (EXPLAIN_RED_BOT, default github-actions[bot]), so a marker pasted by anyone else changes nothing.
+# close: closes the issue when no workflow is red on main.
 #
 # Which workflows are red is read from GitHub every time, never from the issue: for each workflow
 # explain-red.yml watches, the conclusion of its latest finished push run on main (cancelled and
@@ -18,6 +21,7 @@ GH=${GH:-gh}
 here=$(cd "$(dirname "$0")" && pwd)
 WORKFLOW_FILE=${EXPLAIN_RED_WORKFLOW:-$here/../../.github/workflows/explain-red.yml}
 label=main-red-explained
+bot=${EXPLAIN_RED_BOT:-github-actions[bot]}
 title="Main is red: what broke it"
 
 say() { echo "explain-red-issue: $*" >&2; }
@@ -66,16 +70,25 @@ dedupe() {
 red_line() { echo "Red on main now: $1. The issue closes when they pass."; }
 
 cmd_report() {
-  local run=$1 file=$2 result=$3 url=${4:-} wf red zw verdict num mine prev
+  local run=$1 file=$2 result=$3 url=${4:-} wf red zw verdict num mine prev at newest
   [[ "$run" =~ ^[0-9]+$ ]] || { say "bad run id: $run"; exit 1; }
   if [[ -f "$file" ]] && grep -q '^\*\*explain-red failed\*\*: refused' "$file"; then
     echo "explain-red refused run $run: no issue."
     return 0
   fi
-  wf=$("$GH" api "repos/$GH_REPO/actions/runs/$run" --jq .name)
+  "$GH" api "repos/$GH_REPO/actions/runs/$run" >"$tmp/run"
+  wf=$(jq -r .name "$tmp/run")
+  at=$(jq -r .created_at "$tmp/run")
   red=$(red_now)
   if ! grep -qxF -- "$wf" <<<"${red//,/$'\n'}"; then
     echo "$wf is not red on main now (red: ${red:-none}): no issue."
+    return 0
+  fi
+  # A newer finished push run of the same workflow on main: this report is stale.
+  newest=$("$GH" api "repos/$GH_REPO/actions/workflows/$(jq -r .workflow_id "$tmp/run")/runs?branch=main&event=push&status=completed&per_page=20" \
+    --jq '[.workflow_runs[] | select(.conclusion != "cancelled" and .conclusion != "skipped")] | first // {} | [(.id // "" | tostring), (.created_at // "")] | @tsv')
+  if [[ "${newest%%$'\t'*}" != "$run" && "${newest#*$'\t'}" > "$at" ]]; then
+    echo "A newer run of $wf on main finished (${newest%%$'\t'*}): run $run's report is stale, no issue."
     return 0
   fi
   # Plain text: at most 60 000 bytes, and no @mention reaches anyone.
@@ -97,8 +110,10 @@ cmd_report() {
   fi
   prev=$("$GH" issue view "$num" --json body --jq .body)
   "$GH" issue edit "$num" --body-file "$tmp/body" >/dev/null
-  # One comment per verdict: a later red push that fails the same way only updates the body.
-  { echo "$prev"; "$GH" api "repos/$GH_REPO/issues/$num/comments?per_page=100" --paginate --jq '.[].body'; } >"$tmp/said"
+  # One comment per verdict: a later red push that fails the same way only updates the body. Only
+  # the bot's comments count.
+  { echo "$prev"; "$GH" api "repos/$GH_REPO/issues/$num/comments?per_page=100" --paginate \
+    --jq ".[] | select(.user.login == \"$bot\") | .body"; } >"$tmp/said"
   if [[ -n "$verdict" ]] && grep -qF -- "$verdict" "$tmp/said"; then
     echo "Updated #$num; its verdict is already there."
   else

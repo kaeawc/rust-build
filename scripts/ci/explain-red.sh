@@ -4,24 +4,28 @@
 #
 #   REPO=owner/name scripts/ci/explain-red.sh <run-id>
 #   scripts/ci/explain-red.sh command <job> <step> <log>   the check it would run for a failed job
+#   scripts/ci/explain-red.sh replay <workflow.yml> <job>  its environment, or why it can't rerun it
 #
 # Run from a clone with main's history (fetch-depth 0). It explains only a run of a push to main of
 # this repository, at a commit on origin/main: it runs that commit's code, so never anyone else's.
+# It reruns only the jobs in REPLAYABLE below, with the environment their workflow file gives them
+# at the red commit; any other job (a service, features, a matrix, another host) is inferred.
 # The steps:
 #   1. Run the failed check on the last commit the same workflow passed on main. If it fails there
-#      too, stop: something outside the repository changed (an advisory, a runner, a service). If
-#      it can't run there (exit 126/127: the check came in the range), it counts as passing.
+#      too (for tests: the same tests fail), stop: something outside the repository changed (an
+#      advisory, a runner, a service). If it can't run there (exit 126/127, a package cargo doesn't
+#      find, tests that fail before any test runs: the check came in the range), it counts as passing.
 #   2. Run it on the red commit. If it passes, stop: the failure doesn't reproduce (a flaky test).
 #      Otherwise bisect the merges between, on one work tree and one build folder.
 #   3. Say why the first failing merge's pull request was green: its checks never ran the workflow,
 #      skipped the job, or passed on an older main (naming the merges it didn't see, those that
 #      touch a file the failure names or the merge changed first).
-# A job for another host (macOS, Windows) can't run here: steps 1 and 2 are then inferred from the
-# history (the one merge in the range, or the one that added the failed test).
+# A job it can't rerun faithfully: steps 1 and 2 are then inferred from the history (the one merge in
+# the range, or the one that added the failed test), and the report says so.
 #
 # Environment: GH (default gh); EXPLAIN_RED_DIR, the work tree to check commits out in (kept, so a
 # second run reuses its build; default a temporary one); EXPLAIN_RED_CHECK, a command to run instead
-# of the derived one; EXPLAIN_RED_HOST (linux, macos, windows; default this machine's).
+# of the derived one (for a job it reruns); EXPLAIN_RED_HOST (linux, macos, windows; default this machine's).
 # GH_TOKEN goes to `gh` only: the checks run without it.
 #
 # On a failure it still ends the report, with "explain-red failed: <why>", and exits non-zero. A
@@ -121,6 +125,46 @@ block() {
   printf '```text\n%s\n```\n' "$t"
 }
 
+# The jobs it reruns: "<workflow file>/<job> <env it copies> <env it leaves out>", comma-separated,
+# `-` for none. The copied values are read from the workflow file at the red commit; a job whose
+# workflow sets anything else, or adds services, a container, a matrix or features, is inferred.
+REPLAYABLE=(
+  "ci/static - EVENT,TLA"
+  "ci/test PBT_FAILURE_DIR,PBT_SEED EVENT,RELEASE"
+)
+
+# replay <workflow.yml> <job>: the environment to rerun the job's check with, "K=V" per line, or
+# (exit 1) why it can't be rerun as the workflow runs it.
+replay() {
+  local file=$1 job=$2 key e c i copy="" ignore="" found="" block k v envs=""
+  key="$(basename "$file" | sed -E 's/\.ya?ml$//')/$job"
+  for e in "${REPLAYABLE[@]}"; do
+    read -r e c i <<<"$e"
+    if [[ "$e" == "$key" ]]; then found=1 copy=",$c," ignore=",$i,"; fi
+  done
+  [[ -n "$found" ]] || { echo "explain-red doesn't rerun $key"; return 1; }
+  block=$(awk -v j="$job" '/^[^ #]/ { jobs = ($0 ~ /^jobs:/); next }
+    jobs && /^  [^ #]/ { on = (index($0, "  " j ":") == 1) } jobs && on' "$file")
+  [[ -n "$block" ]] || { echo "no job $job in $(basename "$file")"; return 1; }
+  if grep -qE '^ +(services|container|strategy):' <<<"$block"; then
+    echo "it needs services, a container or a matrix"
+    return 1
+  fi
+  if grep -qE -- '--(all-)?features' <<<"$block"; then echo "it builds with features"; return 1; fi
+  while IFS=: read -r k v; do
+    k=${k//[[:space:]]/}
+    v=$(sed -E "s/^ *//; s/ *(#.*)?\$//; s/^\"(.*)\"\$/\1/; s/^'(.*)'\$/\1/" <<<"$v")
+    if [[ "$copy" == *",$k,"* ]]; then
+      [[ "$v" != *'${{'* ]] || { echo "its $k is an expression"; return 1; }
+      envs+="$k=$v"$'\n'
+    elif [[ "$ignore" != *",$k,"* ]]; then
+      echo "it sets $k, which explain-red doesn't know"
+      return 1
+    fi
+  done < <(grep -E '^ +[A-Z][A-Z0-9_]*:( |$)' <<<"$block" || true)
+  printf '%s' "$envs"
+}
+
 api() {
   if [[ -n "$gh_token" ]]; then GH_TOKEN=$gh_token "$GH" api "$@"; else "$GH" api "$@"; fi
 }
@@ -134,6 +178,11 @@ case "${1:-}" in
     (($# == 4)) || { sed -n 's/^#   //p' "$0" >&2; exit 2; }
     command_for "$2" "$3" "$4"
     exit 0
+    ;;
+  replay)
+    (($# == 3)) || { sed -n 's/^#   //p' "$0" >&2; exit 2; }
+    replay "$2" "$3"
+    exit
     ;;
   '' | -h | --help)
     sed -n 's/^#   //p' "$0" >&2
@@ -175,7 +224,8 @@ wf_id=$(jq -r .workflow_id "$work/run.json")
 red=$(jq -r .head_sha "$work/run.json")
 red_at=$(jq -r .created_at "$work/run.json")
 branch=$(jq -r .head_branch "$work/run.json")
-wf_file=$(jq -r .path "$work/run.json" | sed -E 's#.*/##; s#\.ya?ml$##')
+wf_path=$(jq -r .path "$work/run.json")
+wf_file=$(sed -E 's#.*/##; s#\.ya?ml$##' <<<"$wf_path")
 run_url="https://github.com/$REPO/actions/runs/$RUN"
 
 # Only a push to this repository's main, at a commit on main: the checks run that commit's code.
@@ -211,7 +261,11 @@ if [[ ! -s "$work/failed" ]]; then
 fi
 
 host=$(this_host)
-checks=() not_here=() all_tests=""
+# The workflow as it ran: its file at the red commit, under its own name (replay keys on it).
+mkdir "$work/wf"
+git show "$red:$wf_path" >"$work/wf/${wf_path##*/}" 2>/dev/null || : >"$work/wf/${wf_path##*/}"
+# A check, its kind (tests: a nextest run of main's failed tests) and the job it reruns.
+checks=() kinds=() ran_jobs=() not_here=() all_tests=""
 echo
 echo "Failed:"
 while IFS=$'\x1f' read -r id name labels step; do
@@ -221,15 +275,25 @@ while IFS=$'\x1f' read -r id name labels step; do
   echo "- job \`$name\`, step \`${step:-?}\`${tests:+, tests: $(awk '{print $2}' <<<"$tests" | paste -sd, - | sed 's/,/, /g')}"
   needs=$(host_of "$name $labels")
   if [[ "$needs" != linux && "$needs" != "$host" ]]; then
-    not_here+=("$name (needs $needs)")
+    not_here+=("\`$name\`: it needs $needs")
     continue
   fi
-  c=${EXPLAIN_RED_CHECK:-$(command_for "$name" "$step" "$work/log.$id")}
-  if [[ -n "$c" ]]; then
-    checks+=("$c")
-  else
-    not_here+=("$name (no command known for step '${step:-?}')")
+  if ! envs=$(replay "$work/wf/${wf_path##*/}" "$name"); then
+    not_here+=("\`$name\`: $envs")
+    continue
   fi
+  kind=plain c=${EXPLAIN_RED_CHECK:-}
+  if [[ -z "$c" ]]; then
+    c=$(command_for "$name" "$step" "$work/log.$id")
+    [[ "$c" != "cargo nextest run "* ]] || kind=tests
+  fi
+  if [[ -z "$c" ]]; then
+    not_here+=("\`$name\`: no command known for step '${step:-?}'")
+    continue
+  fi
+  pre=""
+  while read -r e; do [[ -z "$e" ]] || pre+="export $(printf '%q' "$e"); "; done <<<"$envs"
+  checks+=("$pre$c") kinds+=("$kind") ran_jobs+=("\`$name\`")
 done <"$work/failed"
 cut -d $'\x1f' -f1 "$work/failed" | while read -r id; do cat "$work/log.$id"; done >"$work/all.log"
 excerpt "$work/all.log" 200 >"$work/key.log"
@@ -259,11 +323,14 @@ echo
 while read -r m; do echo "- $(short "$m") $(subject "$m")"; done <"$work/merges"
 
 # Runs the checks at a commit in the one work tree, without the token; the log is $work/at.<sha>.
-# Sets $at: 0 passes, 1 fails, 2 can't run there (exit 126/127: a command it needs isn't there,
-# so the check came in later). A commit it can't check out stops the script.
+# Sets $at: 0 passes; 1 fails (a test run: some of main's failed tests fail); 2 can't run there
+# (exit 126/127, a package cargo doesn't find, or a test run that fails before any test does: the
+# check, or what it builds, came in later); 3 other tests than main's fail. A commit it can't check
+# out stops the script.
 wt="" at=0
+cant_run='did not match any packages|package\(s\) .* not found|no matching package named'
 check_at() {
-  local sha=$1 c rc
+  local sha=$1 i rc got
   if [[ -z "$wt" ]]; then
     wt=${EXPLAIN_RED_DIR:-$work/tree}
     if [[ ! -e "$wt/.git" ]]; then
@@ -275,17 +342,24 @@ check_at() {
   say "checking $(short "$sha")"
   : >"$work/at.$sha"
   at=0
-  for c in "${checks[@]}"; do
+  for i in "${!checks[@]}"; do
     rc=0
-    (cd "$wt" && env -u GH_TOKEN -u GITHUB_TOKEN bash -c "$c") >>"$work/at.$sha" 2>&1 || rc=$?
-    if ((rc == 126 || rc == 127)); then
+    (cd "$wt" && env -u GH_TOKEN -u GITHUB_TOKEN bash -c "${checks[i]}") >"$work/at.$sha.$i" 2>&1 || rc=$?
+    cat "$work/at.$sha.$i" >>"$work/at.$sha"
+    ((rc)) || continue
+    if ((rc == 126 || rc == 127)) || grep -qE "$cant_run" < <(plain "$work/at.$sha.$i"); then
       at=2
       return 0
     fi
-    if ((rc)); then
+    got=$(failed_tests "$work/at.$sha.$i")
+    if [[ -n "$got" ]]; then
+      if [[ -n "$(LC_ALL=C comm -12 <(echo "$all_tests") <(echo "$got"))" ]]; then at=1; else at=3; fi
+    elif [[ "${kinds[i]}" == tests ]]; then
+      at=2
+    else
       at=1
-      return 0
     fi
+    return 0
   done
 }
 
@@ -306,25 +380,22 @@ if ((${#checks[@]})); then
   echo
   echo "### 1. The last green commit, again"
   echo
-  printf 'Checks: '; printf '`%s` ' "${checks[@]}"; echo
-  for x in "${not_here[@]+"${not_here[@]}"}"; do echo "Not run here: $x."; done
+  printf 'Checks (%s): ' "$(printf '%s, ' "${ran_jobs[@]}" | sed 's/, $//')"; printf '`%s` ' "${checks[@]}"; echo
+  for x in "${not_here[@]+"${not_here[@]}"}"; do echo "Inferred, not rerun: $x."; done
   echo
   check_at "$green"
   if ((at == 2)); then
-    echo "It can't run at $(short "$green"): a command it needs isn't there, so the check came in since. It counts as passing there."
+    echo "It can't run at $(short "$green") (a command or package it needs isn't there, or it fails before running a test), so the check came in since. It counts as passing there."
     block "$work/at.$green" 5
+  elif ((at == 3)); then
+    echo "It fails at $(short "$green"), but not in the tests that failed on main: it can't run there, so this can't tell what changed."
+    echo
+    echo '```text'
+    excerpt "$work/at.$green" 20
+    echo '```'
+    verdict="other-tests $green"
+    exit 0
   elif ((at == 1)); then
-    # Tests failed there, but none of those that failed on main: a different failure.
-    green_tests=$(failed_tests "$work/at.$green")
-    if [[ -n "$green_tests" ]] && [[ -z "$(comm -12 <(echo "$all_tests") <(echo "$green_tests"))" ]]; then
-      echo "It fails at $(short "$green"), but not in the tests that failed on main: it can't run there, so this can't tell what changed."
-      echo
-      echo '```text'
-      excerpt "$work/at.$green" 20
-      echo '```'
-      verdict="other-tests $green"
-      exit 0
-    fi
     echo "It fails at $(short "$green") too, where $wf_name passed before: **something outside the repository changed** (an advisory, a tool, a service, the runner). No merge is to blame."
     echo
     echo '```text'
@@ -339,14 +410,18 @@ if ((${#checks[@]})); then
   echo "### 2. The first failing merge"
   echo
   check_at "$red"
-  if ((at == 2)); then
-    echo "It can't run at the red commit $(short "$red") either (a command it needs isn't there): this can't tell which merge."
+  if ((at == 2 || at == 3)); then
+    if ((at == 2)); then
+      echo "It can't run at the red commit $(short "$red") either (a command or package it needs isn't there, or it fails before running a test): this can't tell which merge."
+    else
+      echo "It fails at the red commit $(short "$red"), but not in the tests that failed on main: this can't tell which merge."
+    fi
     block "$work/at.$red" 10
     verdict="cant-run $red"
     exit 0
   elif ((at == 1)); then
     # Bisect: merges[lo] passes (-1 is the green commit), merges[hi] fails. A merge it can't run
-    # at counts as passing: the failing check isn't there yet.
+    # at, or where other tests fail, counts as passing: main's failure isn't there yet.
     lo=-1 hi=$((n - 1)) runs=2
     while ((hi - lo > 1)); do
       mid=$(((lo + hi) / 2))
@@ -362,7 +437,11 @@ if ((${#checks[@]})); then
     excerpt "$work/at.$culprit" 15
     echo '```'
   else
-    echo "It passes at the red commit $(short "$red"): **the failure doesn't reproduce**. A flaky test or the runner, not a merge."
+    if ((${#not_here[@]})); then
+      echo "It passes at the red commit $(short "$red"): **the failure of $(printf '%s, ' "${ran_jobs[@]}" | sed 's/, $//') doesn't reproduce**. A flaky test or the runner, not a merge. The jobs above it didn't rerun may still have failed for a merge."
+    else
+      echo "It passes at the red commit $(short "$red"): **the failure doesn't reproduce**. A flaky test or the runner, not a merge."
+    fi
     echo
     echo '```text'
     excerpt "$work/all.log" 15
@@ -372,9 +451,9 @@ if ((${#checks[@]})); then
   fi
 else
   echo
-  echo "### 1, 2. Not run here"
+  echo "### 1, 2. Inferred, not rerun"
   echo
-  for x in "${not_here[@]+"${not_here[@]}"}"; do echo "- $x"; done
+  for x in "${not_here[@]+"${not_here[@]}"}"; do echo "- Inferred, not rerun: $x."; done
   echo
   if ((n == 1)); then
     culprit=$(cat "$work/merges") how="the only merge in the range"
