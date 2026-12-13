@@ -29,7 +29,10 @@ rm -rf /opt/runner && mkdir /opt/runner && tar -xzf "$tar" -C /opt/runner && rm 
 chown -R root:root /opt/runner
 
 # Jobs reach the internet, never the Mac (Lima's gateway forwards to its localhost) or its
-# networks. Names resolve through systemd-resolved, which runs as another user.
+# networks. Names resolve through systemd-resolved, which runs as another user. IPv6 is refused
+# whole: the Mac's own address there can be a global one, which no list of private ranges has. The
+# counter shows that it was this rule that refused, not a missing route (`vm.py check`). The kernel's own
+# packets have no account, so these rules refuse them too: nobody here finds an IPv6 neighbor.
 cat >/etc/nftables.conf <<'N'
 flush ruleset
 table inet jobs {
@@ -37,8 +40,8 @@ table inet jobs {
     type filter hook output priority 0; policy accept;
     meta skuid != runner accept
     oifname "lo" accept
+    meta nfproto ipv6 counter reject
     ip daddr { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 224.0.0.0/4, 240.0.0.0/4 } reject
-    ip6 daddr { ::/127, fc00::/7, fe80::/10, ff00::/8 } reject
   }
 }
 N

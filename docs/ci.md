@@ -9,14 +9,14 @@ How CI is laid out, what a red main means and how to forward-fix it.
   (`scripts/ci/changes.sh`); a docs- or web-only PR skips the steps, and the job still reports
   success, so required checks stay green. The decision is a step, not a separate `changes` job: a
   `needs:` would put a whole job in front of `test`, the critical path. The same step gates the
-  formal checks (TLC in `static`, loom in `test`) on their own files
+  formal checks (TLC in `static`, loom in `cross`) on their own files
   ([verification.md](verification.md#placement)). `crates/rb-classify` holds the same rules in
   Rust (a test fails when the two disagree on any tracked path) and audits the files code reads
   from the checkout: a test that reads a path whose change would skip the Rust jobs fails
   (`rb-classify audit`). Reads it can't see in the source, through a variable, are declared in
   `ci/runtime-reads.txt`. On main, the `Reads` workflow runs the tests under strace and fails on
   each path a test read that the scan and the declarations miss (`rb-classify trace`).
-- **Left to main**: a pull request gets `static`, `lint`, `semver` and `test`
+- **Left to main**: a pull request gets `static`, `lint`, `cross` and `test`
   (Linux, default features). These run after the merge instead, and what they catch is fixed forward:
   - `features`: every feature combination
   - `integration`: every supported Postgres major, and Valkey
@@ -38,7 +38,12 @@ How CI is laid out, what a red main means and how to forward-fix it.
   shell scripts and their tests, spelling, links, `cargo deny` and `cargo shear`. They run at the same
   time on one runner (`scripts/ci/together.sh`), each with its own output and its own error, and all
   of them finish even when one fails. They share a job because every job waits for a runner: a pull
-  request uses five (`static`, `lint`, `test`, `semver`, `ci`).
+  request uses five (`static`, `lint`, `cross`, `test`, `ci`).
+- **`cross`** lints the macOS and Windows code and runs the loom tests. `lint` and `test` decide when a
+  pull request is done, so what needs neither's build runs beside them
+  ([C28](benchmarks.md#ci-wall-time)).
+- **`semver`** gets a runner only once a crate has a release. `static` looks that up, so from then on
+  `semver` starts when `static` is done.
 - **The `ci` job** of `ci.yml` is the one check to require. It is red if any job failed or was
   cancelled, or if a dispatch ran no job at all (a misspelled name, or `semver`, which only runs on
   pull requests); green if the rest passed or were skipped. On main it also writes the coalesced
@@ -71,7 +76,7 @@ How CI is laid out, what a red main means and how to forward-fix it.
 3. Fix forward on a branch. If the failed job is one that pull requests skip, run it on the branch
    before merging: `scripts/ci/dispatch.sh ci coverage <branch>`.
 
-Job ids: `ci`: `static`, `lint`, `features`, `test`, `integration`, `coverage`,
+Job ids: `ci`: `static`, `lint`, `cross`, `features`, `test`, `integration`, `coverage`,
 `build`. `web`: `web`, `e2e`. `miri`: `miri`. `hosts`: `macos`, `windows`. `reads`: `reads`.
 `template`: `template`. `strip`: `strip`. Several at once: `static,lint`; everything: `all`.
 
@@ -100,8 +105,8 @@ The `Strip` workflow strips throwaway copies of the template to fewer components
 the strip and its leftover check run, unless the PR changes the strip tool. Not part of the `ci`
 check either.
 
-`lint` also lints the macOS and Windows code. Those two targets' standard libraries download while
-the cache restores and the first clippy runs (`scripts/cross-clippy.sh --prefetch`).
+`cross` lints the macOS and Windows code. Those two targets' standard libraries download while
+the cache restores (`scripts/cross-clippy.sh --prefetch`).
 
 `integration` is one job, not one per Postgres major. The tests take about a second on each major
 and the setup and build before them about 30 s, so one job builds once and runs the tests on every major in turn, also
@@ -273,8 +278,8 @@ scripts/ci/vm.py bake     # build the base VM, a few minutes
 scripts/ci/vm.py serve    # serve jobs until Ctrl-C
 ```
 
-Before the first `serve`, and after each change to `ci/vm/provision.sh`,
-[test the firewall](#test-the-firewall-first).
+`bake` ends with [a test of the VM's firewall](#the-firewall-test). Read its output before the first
+`serve`.
 
 `serve` keeps one clone of the base booted. It sets the repository variable `LINUX_VM_POOL` to your
 login when that clone is ready, and deletes the variable when it ends. Each `runs-on` in `ci.yml`
@@ -326,7 +331,7 @@ in its own pull request.
   results, so **it could turn your `ci` check green**. Main still checks everything after the merge.
 - It stays in the VM, which is deleted after the run, mounts nothing of the Mac and forwards no port.
   Jobs have no sudo, and a firewall that only root can change refuses them private networks, the
-  Mac's `localhost` included. Names still resolve through the Mac's resolver.
+  Mac's `localhost` included, and all IPv6. Names still resolve through the Mac's resolver.
 
 **What differs from GitHub's machines.** The VM is arm64, so x86_64-only code is first compiled on
 main. A pull request that changes a pinned tool or toolchain installs its own version first
@@ -338,67 +343,20 @@ start `serve` again, or turn the pool off with `scripts/ci/vm.py off` and move e
 the `ci` job would go on waiting, since it has `if: always()`. `status` shows what is there, and
 `delete` removes every VM.
 
-### Test the firewall first
+### The firewall test
 
-`ci/vm/provision.sh` lets the `runner` account, which runs the jobs, reach the internet but not the
-Mac or its networks. Check that in a clone of the base before you let a job run. It takes two
-terminals, and registers no runner.
+A job must reach the internet, but nothing of the Mac or its networks. `bake` tests that in a clone of
+the new image, as the account that runs the jobs, and prints what each check expected and got. Only an
+image that passes every check is used, and only then the last one is deleted. If a check fails, or
+you press Ctrl-C, the new image is deleted and the last one stays in use. If `bake` is killed, the last
+one stays in use too, and the next `serve` deletes what is left of the new one.
 
-1. Serve an empty directory on the Mac's `localhost`, in the first terminal:
+`serve` does the same each time it catches up with main. `scripts/ci/vm.py check` runs the test on the
+image in use, without building one. It registers no runner.
 
-   ```bash
-   python3 -m http.server 8765 --bind 127.0.0.1 --directory "$(mktemp -d)"
-   ```
-
-2. Boot a clone, in the second terminal. Put the base's name from `scripts/ci/vm.py status` in the
-   first line:
-
-   ```bash
-   base=ci-REPO-base-0123456789ab
-   vm=firewall-check
-   limactl clone --tty=false "$base" "$vm" && limactl start --tty=false "$vm"
-   ```
-
-3. Run the checks there. They are one block in braces, so paste all of it, in zsh or bash:
-
-   ```bash
-   {
-     in_vm() { limactl shell --workdir / "$vm" "$@"; }
-     get() { in_vm "$@" curl -sS -m 5 -o /dev/null -w '%{http_code}\n' "$url"; }
-     echo "A: the admin account to the Mac"
-     url=http://192.168.5.2:8765/ && get
-     echo "B: a job to the Mac"
-     get sudo -u runner -H
-     echo "C: a job to a private address"
-     url=http://10.255.255.1/ && get sudo -u runner -H
-     echo "D: a job to the internet"
-     url=https://github.com/ && get sudo -u runner -H
-     echo "E: a job becomes root"
-     in_vm sudo -u runner -H sudo -n true
-     echo "F: a job removes the firewall"
-     in_vm sudo -u runner -H /usr/sbin/nft flush ruleset
-     echo "G: reject rules still loaded, for IPv4 and IPv6"
-     in_vm sudo nft list chain inet jobs output | grep -c reject
-   }
-   ```
-
-   | | It must print | Otherwise |
-   | --- | --- | --- |
-   | A | `200`, and the first terminal logs one `GET` | B proves nothing: check the listener first |
-   | B | `curl: (7)` with a failure to connect, then `000`, at once. The first terminal logs no second `GET` | **A job can reach the Mac. Don't run `serve`** |
-   | C | `curl: (7)`, then `000`, at once | `curl: (28)`, a timeout, means the packet left the VM: the firewall didn't refuse it. Don't run `serve` |
-   | D | `200` | Jobs can't work: the firewall refuses too much, or the Mac is offline |
-   | E | `sudo: a password is required` | `runner` has root and can lift the firewall. Don't run `serve` |
-   | F | an error with `Operation not permitted` | The same |
-   | G | `2` | The rules are not loaded, or not all. Don't run `serve` |
-
-   This doesn't try IPv6, where a VM without a route fails in the same way as a refusal.
-
-4. Delete the clone, which `vm.py delete` doesn't know, and stop the listener with Ctrl-C:
-
-   ```bash
-   limactl delete -f "$vm"
-   ```
+The checks are `firewall()` in `scripts/ci/vm.py`, against the rules in `ci/vm/provision.sh`. A failed A
+or D can also mean that the Mac is offline or very busy. After any other failure a job may reach the
+Mac: don't run `serve` until the cause is clear.
 
 ## Running the dependency tools locally
 

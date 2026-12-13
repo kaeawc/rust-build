@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Run your own pull requests' fast checks in throwaway Linux VMs on this Mac (docs/ci.md).
 
-    scripts/ci/vm.py bake      build the base VM: tools, a runner per job, main's build (minutes)
+    scripts/ci/vm.py bake      build the base VM: tools, a runner per job, main's build (minutes).
+                               It replaces the last one only if it passes `check`
+    scripts/ci/vm.py check     test the base's firewall in a clone: no job may reach this Mac
     scripts/ci/vm.py serve     serve jobs until Ctrl-C: turns the pool on, off while its
                                queue is long, and off when it ends
     scripts/ci/vm.py off       turn the pool off from anywhere; new runs use GitHub's machines
@@ -29,6 +31,8 @@ import threading
 import time
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from itertools import count
 from pathlib import Path
 from statistics import median
 from urllib.parse import quote
@@ -36,7 +40,7 @@ from urllib.parse import quote
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW = ".github/workflows/ci.yml"
 # ci.yml's jobs that run on pull requests; each has its directory in the base (ci/vm/warm.sh).
-JOBS = ("static", "lint", "semver", "test", "ci")
+JOBS = ("static", "lint", "cross", "semver", "test", "ci")
 VARIABLE = "LINUX_VM_POOL"
 # The variable while `serve` sends new runs to GitHub's machines. No login has parentheses, so ci.yml
 # takes it as off. It isn't deleted: that is what `off` does, and `serve` must not undo that.
@@ -80,9 +84,12 @@ def label(run, job):
 
 
 def waiting(run, jobs):
-    """The jobs of this attempt that wait for a runner of ours: none if the pool was off."""
-    asked = {name for job in jobs if job["status"] == "queued" for name in job["labels"]}
-    return [job for job in JOBS if label(run, job) in asked]
+    """The jobs of this attempt that wait for a runner of ours: none if the pool was off. Some may
+    not be in JOBS, when the run is from a commit whose ci.yml had other jobs."""
+    ours = label(run, "")
+    labels = [name for job in jobs if job["status"] == "queued" for name in job["labels"]]
+    asked = {name.removeprefix(ours) for name in labels if name.startswith(ours)}
+    return [job for job in JOBS if job in asked] + sorted(asked.difference(JOBS))
 
 
 class GitHub:
@@ -199,6 +206,90 @@ class GitHub:
         return "404" in done.stderr or "not found" in done.stderr.lower()
 
 
+class Listener:
+    """A web server on this Mac's localhost that counts its requests."""
+
+    def __enter__(self):
+        listener, self.hits = self, 0
+
+        class Answer(BaseHTTPRequestHandler):
+            def do_GET(self):
+                listener.hits += 1
+                self.send_response(200)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+            def log_message(self, *_):
+                pass
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Answer)
+        self.port = self.server.server_address[1]
+        threading.Thread(target=self.server.serve_forever, args=(0.05,), daemon=True).start()
+        return self
+
+    def __exit__(self, *_):
+        self.server.shutdown()
+        self.server.server_close()
+
+
+class Unsafe(RuntimeError):
+    """A base whose firewall failed a check."""
+
+
+def firewall(run):
+    """Test the firewall of ci/vm/provision.sh in a running VM, as the account that runs the jobs.
+    `run` runs a command there as the admin account and returns what it prints. Returns the letters
+    of the checks that failed."""
+    job, failed = ("sudo", "-u", "runner", "-H"), []
+
+    def get(url, *account):
+        return run(*account, "curl", "-sS", "-m", "5", "-o", "/dev/null", "-w", "%{http_code}\n", url)
+
+    def rules():
+        return run("sudo", "nft", "list", "chain", "inet", "jobs", "output")
+
+    def refused():
+        """How many packets the IPv6 rule has refused, or None without that rule."""
+        found = re.search(r"meta nfproto ipv6 counter packets (\d+) .*reject", rules())
+        return int(found.group(1)) if found else None
+
+    def check(name, expected, good, output):
+        log(f"{'ok    ' if good else 'FAILED'} {name}. Expected: {expected}. Got: {' / '.join(output.split(chr(10)))}")
+        if not good:
+            failed.append(name[0])
+
+    # curl's exit 7 is a connection that was refused at once. 28 is a timeout: the request left the VM.
+    with Listener() as mac:
+        url = f"http://192.168.5.2:{mac.port}/"  # Lima's gateway, which forwards to this Mac's localhost.
+        output = get(url)
+        check("A: the admin account to the Mac", "200", output == "200" and mac.hits == 1, output)
+        output, hits = get(url, *job), mac.hits
+        check("B: a job to the Mac", "curl: (7), and no request here", "curl: (7)" in output and hits <= 1, output)
+    output = get("http://10.255.255.1/", *job)
+    check("C: a job to a private address", "curl: (7)", "curl: (7)" in output, output)
+    output = get("https://github.com/", *job)
+    check("D: a job to the internet", "200", output == "200", output)
+    output = run(*job, "sudo", "-n", "true")
+    check("E: a job becomes root", "a password is required", "a password is required" in output, output)
+    output = run(*job, "/usr/sbin/nft", "flush", "ruleset")
+    check("F: a job removes the firewall", "Operation not permitted", "Operation not permitted" in output, output)
+    rejects = sum("reject" in line for line in rules().split("\n"))
+    check("G: the reject rules, for IPv4 and IPv6", "2", rejects == 2, str(rejects))
+    # The VM has no IPv6 route out, and then curl says 7 as well. So add a route and a neighbor that
+    # doesn't exist: what isn't refused leaves the VM and gets no answer. The neighbor is permanent, or
+    # the kernel would look for it, and the rule refuses the kernel's own packets too.
+    output = run("sudo", "ip", "-6", "route", "replace", "2001:db8::/32", "dev", "eth0")
+    output += run("sudo", "ip", "-6", "neigh", "replace", "2001:db8::1", "lladdr", "02:00:00:00:00:01", "dev", "eth0", "nud", "permanent")
+    url = "http://[2001:db8::1]/"
+    admin, before, output, after = get(url), refused(), output + get(url, *job), refused()
+    check(
+        "H: a job over IPv6", "curl: (28) for the admin account, curl: (7) for the job, and more refused packets",
+        "curl: (28)" in admin and "curl: (7)" in output and None not in (before, after) and after > before,
+        f"{admin}\n{output}\npackets {before} to {after}",
+    )
+    return failed
+
+
 class Lima:
     """The pool's VMs: `<prefix>-base-<commit>` is stopped and never runs a job; the rest are clones."""
 
@@ -206,7 +297,7 @@ class Lima:
         self.repo, self.login = repo, login
         self.prefix = "ci-" + repo.rsplit("/", 1)[1]
         self.state = Path.home() / ".cache" / f"{self.prefix}-vm"
-        self.count = 0
+        self.numbers = count(1)  # Two threads may each boot a VM.
 
     def ctl(self, *args, **options):
         options = {"capture_output": True, "timeout": 300, **options}
@@ -214,7 +305,7 @@ class Lima:
 
     def names(self):
         names = self.ctl("list", "--format", "{{.Name}}").stdout.split()
-        return [name for name in names if re.fullmatch(rf"{self.prefix}-(base-[0-9a-f]{{12}}|job-[0-9]+-[0-9]+)", name)]
+        return [name for name in names if re.fullmatch(rf"{self.prefix}-(base-[0-9a-f]{{12}}(-2)?|job-[0-9]+-[0-9]+)", name)]
 
     def base(self):
         """The finished base, or None. The file is written last, so a half-built one is never used."""
@@ -225,7 +316,7 @@ class Lima:
         return name if name in self.names() else None
 
     def commit(self):
-        return (self.base() or "").rsplit("-", 1)[-1]
+        return (self.base() or "").removeprefix(f"{self.prefix}-base-")[:12]
 
     def shell(self, name, *command, slot=False, **options):
         prefix = [sys.executable, str(COMPILE_SLOT)] if slot and COMPILE_SLOT.exists() else []
@@ -240,11 +331,11 @@ class Lima:
         self.shell(name, "sudo", "-u", user, "-H", "bash", "-c", read, file, *args, input=text, timeout=BUILD_SECONDS, **options)
 
     def build(self, commit, fresh):
-        """A base at this commit: from the Ubuntu image, or from the last base."""
+        """A base at this commit: from the Ubuntu image, or from the last base. That one stays in use
+        until the new one has passed the firewall checks."""
         old, new = self.base(), f"{self.prefix}-base-{commit[:12]}"
         if new == old:
-            (self.state / "base").unlink()
-            old = None
+            new += "-2"
         if new in self.names():
             self.ctl("delete", "-f", new)
         try:
@@ -257,19 +348,39 @@ class Lima:
                 self.ctl("start", "--tty=false", new)
             self.script(new, "warm.sh", self.repo, commit, user="runner", slot=True)
             self.ctl("stop", new)
+            self.check(new)
+            self.state.mkdir(parents=True, exist_ok=True)
+            (self.state / "base.new").write_text(new + "\n")
+            (self.state / "base.new").replace(self.state / "base")
         except BaseException:  # Ctrl-C too.
             self.delete(new)
             raise
-        self.state.mkdir(parents=True, exist_ok=True)
-        (self.state / "base").write_text(new + "\n")
         if old:
             self.delete(old)
 
-    def boot(self):
-        self.count += 1
-        name = f"{self.prefix}-job-{os.getpid()}-{self.count}"
+    def check(self, base):
+        """Raise Unsafe unless a clone of this base passes every firewall check."""
+        log(f"testing the firewall of {base}")
+        name = self.boot(base)
         try:
-            self.ctl("clone", "--tty=false", self.base(), name)
+            failed = firewall(lambda *command: self.answer(name, *command))
+        finally:
+            self.delete(name)
+        if failed:
+            raise Unsafe(f"{base} failed firewall check {', '.join(failed)}")
+
+    def answer(self, name, *command):
+        """What a command in the VM prints, errors included, whether it works or not."""
+        done = subprocess.run(
+            ["limactl", "shell", "--workdir", "/", name, *command],
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=60,
+        )
+        return done.stdout.strip()
+
+    def boot(self, base=None):
+        name = f"{self.prefix}-job-{os.getpid()}-{next(self.numbers)}"
+        try:
+            self.ctl("clone", "--tty=false", base or self.base(), name)
             self.ctl("start", "--tty=false", name)
         except BaseException:
             self.delete(name)
@@ -387,6 +498,10 @@ class Pool:
         listed = self.github.jobs(run)
         jobs = [job for job in waiting(run, listed) if job not in served.jobs]
         if not jobs:
+            return
+        if not set(jobs) <= set(JOBS):  # It can't end here.
+            self.release(run["id"])
+            self.move(run["id"], served.attempt, f"no runner for {', '.join(set(jobs) - set(JOBS))}")
             return
         if served.failures < TRIES:
             served.jobs.update(jobs)
@@ -515,6 +630,11 @@ class Pool:
             except Exception as error:
                 log(f"run {run_id}: {error}")
 
+    def superseded(self, run):
+        """Has the run's branch moved on, or is it gone? Run again, the run would cancel the newer
+        commit's: they share a concurrency group."""
+        return self.github.head(run["head_branch"]) != run["head_sha"]
+
     def carried(self, run_id, moving, now):
         run = self.github.run(run_id)
         if run["run_attempt"] != moving.attempt:  # Someone ran it again.
@@ -529,8 +649,7 @@ class Pool:
             return True
         if now < moving.next:
             return False
-        if self.github.head(run["head_branch"]) != run["head_sha"]:
-            # Run again, it would cancel the newer commit's run: they share a concurrency group.
+        if self.superseded(run):
             log(f"run {run_id}: cancelled. {run['head_branch']} has moved on or is gone")
             return True
         if (run_id, moving.attempt) in self.moved or moving.reruns >= RERUNS:
@@ -618,10 +737,23 @@ class Pool:
             sleep(POLL_SECONDS)
         if not off:
             log("NOT off: new runs wait for a VM. Run `scripts/ci/vm.py off`")
-        for run_id in self.moving:
-            log(f"run {run_id} is not moved. Run `gh run cancel --force {run_id}`, then `gh run rerun {run_id}`")
-        for run_id in self.left:
-            log(f"run {run_id} is cancelled. Run `gh run rerun {run_id}`")
+        attempts = self.left | {run_id: moving.attempt for run_id, moving in self.moving.items()}
+        for run_id, attempt in attempts.items():
+            cancel, rerun, unsure = run_id in self.moving, True, ""
+            try:
+                run = self.github.run(run_id)
+                if run["run_attempt"] != attempt:  # Someone ran it again, or deleted it.
+                    cancel = rerun = False
+                else:
+                    cancel, rerun = run["status"] != "completed", not self.superseded(run)
+            except Exception:
+                unsure = ", unless its branch has a newer commit"
+            if cancel or rerun:
+                steps = [f"`gh run cancel --force {run_id}`"] * cancel + [f"`gh run rerun {run_id}`{unsure}"] * rerun
+                log(f"run {run_id} is not moved. Run {', then '.join(steps)}")
+            else:  # It is settled: a newer run or attempt counts.
+                self.moving.pop(run_id, None)
+                self.left.pop(run_id, None)
         for run_id in self.unborn:
             log(f"run {run_id} has no jobs yet. If they wait for a VM, move it as docs/ci.md says")
         if not looked:
@@ -693,16 +825,24 @@ def bench(lima, runs=3):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("command", choices=["bake", "serve", "off", "status", "bench", "delete"])
+    parser.add_argument("command", choices=["bake", "check", "serve", "off", "status", "bench", "delete"])
     command = parser.parse_args().command
     repo = (ROOT / ".github/home-repository").read_text().strip()
     login = subprocess.run(
         ["gh", "api", "user", "--jq", ".login"], check=True, capture_output=True, text=True
     ).stdout.strip()
     github, lima = GitHub(repo, login), Lima(repo, login)
-    lock = alone(lima) if command in ("bake", "serve", "bench", "delete") else None
+    lock = alone(lima) if command in ("bake", "check", "serve", "bench", "delete") else None
     if command == "bake":
-        lima.build(github.main(), fresh=True)
+        try:
+            lima.build(github.main(), fresh=True)
+        except Unsafe as error:
+            sys.exit(f"vm.py: {error}, so it is deleted. Still in use: {lima.base() or 'none'}")
+    elif command == "check":
+        try:
+            lima.check(lima.base() or sys.exit("vm.py: no base VM yet: run `scripts/ci/vm.py bake`"))
+        except Unsafe as error:
+            sys.exit(f"vm.py: {error}. Don't run `serve`")
     elif command == "serve":
         serve(github, lima, login)
     elif command == "off":

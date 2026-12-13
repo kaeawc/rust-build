@@ -9,10 +9,12 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 
 python3 -I - "$here/vm.py" <<'E'
 import copy
+import http.client
 import importlib.util
 import io
 import re
 import sys
+import tempfile
 import types
 import unittest
 from pathlib import Path
@@ -141,6 +143,10 @@ class FakeLima:
         self.alive.remove(name)
 
 
+# What GitHub.run answers for a run that was deleted.
+DELETED = {"id": 1, "run_attempt": None, "status": "completed", "conclusion": "deleted"}
+
+
 class Trusted(unittest.TestCase):
     def test_only_my_pull_request_from_my_branch(self):
         self.assertTrue(vm.trusted(a_run(), REPO, ME))
@@ -196,6 +202,27 @@ class Serve(unittest.TestCase):
         self.github.all, self.github.hosted = [a_run()], {1}
         self.pool.step()
         self.assertEqual(self.github.made, [])
+
+    def test_a_run_with_a_job_the_pool_does_not_know_is_moved(self):
+        # A run from before ci.yml's jobs changed. `lint` is known, `fmt` is not.
+        self.github.all, self.github.waits = [a_run(1), a_run(2)], ["fmt", "lint"]
+        self.assertEqual(vm.waiting(a_run(1), self.github.jobs(a_run(1))), ["lint", "fmt"])
+        self.steps(0, 10)
+        self.assertEqual((self.github.made, self.lima.started), ([], {}))
+        self.assertEqual(self.github.reruns, [(1, vm.PAUSED), (2, vm.PAUSED)])
+
+    def test_an_unknown_job_that_comes_later_moves_the_run(self):
+        self.github.all = [a_run()]
+        self.pool.step(0)
+        self.github.waits, self.github.running = ["fmt"], ["lint"]
+        self.steps(2, 10)
+        self.assertEqual((self.pool.busy, self.github.reruns), ({}, [(1, vm.PAUSED)]))
+        self.assertNotIn("vm1", self.lima.alive)
+        self.assertNotIn("vm-1-1-fmt", self.github.made)
+
+    def test_another_attempts_label_is_not_ours(self):
+        jobs = [{"status": "queued", "labels": ["vm-1-2-lint", "vm-11-1-lint", "ubuntu-latest"]}]
+        self.assertEqual(vm.waiting(a_run(1), jobs), [])
 
     def test_a_run_started_again_gets_a_new_vm(self):
         self.github.all = [a_run()]
@@ -559,6 +586,89 @@ class Serve(unittest.TestCase):
                 self.assertTrue(self.close(wait))
                 self.assertEqual(self.github.reruns, [(2, None)])
 
+    def test_the_end_of_serve_advises_no_rerun_after_a_newer_commit(self):
+        for cancels, advice in ((True, []), (False, ["run 1 is not moved. Run `gh run cancel --force 1`"])):
+            with self.subTest(cancels=cancels):
+                self.setUp()
+                self.github.all = [a_run()]
+                self.pool.step()
+                self.refuse_reruns(100)
+                if not cancels:
+                    self.github.cancel = lambda run_id, force: None
+                said = []
+
+                def push():  # Between two tries to run it again, so only the advice looks at the branch.
+                    if self.now >= vm.CLOSE_SECONDS:
+                        self.github.heads["topic"] = "d" * 40
+
+                with mock.patch.object(vm, "log", said.append):
+                    self.assertEqual(self.close(push), cancels)
+                self.assertEqual([line for line in said if "gh run" in line], advice)
+
+    def dropped(self):
+        """A run that was cancelled and never run again, and that GitHub no longer lists."""
+        self.setUp()
+        self.github.all = [a_run()]
+        self.refuse_reruns(100)
+        self.pool.move(1, 1, "a test")
+        self.steps(0, 400)
+        self.assertEqual(self.pool.left, {1: 1})
+        self.github.all.append(a_run(2))
+        self.github.end(2, "success")
+        self.github.page = 1
+        self.github.cancels.clear()
+
+    def test_the_end_of_serve_leaves_alone_a_dropped_run_that_is_settled(self):
+        again = {"run_attempt": 2, "status": "in_progress", "conclusion": None}
+        for run in (a_run(1, **again), DELETED):
+            with self.subTest(run=run):
+                self.dropped()
+                self.github.run = lambda run_id, run=run: run
+                said = []
+                with mock.patch.object(vm, "log", said.append):
+                    self.assertTrue(self.close())
+                self.assertEqual([line for line in said if "gh run" in line], [])
+                self.assertEqual(self.github.cancels, [])
+
+    def test_a_deleted_run_ends_its_move_and_gives_its_vm_back(self):
+        self.github.all = [a_run()]
+        self.pool.step(0)
+        self.github.all, self.github.run = [], lambda run_id: DELETED
+        self.pool.step(2)
+        self.assertEqual((self.pool.busy, self.lima.alive), ({}, {"vm2"}))
+        self.pool.move(1, 1, "a test")
+        self.pool.step(4)
+        self.assertEqual((self.pool.moving, self.pool.left, self.github.cancels), ({}, {}, []))
+
+    def test_a_dropped_run_does_not_count_after_a_newer_commit(self):
+        self.github.all = [a_run()]
+        self.refuse_reruns(100)
+        self.pool.move(1, 1, "a test")
+        self.steps(0, 400)
+        self.assertEqual(self.pool.left, {1: 1})
+        self.github.heads["topic"] = "d" * 40
+        self.assertTrue(self.close())
+
+    def test_the_end_of_serve_says_what_to_run(self):
+        for cancels, answers, advice in (
+            (True, True, "`gh run rerun 1`"),
+            (False, True, "`gh run cancel --force 1`, then `gh run rerun 1`"),
+            (True, False, "`gh run cancel --force 1`, then `gh run rerun 1`, unless its branch has a newer commit"),
+        ):
+            with self.subTest(cancels=cancels, answers=answers):
+                self.setUp()
+                self.github.all = [a_run()]
+                self.pool.step()
+                self.refuse_reruns(100)
+                if not cancels:
+                    self.github.cancel = lambda run_id, force: None
+                if not answers:
+                    self.github.run = mock.Mock(side_effect=RuntimeError("no answer"))
+                said = []
+                with mock.patch.object(vm, "log", said.append):
+                    self.assertFalse(self.close())
+                self.assertIn(f"run 1 is not moved. Run {advice}", said)
+
     def test_the_end_of_serve_turns_the_pool_off_before_it_runs_anything_again(self):
         self.github.all, self.github.lost = [a_run()], [False] * 5
         self.pool.step()
@@ -685,6 +795,179 @@ class Serve(unittest.TestCase):
         self.assertEqual(ended.exception.code, 1)
 
 
+class Answers(unittest.TestCase):
+    """The GitHub class, on a `get` that fails."""
+
+    def test_only_a_run_that_is_gone_counts_as_deleted(self):
+        github = vm.GitHub(REPO, ME)
+        github.get = mock.Mock(side_effect=RuntimeError("GET actions/runs/1: HTTP 404 gh: Not Found"))
+        self.assertEqual(github.run(1), DELETED)
+        github.get = mock.Mock(side_effect=RuntimeError("GET actions/runs/1: HTTP 502 "))
+        with self.assertRaises(RuntimeError):
+            github.run(1)
+
+
+class VM:
+    """Answers the firewall checks' commands the way a VM does. `broken` names what is wrong with it."""
+
+    def __init__(self, broken=""):
+        self.broken, self.refused, self.route, self.neighbor = broken, 5, False, False
+
+    def __call__(self, *command):
+        job = command[:3] == ("sudo", "-u", "runner")
+        command = command[4:] if job else command
+        line = " ".join(command)
+        if command[0] == "curl":
+            return self.curl(command[-1], job)
+        if line == "sudo -n true":
+            return "" if self.broken == "root" else "sudo: a password is required"
+        if line == "/usr/sbin/nft flush ruleset":
+            return "" if self.broken == "flush" else "Error: Could not process rule: Operation not permitted"
+        if line == "sudo nft list chain inet jobs output":
+            return self.rules()
+        if line.startswith("sudo ip -6 route"):
+            self.route = self.broken != "no route"
+        elif line.startswith("sudo ip -6 neigh"):
+            self.neighbor = True
+        else:
+            raise AssertionError(line)
+        return ""
+
+    def rules(self):
+        counter = f"meta nfproto ipv6 counter packets {self.refused} bytes 1 reject with icmpv6 port-unreachable\n"
+        return (
+            "table inet jobs {\nmeta skuid != 1001 accept\n" + counter * (self.broken != "no IPv6 rule")
+            + "ip daddr { 10.0.0.0/8 } reject\n" * (self.broken != "no IPv4 rule") + "}"
+        )
+
+    def curl(self, url, job):
+        refused, lost = "curl: (7) Failed to connect\n000", "curl: (28) Connection timed out\n000"
+        if url.startswith("http://192.168.5.2:"):
+            if self.broken == "no listener" or job and self.broken != "no IPv4 rule":
+                return refused
+            connection = http.client.HTTPConnection("127.0.0.1", int(url.split(":")[2].strip("/")))
+            connection.request("GET", "/")
+            status = connection.getresponse().status
+            connection.close()
+            return str(status)
+        if url == "https://github.com/":
+            return refused if self.broken == "offline" else "200"
+        if url == "http://10.255.255.1/":
+            return lost if self.broken == "no IPv4 rule" else refused
+        if not self.route:
+            self.refused += 1  # Something else's packet.
+            return refused
+        if not self.neighbor:  # The kernel looks for it, the rule refuses that, and curl sees a refusal.
+            self.refused += 3
+            return refused
+        if not job or self.broken in ("no IPv6 rule", "an exception for IPv6"):
+            self.refused += 3  # Something else's packets.
+            return lost
+        self.refused += self.broken != "refused elsewhere"
+        return refused
+
+
+class Firewall(unittest.TestCase):
+    def test_a_good_firewall_passes(self):
+        self.assertEqual(vm.firewall(VM()), [])
+
+    def test_each_fault_fails_its_checks(self):
+        for broken, failed in (
+            ("no listener", ["A"]),
+            ("no IPv4 rule", ["B", "C", "G"]),
+            ("offline", ["D"]),
+            ("root", ["E"]),
+            ("flush", ["F"]),
+            ("no IPv6 rule", ["G", "H"]),
+            ("an exception for IPv6", ["H"]),
+            ("no route", ["H"]),
+            ("refused elsewhere", ["H"]),
+        ):
+            with self.subTest(broken):
+                self.assertEqual(vm.firewall(VM(broken)), failed)
+
+
+class Bake(unittest.TestCase):
+    """`build` and `check`, on a `limactl` that only keeps a list of VMs."""
+
+    OLD, NEW = "ci-repo-base-" + "a" * 12, "ci-repo-base-" + "b" * 12
+
+    def setUp(self):
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.lima, self.vms = vm.Lima(REPO, ME), {self.OLD}
+        self.lima.state = Path(scratch.name)
+        (self.lima.state / "base").write_text(self.OLD + "\n")
+        self.used = []  # The base in use and the VM, at the time of each check.
+        self.source = {}  # clone -> what it is a clone of
+
+        def ctl(*args, **_):
+            if args[0] == "clone":
+                self.vms.add(args[3])
+                self.source[args[3]] = args[2]
+            elif args[0] == "start" and "--name" in args:
+                self.vms.add(args[args.index("--name") + 1])
+            elif args[0] == "delete":
+                self.vms.remove(args[2])
+            return types.SimpleNamespace(stdout="\n".join(self.vms))
+
+        self.lima.ctl, self.lima.script = ctl, lambda *_, **__: None
+        self.lima.delete = self.vms.discard
+        self.lima.answer = VM()
+
+    def build(self, answer, commit="b", fresh=True):
+        self.lima.answer = lambda name, *command: (self.used.append((self.lima.base(), name)), answer(*command))[1]
+        self.lima.build(commit * 40, fresh)
+
+    def test_a_base_that_passes_replaces_the_last_one(self):
+        for fresh in (True, False):
+            with self.subTest(fresh=fresh):
+                self.setUp()
+                self.build(VM(), fresh=fresh)
+                self.assertEqual((self.lima.base(), self.vms), (self.NEW, {self.NEW}))
+                # Every check ran in a clone, while the last one was still in use.
+                self.assertEqual({base for base, _ in self.used}, {self.OLD})
+                self.assertEqual({self.source[name] for _, name in self.used}, {self.NEW})
+
+    def test_a_base_that_fails_a_check_is_not_used(self):
+        for fresh in (True, False):
+            with self.subTest(fresh=fresh):
+                self.setUp()
+                with self.assertRaisesRegex(vm.Unsafe, f"{self.NEW} failed firewall check H$"):
+                    self.build(VM("an exception for IPv6"), fresh=fresh)
+                self.assertEqual((self.lima.base(), self.vms), (self.OLD, {self.OLD}))
+
+    def test_a_crash_in_the_middle_leaves_the_last_base(self):
+        for error in (KeyboardInterrupt, vm.subprocess.TimeoutExpired("limactl", 60)):
+            with self.subTest(error=error):
+                self.setUp()
+                with self.assertRaises((KeyboardInterrupt, vm.subprocess.TimeoutExpired)):
+                    self.build(mock.Mock(side_effect=error))
+                self.assertEqual((self.lima.base(), self.vms), (self.OLD, {self.OLD}))
+
+    def test_without_a_last_base(self):
+        for broken, base in (("root", None), ("", self.NEW)):
+            with self.subTest(broken=broken):
+                self.setUp()
+                (self.lima.state / "base").unlink()
+                self.vms.clear()
+                try:
+                    self.build(VM(broken))
+                except vm.Unsafe:
+                    self.assertIsNone(base)
+                self.assertEqual((self.lima.base(), self.vms), (base, {base} - {None}))
+
+    def test_the_same_commit_again_keeps_the_last_base_until_the_end(self):
+        with self.assertRaises(vm.Unsafe):
+            self.build(VM("flush"), commit="a")
+        self.assertEqual((self.lima.base(), self.vms), (self.OLD, {self.OLD}))
+        self.build(VM(), commit="a")
+        self.assertEqual((self.lima.base(), self.vms), (self.OLD + "-2", {self.OLD + "-2"}))
+        self.assertEqual(self.lima.commit(), "a" * 12)
+        self.build(VM(), commit="a")
+        self.assertEqual((self.lima.base(), self.vms), (self.OLD, {self.OLD}))
+
+
 class Machines(unittest.TestCase):
     """The Lima class, on a `limactl` that records what it is asked."""
 
@@ -732,6 +1015,10 @@ class Workflow(unittest.TestCase):
 
 unittest.main(argv=["vm.py"], verbosity=0)
 E
+
+# The firewall refuses `runner` all IPv6, before any rule that could accept it.
+awk '/^    meta skuid != runner accept$/ { on = 1; next } on && /^  }$/ { exit } on' "$here/../../ci/vm/provision.sh" |
+  sed -n 2p | grep -qx '    meta nfproto ipv6 counter reject' || fail "provision.sh must refuse the runner account all IPv6"
 
 # What provision.sh writes into the VM: the hook, and what starts the runners.
 awk '/\/job-started.sh <<H$/ { on = 1; next } on && /^H$/ { exit } on' "$here/../../ci/vm/provision.sh" >"$tmp/body"

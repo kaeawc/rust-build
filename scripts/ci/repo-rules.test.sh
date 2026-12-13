@@ -8,7 +8,7 @@ trap 'rm -rf "$tmp"' EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
 mkdir -p "$tmp/bin" "$tmp/repo/scripts/ci" "$tmp/repo/ci"
-cp "$here/repo-rules.sh" "$here/tools.sh" "$tmp/repo/scripts/ci/"
+cp "$here/repo-rules.sh" "$here/pinned-binary.sh" "$here/tools.sh" "$tmp/repo/scripts/ci/"
 # The fake tool prints its arguments and exits with $FAKE_RC; the fake curl copies it to `-o`.
 printf '#!/bin/sh\necho "ran $*"\nexit "${FAKE_RC:-0}"\n' >"$tmp/repo-rules"
 chmod +x "$tmp/repo-rules"
@@ -49,6 +49,13 @@ commit second
 [[ "$(check)" == "ran check --base HEAD^1" ]] || fail "the default base isn't HEAD^1"
 [[ "$(check origin/main)" == "ran check --base origin/main" ]] || fail "the base argument is ignored"
 [[ "$(wc -l <"$tmp/downloads")" -eq 1 ]] || fail "downloaded more than once"
+# Copies of the repository share one binary through REPO_RULES_DIR, and keep none of their own.
+rm -r target
+for _ in 1 2; do
+  [[ "$(REPO_RULES_DIR=$tmp/shared check)" == "ran check --base HEAD^1" ]] || fail "REPO_RULES_DIR: the check didn't run"
+done
+[[ "$(wc -l <"$tmp/downloads")" -eq 2 ]] || fail "REPO_RULES_DIR: downloaded more than once"
+[[ -n "$(ls "$tmp/shared")" && ! -e target ]] || fail "REPO_RULES_DIR: the binary isn't kept there"
 for want in 1 2; do
   rc=0; FAKE_RC=$want check >/dev/null || rc=$?
   [[ $rc -eq $want ]] || fail "exit code $want came back as $rc"
