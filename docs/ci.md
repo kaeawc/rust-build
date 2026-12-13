@@ -84,7 +84,7 @@ the cache restores and the first clippy runs (`scripts/cross-clippy.sh --prefetc
 
 `integration` is one job, not one per Postgres major. The tests take about a second on each major
 and the build about 30 s, so one job builds once and runs the tests on every major in turn, also
-after one failed. Each extra job would also have to get a runner of its own: when the account's
+after one failed ([C26](benchmarks.md#ci-wall-time)). Each extra job would also have to get a runner of its own: when the account's
 runners are all busy, a run waits for its unluckiest job.
 
 It starts Postgres and Valkey from a step, `scripts/ci/services.sh start`, rather than
