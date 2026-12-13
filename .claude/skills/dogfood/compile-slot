@@ -8,8 +8,9 @@ wait their turn. A slot frees itself when its holder exits, however it exits. Th
 command's. COMPILE_SLOTS sets another number, COMPILE_SLOT_DIR another place for the lock files.
 Inside a command that already holds a slot, it runs the command without taking a second one.
 
-It can't limit a command that isn't run through it. And a SIGKILL of this script frees the slot while
-the command goes on.
+What it can't limit: a command that isn't run through it; whatever a daemon started under a slot runs
+later; and what is left running when this script gets SIGKILL, or when SIGTERM or SIGHUP, which it
+passes on to the command alone, doesn't reach the command's children.
 """
 
 import fcntl

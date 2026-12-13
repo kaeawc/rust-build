@@ -35,7 +35,7 @@ check() {
   local f base kind bad=0
   while IFS= read -r f; do
     base="${f##*/}" kind="${f%.md}" kind="${kind##*.}"
-    if [[ "$base" != ?*.*.md ]] || ! printf '%s\n' "${kinds[@]}" | grep -qx -- "$kind"; then
+    if [[ "$base" != ?*.*.md ]] || [[ " ${kinds[*]} " != *" $kind "* ]]; then
       echo "$f: name it <slug>.<kind>.md, kind one of: ${kinds[*]}" >&2; bad=1; continue
     fi
     # The first non-blank line is a bullet; every other non-blank line is a bullet or indented.

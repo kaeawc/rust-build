@@ -11,8 +11,11 @@
 #   tla=true|false    TLC on the TLA+ safety configs (docs/verification.md)
 #   loom=true|false   the loom model tests
 #   kani=<crates>     the crates whose Kani harnesses to run (space-separated; empty: none)
-# Anything but a pull request (push to main, merge queue, dispatch, schedule) runs everything,
-# except Kani: the nightly Properties workflow runs every harness.
+# Anything but a pull request (push to main, merge queue, dispatch, schedule) runs everything.
+# Kani is the exception, because installing it takes over a minute. A PR and the merge queue never run
+# it. A push to main runs it for the crates its last commit changed; the nightly Properties workflow
+# runs every harness, which covers the commits a coalesced run skipped. A dispatch runs every harness,
+# so a red one can be bisected, and checked on a branch before it merges.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
@@ -31,6 +34,7 @@ not_rust() {
     .github/workflows/interaction-limits.yml | .github/dependabot.yml | .github/CODEOWNERS) return 0 ;;
     .github/workflows/changelog.yml | .github/workflows/hosts.yml) return 0 ;;
     fuzz/* | .github/workflows/fuzz.yml) return 0 ;; # strip:fuzz
+    .bazel* | buildbuddy.yaml | bazel/*) return 0 ;; # strip:bazel
     scripts/template/* | .github/workflows/template.yml) return 0 ;;
     scripts/repo/*) return 0 ;;
     .github/labels.tsv | .github/home-repository) return 0 ;;
@@ -90,9 +94,22 @@ fi
 
 if [[ "${EVENT:-}" == pull_request ]]; then
   # A PR checkout is the merge commit; its first parent is the base branch tip.
-  out=$(git diff --name-only HEAD^1 HEAD | classify)
+  out=$(git diff --name-only HEAD^1 HEAD | classify | sed 's/^kani=.*/kani=/')
 else
-  out=$(printf 'rust=true\ntla=true\nloom=true\nkani=\n')
+  case "${EVENT:-}" in
+    push)
+      # A new repository's first commit has no parent: everything in it is new.
+      if git rev-parse -q --verify HEAD^1 >/dev/null; then
+        paths=$(git diff --name-only HEAD^1 HEAD)
+      else
+        paths=$(git ls-files)
+      fi
+      kani=$(classify <<<"$paths" | sed -n 's/^kani=//p')
+      ;;
+    *_dispatch) kani=$(kani_crates | sed 's/^kani://' | paste -sd' ' -) ;;
+    *) kani= ;;
+  esac
+  out=$(printf 'rust=true\ntla=true\nloom=true\nkani=%s\n' "$kani")
 fi
 echo "$out"
 [[ -z "${GITHUB_OUTPUT:-}" ]] || echo "$out" >>"$GITHUB_OUTPUT"

@@ -67,14 +67,14 @@ Green runs only; "warm" means `rust-cache` restored a full match. Analysis in
 
 | Row | Measure | Value | Runs (range) | Date | Machine | Command |
 | --- | --- | --- | --- | --- | --- | --- |
-| C1 | PR wall time, `ci.yml`: run created to last job done | 50.5 s | 40 (34–99 s, p90 88 s) | 2026-12-12 | `gha` | `wall.py <dir>` |
-| C2 | PR wall time, `web.yml` (the slowest PR workflow) | 75 s | 41 (50–213 s, p90 160 s) | 2026-12-12 | `gha` | `wall.py <dir>` |
+| C1 | PR wall time, `ci.yml`: run created to last job done, before the slow jobs left PRs | 50.5 s | 40 (34–99 s, p90 88 s) | 2026-12-12 | `gha` | `wall.py <dir>` |
+| C2 | PR wall time, `web.yml` (then the slowest PR workflow), with `e2e` still on PRs | 75 s | 41 (50–213 s, p90 160 s) | 2026-12-12 | `gha` | `wall.py <dir>` |
 | C3 | Floor of a GitHub-hosted job: fastest run-created-to-job-done of any job; job queue time | 5 s fastest; queue 2 s median | 843 jobs (queue p90 5 s) | 2026-12-12 | `gha` | `wall.py <dir>`; queue is `started_at − created_at` per job |
 | C4 | PR `test` job, whole job | 32 s | 40 (23–64 s) | 2026-12-12 | `gha` | `stages.py <dir>` |
 | C5 | PR `test` job by stage, warm: queue · set up · checkout · toolchain install · cache restore (185 MB) · compile · test execution · cache save · upload and teardown | 2 · 1.5 · 1 · 8.6 · 3.6 · 7.4 · 1.1 · 0 · 1 s | 36–40 (toolchain 6.6–10.8, restore 1.9–8.5, compile 5.3–10.3, tests 0.2–2.3 s) | 2026-12-12 | `gha` | `stages.py <dir>` and `logsplit.py <dir>` |
 | C6 | Workspace units the warm PR `test` job recompiles (dependencies come from the cache, workspace crates never do) | 12 of 12 workspace units, 0 dependencies | 36 | 2026-12-12 | `gha` | `logsplit.py <dir>`: `Compiling` lines under the checkout |
-| C7 | PR `build` job (the usual critical path): release compile of `rb` | 23.9 s of a 41.5 s job | 36 (16.2–26.4 s) | 2026-12-12 | `gha` | `logsplit.py <dir>` |
-| C8 | PR `e2e` job (Web): Playwright browser install step | 23 s of a 71 s job | 41 (up to 166 s) | 2026-12-12 | `gha` | `stages.py <dir>` step table |
+| C7 | `build` job, while PRs still ran it (then the usual critical path): release compile of `rb` | 23.9 s of a 41.5 s job | 36 (16.2–26.4 s) | 2026-12-12 | `gha` | `logsplit.py <dir>` |
+| C8 | `e2e` job (Web), while PRs still ran it: Playwright browser install step | 23 s of a 71 s job | 41 (up to 166 s) | 2026-12-12 | `gha` | `stages.py <dir>` step table |
 | C9 | Push to main, `ci.yml` wall time (how long main's backstop takes to judge a merge, before coalescing) | 52 s | 13 (37–107 s, p90 98 s) | 2026-12-12 | `gha` | `wall.py <dir>` |
 
 ## CI work, locally
@@ -183,6 +183,55 @@ average 1.1–2.7 during the runs.
 | V2 | TLC, all three `JobLease` configs, liveness included | 3.39 s | 3 (3.28–3.42 s) | 2026-12-12 | `cloud-4` | `time scripts/verify.sh tla-all` |
 | V3 | loom, `rb_core::quota`'s 3 model tests: built · from an empty `target/loom` (crates downloaded) | 0.65 · 9.69 s | 3 each (0.63–1.04 · 9.56–9.78 s) | 2026-12-12 | `cloud-4` | `time scripts/verify.sh loom`; cold with `rm -rf target/loom` first |
 | V4 | Kani, `rb-tunnel`'s harness: built · from an empty `target/kani` | 1.57 · 16.9 s | 3 each (1.51–1.69 · 16.6–17.2 s) | 2026-12-12 | `cloud-4` | `time scripts/verify.sh kani rb-tunnel`; cold with `rm -rf target/kani` first |
+
+## Cargo and Bazel
+
+The same work under both tools, from `tools/ci-spikes/scripts/bazel-bench.py`. Each cell is Cargo ·
+Bazel, and the last seven rows are Bazel alone, which lints and tests in one command where Cargo
+runs two. Memory is the peak of all the tool's processes, Bazel's background server included.
+Written is what went to disk during the run. Cargo has CI's settings: not incremental, and the `ci`
+profile for lint and tests.
+
+- **From nothing:** no build state; dependencies and toolchains already downloaded.
+- **New machine:** only what CI keeps from main. For Cargo, built dependencies; for Bazel, main's
+  results in a cache on the same disk, so BuildBuddy's network time isn't in here.
+- **Warm machine:** the one that just built main, with Bazel's server still running.
+
+An edit changes a function body. The tests are the ones both tools run (`docs/bazel.md`).
+
+Build state left on disk, Cargo · Bazel's output base + its shared cache: lint 185 · 711 + 670 MB,
+tests 536 · 907 + 1,346 MB, release 386 · 613 + 678 MB.
+
+| Row | Measure | Time | CPU time | Peak memory | Written | Runs (range) | Date | Machine | Command |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Z1 | Lint: from nothing | 13.4 · 29.5 s | 49.6 · 91.9 s | 739 · 1,269 MB | 202 · 659 MB | 3 each (9.5–15.3 · 29.3–44.3 s) | 2026-12-12 | `vm-4` | `bazel-bench.py --rounds 3 lint` |
+| Z2 | Lint: new machine, nothing changed | 1.6 · 5.7 s | 5.3 · 19.6 s | 349 · 671 MB | 4 · 2 MB | 3 each (1.4–3.6 · 5.2–10.1 s) | 2026-12-12 | `vm-4` | `bazel-bench.py --rounds 3 lint` |
+| Z3 | Lint: new machine, `rb` edited | 1.5 · 8.6 s | 5.0 · 27.0 s | 353 · 856 MB | 4 · 262 MB | 3 each (1.4–1.6 · 6.0–9.3 s) | 2026-12-12 | `vm-4` | `bazel-bench.py --rounds 3 lint` |
+| Z4 | Lint: new machine, `rb-core` edited | 1.9 · 8.8 s | 6.6 · 28.9 s | 338 · 1,002 MB | 4 · 351 MB | 3 each (1.6–2.4 · 7.9–17.2 s) | 2026-12-12 | `vm-4` | `bazel-bench.py --rounds 3 lint` |
+| Z5 | Lint: warm machine, nothing changed | 0.1 · 0.2 s | 0.1 · 0.4 s | 54 · 629 MB | 0 · 0 MB | 3 each (0.1–0.1 · 0.2–0.9 s) | 2026-12-12 | `vm-4` | `bazel-bench.py --rounds 3 lint` |
+| Z6 | Lint: warm machine, `rb` edited | 0.7 · 0.8 s | 1.3 · 1.8 s | 262 · 840 MB | 0 · 0 MB | 3 each (0.6–1.0 · 0.7–1.5 s) | 2026-12-12 | `vm-4` | `bazel-bench.py --rounds 3 lint` |
+| Z7 | Lint: warm machine, `rb-core` edited | 1.8 · 2.9 s | 5.5 · 8.2 s | 338 · 923 MB | 3 · 18 MB | 3 each (1.3–2.5 · 2.5–8.4 s) | 2026-12-12 | `vm-4` | `bazel-bench.py --rounds 3 lint` |
+| Z8 | Tests: from nothing | 21.8 · 27.1 s | 69.8 · 88.9 s | 1,577 · 1,330 MB | 553 · 870 MB | 3 each (21.3–21.8 · 24.3–27.1 s) | 2026-12-12 | `vm-4` | `bazel-bench.py --rounds 3 test` |
+| Z9 | Tests: new machine, nothing changed | 8.5 · 5.1 s | 21.4 · 17.6 s | 1,387 · 614 MB | 175 · 62 MB | 3 each (7.9–9.1 · 4.7–5.4 s) | 2026-12-12 | `vm-4` | `bazel-bench.py --rounds 3 test` |
+| Z10 | Tests: new machine, `rb` edited | 8.1 · 7.2 s | 22.7 · 21.6 s | 1,404 · 1,036 MB | 170 · 403 MB | 3 each (7.8–9.3 · 6.8–9.3 s) | 2026-12-12 | `vm-4` | `bazel-bench.py --rounds 3 test` |
+| Z11 | Tests: new machine, `rb-core` edited | 8.0 · 10.1 s | 21.4 · 33.5 s | 1,388 · 1,368 MB | 170 · 568 MB | 3 each (7.8–16.9 · 10.0–10.9 s) | 2026-12-12 | `vm-4` | `bazel-bench.py --rounds 3 test` |
+| Z12 | Tests: warm machine, nothing changed | 2.4 · 0.2 s | 1.3 · 0.5 s | 58 · 640 MB | 0 · 0 MB | 3 each (2.4–3.0 · 0.2–0.7 s) | 2026-12-12 | `vm-4` | `bazel-bench.py --rounds 3 test` |
+| Z13 | Tests: warm machine, `rb` edited | 4.8 · 2.2 s | 5.9 · 4.3 s | 736 · 967 MB | 38 · 53 MB | 3 each (4.7–5.5 · 2.0–3.3 s) | 2026-12-12 | `vm-4` | `bazel-bench.py --rounds 3 test` |
+| Z14 | Tests: warm machine, `rb-core` edited | 8.0 · 5.4 s | 19.3 · 16.0 s | 1,668 · 1,279 MB | 131 · 200 MB | 3 each (7.3–8.1 · 5.0–6.4 s) | 2026-12-12 | `vm-4` | `bazel-bench.py --rounds 3 test` |
+| Z15 | Release build of `rb`: from nothing | 33.3 · 47.2 s | 118.4 · 155.3 s | 834 · 1,325 MB | 403 · 567 MB | 3 each (33.2–34.0 · 43.8–49.1 s) | 2026-12-12 | `vm-4` | `bazel-bench.py --rounds 3 release` |
+| Z16 | Release build of `rb`: new machine, nothing changed | 11.2 · 4.9 s | 35.5 · 16.6 s | 558 · 583 MB | 27 · 16 MB | 3 each (10.3–11.3 · 4.7–5.7 s) | 2026-12-12 | `vm-4` | `bazel-bench.py --rounds 3 release` |
+| Z17 | Release build of `rb`: new machine, `rb` edited | 11.4 · 13.2 s | 35.8 · 44.0 s | 573 · 1,100 MB | 27 · 246 MB | 3 each (10.7–11.5 · 11.2–14.8 s) | 2026-12-12 | `vm-4` | `bazel-bench.py --rounds 3 release` |
+| Z18 | Release build of `rb`: new machine, `rb-core` edited | 12.0 · 16.8 s | 38.3 · 53.5 s | 560 · 1,150 MB | 27 · 277 MB | 3 each (11.2–14.2 · 14.8–20.6 s) | 2026-12-12 | `vm-4` | `bazel-bench.py --rounds 3 release` |
+| Z19 | Release build of `rb`: warm machine, nothing changed | 0.1 · 0.2 s | 0.1 · 0.4 s | 44 · 632 MB | 0 · 0 MB | 3 each (0.1–0.1 · 0.2–0.7 s) | 2026-12-12 | `vm-4` | `bazel-bench.py --rounds 3 release` |
+| Z20 | Release build of `rb`: warm machine, `rb` edited | 9.1 · 8.1 s | 27.8 · 25.6 s | 572 · 1,143 MB | 18 · 20 MB | 3 each (7.2–12.3 · 6.8–10.7 s) | 2026-12-12 | `vm-4` | `bazel-bench.py --rounds 3 release` |
+| Z21 | Release build of `rb`: warm machine, `rb-core` edited | 11.2 · 11.3 s | 34.4 · 34.8 s | 559 · 1,135 MB | 25 · 23 MB | 3 each (10.2–12.7 · 10.3–17.4 s) | 2026-12-12 | `vm-4` | `bazel-bench.py --rounds 3 release` |
+| Z22 | Lint and tests in one Bazel command: from nothing | 31.5 s | 103.3 s | 1,278 MB | 902 MB | 3 each (30.2–31.9 s) | 2026-12-12 | `vm-4` | `bazel-bench.py --rounds 3 both` |
+| Z23 | Lint and tests in one Bazel command: new machine, nothing changed | 5.7 s | 19.6 s | 710 MB | 62 MB | 3 each (5.5–5.7 s) | 2026-12-12 | `vm-4` | `bazel-bench.py --rounds 3 both` |
+| Z24 | Lint and tests in one Bazel command: new machine, `rb` edited | 8.0 s | 25.9 s | 1,103 MB | 425 MB | 3 each (7.7–8.1 s) | 2026-12-12 | `vm-4` | `bazel-bench.py --rounds 3 both` |
+| Z25 | Lint and tests in one Bazel command: new machine, `rb-core` edited | 11.6 s | 40.6 s | 1,331 MB | 602 MB | 3 each (11.4–12.2 s) | 2026-12-12 | `vm-4` | `bazel-bench.py --rounds 3 both` |
+| Z26 | Lint and tests in one Bazel command: warm machine, nothing changed | 0.2 s | 0.4 s | 656 MB | 2 MB | 3 each (0.2–1.1 s) | 2026-12-12 | `vm-4` | `bazel-bench.py --rounds 3 both` |
+| Z27 | Lint and tests in one Bazel command: warm machine, `rb` edited | 2.3 s | 5.8 s | 1,079 MB | 58 MB | 3 each (2.3–2.4 s) | 2026-12-12 | `vm-4` | `bazel-bench.py --rounds 3 both` |
+| Z28 | Lint and tests in one Bazel command: warm machine, `rb-core` edited | 6.4 s | 21.2 s | 1,371 MB | 210 MB | 3 each (6.3–6.6 s) | 2026-12-12 | `vm-4` | `bazel-bench.py --rounds 3 both` |
 
 ## Not yet measured
 

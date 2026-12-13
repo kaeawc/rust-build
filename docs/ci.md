@@ -9,18 +9,33 @@ How CI is laid out, what a red main means and how to forward-fix it.
   (`scripts/ci/changes.sh`); a docs- or web-only PR skips the steps, and the job still reports
   success, so required checks stay green. The decision is a step, not a separate `changes` job: a
   `needs:` would put a whole job in front of `test`, the critical path. The same step gates the
-  formal checks (TLC in `scripts`, loom in `test`, Kani in `lint`) on their own files
+  formal checks (TLC in `scripts`, loom in `test`) on their own files
   ([verification.md](verification.md#placement)).
+- **Left to main**: a pull request gets `fmt`, `scripts`, `lint`, `deny`, `semver` and `test`
+  (Linux, default features). These run after the merge instead, and what they catch is fixed forward:
+  - `features`: every feature combination
+  - `integration`: every supported Postgres major, and Valkey
+  - `coverage`
+  - `build`: the release binary
+  - Kani (in `lint`), for the crates the last commit changed
+  - the macOS and Windows tests (`hosts.yml`)
+  - the browser tests, and that the generated TypeScript types match (`e2e` in `web.yml`) <!-- strip:web -->
+
+  A change aimed at one of these can ask for it before merging:
+  `scripts/ci/dispatch.sh ci integration <branch>`. For Kani that is `ci lint <branch>`, which runs
+  every harness (at a commit from before 2026-12-13 it runs none).
+- **Bazel**: BuildBuddy can run tests and clippy as a second, optional check ([bazel.md](bazel.md)). <!-- strip:bazel -->
 - **Main** is checked after the merge, and runs are **coalesced**. Every push to main joins one
   concurrency group that never cancels a running run. While a run is going, the next push waits;
   a newer push replaces the waiting one. So one run covers every merge since the last finished
   run, CI never falls behind, and no run is wasted on a commit that's already been superseded.
-- **The `ci` job** (and the `result` step of each workflow) is the one check to require. It is red
-  if any job failed or was cancelled, green if the rest passed or were skipped. On main it also
-  writes the coalesced range to the run summary: which merges this run covers, what the previous
-  verdict was, and, when main just turned red, the commands to bisect it.
+- **The `ci` job** of `ci.yml` is the one check to require. It is red if any job failed or was
+  cancelled, or if a dispatch ran no job at all (a misspelled name, or `semver`, which only runs on
+  pull requests); green if the rest passed or were skipped. On main it also writes the coalesced
+  range to the run summary: which merges this run covers, what the previous verdict was, and, when
+  main just turned red, the commands to bisect it.
 - **Merge queue**: `ci.yml` also runs on `merge_group`, like a push to main (never cancelled,
-  every job). To turn it on in a derived repository: Settings → Rules → Rulesets → the default
+  every job but `semver` and Kani). To turn it on in a derived repository: Settings → Rules → Rulesets → the default
   branch → "Require merge queue", and require the `ci` check.
 
 ## Main is red: forward-fix
@@ -38,10 +53,11 @@ How CI is laid out, what a red main means and how to forward-fix it.
    needs only Contents write (what a cloud agent session has); the same inputs (`jobs`, `ref`) are
    on each workflow's "Run workflow" button for `workflow_dispatch`. Dispatched runs get their own
    concurrency group, so they never delay or displace main's run, and they don't save caches.
-3. Fix forward on a branch; its PR runs the same job.
+3. Fix forward on a branch. If the failed job is one that pull requests skip, run it on the branch
+   before merging: `scripts/ci/dispatch.sh ci coverage <branch>`.
 
-Job ids: `ci`: `fmt`, `scripts`, `lint`, `features`, `deny`, `semver`, `test`, `integration`,
-`coverage`, `build`. `web`: `web`, `e2e`. `miri`: `miri`. `hosts`: `macos`, `windows`. `template`:
+Job ids: `ci`: `fmt`, `scripts`, `lint`, `features`, `deny`, `test`, `integration`, `coverage`,
+`build`. `web`: `web`, `e2e`. `miri`: `miri`. `hosts`: `macos`, `windows`. `template`:
 `template`. `strip`: `strip`. Several at once: `fmt,lint`; everything: `all`.
 
 The `Hosts` workflow runs the tests on macOS and Windows (CI runs them on Linux and only lints the
