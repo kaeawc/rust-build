@@ -40,7 +40,9 @@ How CI is laid out, what a red main means and how to forward-fix it.
    concurrency group, so they never delay or displace main's run, and they don't save caches.
    A dispatch runs main's workflow file on the ref's tree, so at a commit older than a script or
    action that file uses (`.github/actions/toolchain`, say), the job fails at that step. For
-   those commits, push a branch at the commit instead: its run uses the commit's own workflow file.
+   those commits, push a branch at the commit and run the workflow on that branch with
+   `workflow_dispatch` (the "Run workflow" button, that branch selected): its run uses the branch's
+   own workflow file. That takes Actions write, which a cloud agent session doesn't have.
 3. Fix forward on a branch; its PR runs the same job.
 
 Job ids: `ci`: `fmt`, `scripts`, `lint`, `features`, `deny`, `semver`, `test`, `integration`,
