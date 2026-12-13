@@ -278,15 +278,22 @@ simee's runners most of such a dir was `incremental/` state for crates the last 
 compiled (simee#3232). `scripts/ci/target-cap.sh` caps it narrowly:
 
 - `target-cap.sh stamp` at job setup marks when the job started.
-- `target-cap.sh enforce 60G` at job end does nothing under the cap. Over it, it removes each
-  crate's `incremental/` dir the job didn't touch, then, if still over, each `target/<triple>/`
-  the job didn't build. Only if still over does it empty the dir.
+- `target-cap.sh enforce 60G` at job end does nothing under the cap. Over it, it goes in this
+  order, measuring after each step and stopping once under the cap: remove each crate's
+  `incremental/` dir the job didn't touch; remove all of `incremental/`, this job's too; remove
+  each `target/<triple>/` the job didn't build. Only if still over does it empty the dir. On
+  simee's Mac runners (232 jobs, cap 60 GB, one target each), of 42 jobs over the cap, dropping
+  the untouched dirs was enough for 20, dropping all of `incremental/` for 20 more, and 2 emptied
+  the dir (#176).
 
-Without a stamp it can't tell what the job touched, so over the cap it empties the dir. It removes
+Without a stamp it can't tell what the job touched or built, so it skips the first and last of
+those steps: over the cap it removes all of `incremental/`, then empties the dir if that wasn't
+enough. `target-cap.sh` removes
 nothing through a symlink, outside the target dir, or from a dir without cargo's `CACHEDIR.TAG`.
 "Touched" is a modification time after the stamp, so a file system with coarse times may count a
-crate compiled in the stamp's first second as untouched. This repository's CI runs on hosted
-runners with a fresh target dir, so nothing here calls it yet.
+crate compiled in the stamp's first second as untouched. `target-cap.sh`, `recover.sh` and their
+tests run under macOS's own bash 3.2 (no `mapfile`, `${x^^}` or bare empty-array expansion).
+This repository's CI runs on hosted runners with a fresh target dir, so nothing here calls it yet.
 
 ## Security advisories
 
