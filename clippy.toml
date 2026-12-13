@@ -1,7 +1,7 @@
 # Thresholds and project rules for clippy (`cargo lint`). Lint levels live in Cargo.toml
 # [workspace.lints]; this file holds what those lints read.
 
-# Keep in step with `rust-version` in Cargo.toml (a test checks they agree).
+# Keep in step with `rust-version` in Cargo.toml (repo-rules.toml checks it).
 msrv = "1.99"
 
 # Latency hides in fixed sleeps and per-call subprocesses, and neither shows as hot in a CPU
