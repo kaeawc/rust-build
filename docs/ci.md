@@ -139,6 +139,21 @@ explicit `actions/cache/save` that runs only on a main push:
   complete entry, never a half-built one. `release.yml` installs with rustup and restores no
   cache, so a release never builds from a cache entry; a workflow on another toolchain file (a
   nightly) keeps plain rustup.
+- **The workspace crates** (`lint` and `test`): rust-cache leaves them out, so each job rebuilt
+  all of them (benchmarks C6). `scripts/ci/workspace-cache.sh pack` takes the members' files
+  from every profile directory under `target/` (pax tar, which keeps sub-second mtimes), with the
+  checkout's `git ls-files -s`; the entry is keyed on the job and commit and restored by prefix,
+  so a PR gets main's latest. `unpack` extracts it after rust-cache's restore and dates every
+  tracked file whose blob matches the entry's commit to 2000-01-01. Files that differ, edits on
+  top of the checkout included, keep the checkout's time, newer than any artifact, so cargo
+  rebuilds exactly what they feed. Dating everything old would let a PR's changed file look
+  older than main's artifact, and cargo would reuse it silently. A changed manifest, lockfile,
+  `.cargo/` or toolchain file skips the entry (a full workspace build, as before). The gain
+  depends on the PR: an edit in `apps/rb` rebuilds one crate, one in `rb-core` all of them
+  (benchmarks L15). One entry per main push and job. After such a push, `ci.yml`'s
+  `cache-prune` job deletes the entries they supersede (`scripts/ci/cache-prune.sh`, which groups
+  keys without the SHA as the daily `Audit` sweep does and keeps the newest), so they don't wait a
+  day and push the dependency entries out.
 <!-- strip:web begin -->
 - **The Playwright browser** (web `e2e`): `~/.cache/ms-playwright`, keyed on the installed
   Playwright version. `playwright install-deps --dry-run` simulates the apt install of its whole
