@@ -261,7 +261,7 @@ What makes it fast, and why:
   does TCP + rustls itself instead of pulling in reqwest + hyper-rustls + a platform verifier.
   ([not yet measured](docs/benchmarks.md#not-yet-measured))
 - **One version per crate.** `deny.toml` bans duplicate crate versions (each duplicate compiles a
-  crate and its subtree twice), aws-lc and OpenSSL; the CI `deny` job enforces it. Versions of
+  crate and its subtree twice), aws-lc and OpenSSL; the CI `static` job enforces it. Versions of
   crates a framework also uses track the framework: `tokio-tungstenite` stays on the version axum
   uses and moves when axum does. ([not yet measured](docs/benchmarks.md#not-yet-measured))
 - **Minimal features.** axum, hyper, hyper-util, tokio, tower-http, clap: default features off,
@@ -284,7 +284,7 @@ What makes it fast, and why:
   ([S3](docs/benchmarks.md#sizes)). `make worktree NAME=<branch>` and the recommended setup for
   running several on one machine are in [docs/development.md](docs/development.md#working-in-several-worktrees).
 
-CI (`.github/workflows/ci.yml`): `fmt` (no compile, no cache) · `lint` (clippy, check-mode cache,
+CI (`.github/workflows/ci.yml`): `static` (formatting, dependency policy, scripts, written rules: no compile) · `lint` (clippy, check-mode cache,
 plus macOS and Windows targets from Linux via `scripts/cross-clippy.sh`)
 · `test` (nextest, JUnit) · `coverage` (`cargo llvm-cov nextest`, fails below the line-coverage
 floor `COVERAGE_FLOOR` in the `Makefile`, which only ever rises; `lcov.info` artifact) ·
