@@ -19,7 +19,7 @@ on:
         default: all
         type: string
       ref:
-        description: "Branch, tag or full commit SHA to check out (default: the workflow's ref)"
+        description: "Branch, tag or full commit SHA to check out (default: the workflow's ref). A full SHA starts fastest"
         required: false
         type: string
   repository_dispatch:
@@ -52,7 +52,18 @@ jobs:
     outputs:
       released: ${{ steps.released.outputs.crates }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # The code, the toolchain and the dependencies, at the same time (docs/ci.md, "Getting a job ready").
+      - id: setup
+        if: runner.environment == 'github-hosted'
+        continue-on-error: true
+        uses: kaeawc/ci-setup@b4eaa891241a77940739a1e4585c0252018c8d7a # 0.1.0
+        with:
+          sha: ${{ inputs.ref || github.event.client_payload.ref }}
+          fetch-depth: 2
+          skip: deps
+      # In a VM of the pool, or when ci-setup failed: the code alone.
+      - if: runner.environment != 'github-hosted' || steps.setup.outcome == 'failure'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           ref: ${{ inputs.ref || github.event.client_payload.ref }}
@@ -63,10 +74,15 @@ jobs:
           EVENT: ${{ github.event_name }}
       - if: runner.environment == 'self-hosted'
         run: scripts/ci/vm-tools.sh
-      - uses: ./.github/actions/toolchain
-        if: runner.environment == 'github-hosted'
+      - if: steps.setup.outcome == 'failure'
+        uses: ./.github/actions/toolchain
+      # Saved at once, so a check that fails later doesn't lose it.
+      - if: github.event_name == 'push' && steps.setup.outputs.toolchain == 'miss'
+        uses: ./.github/actions/save-setup
         with:
-          save: "true"
+          toolchain: ${{ steps.setup.outputs.toolchain }}
+          toolchain-key: ${{ steps.setup.outputs.toolchain-key }}
+          toolchain-path: ${{ steps.setup.outputs.toolchain-path }}
       - id: tools
         if: runner.environment == 'github-hosted'
         shell: bash
@@ -123,7 +139,16 @@ jobs:
     runs-on: ${{ vars.LINUX_VM_POOL && vars.LINUX_VM_POOL == github.event.pull_request.user.login && vars.LINUX_VM_POOL == github.actor && vars.LINUX_VM_POOL == github.triggering_actor && github.event.pull_request.head.repo.full_name == github.repository && format('vm-{0}-{1}-lint', github.run_id, github.run_attempt) || 'ubuntu-latest' }}
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: setup
+        if: runner.environment == 'github-hosted'
+        continue-on-error: true
+        uses: kaeawc/ci-setup@b4eaa891241a77940739a1e4585c0252018c8d7a # 0.1.0
+        with:
+          sha: ${{ inputs.ref || github.event.client_payload.ref }}
+          fetch-depth: 2
+      # In a VM of the pool, or when ci-setup failed: the code alone.
+      - if: runner.environment != 'github-hosted' || steps.setup.outcome == 'failure'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           # A VM of the pool comes with main's build in target/ (docs/ci.md).
@@ -137,14 +162,9 @@ jobs:
           EVENT: ${{ github.event_name }}
       - if: runner.environment == 'self-hosted' && steps.changes.outputs.rust == 'true'
         run: scripts/ci/vm-tools.sh
-      - if: steps.changes.outputs.rust == 'true' && runner.environment == 'github-hosted'
+      - if: steps.changes.outputs.rust == 'true' && steps.setup.outcome == 'failure'
         uses: ./.github/actions/toolchain
-      - if: steps.changes.outputs.rust == 'true' && runner.environment == 'github-hosted'
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          shared-key: clippy
-          save-if: ${{ github.event_name == 'push' }}
-      # The workspace crates, which rust-cache leaves out: main's last entry, its sources dated so
+      # The workspace crates, which the dependencies' entry leaves out: main's last entry, its sources dated so
       # cargo rebuilds only what this commit changed (scripts/ci/workspace-cache.sh, docs/ci.md).
       - id: workspace
         if: steps.changes.outputs.rust == 'true' && runner.environment == 'github-hosted'
@@ -175,6 +195,13 @@ jobs:
         with:
           path: ~/.cache/rb-workspace
           key: ${{ steps.workspace.outputs.cache-primary-key }}
+      # Saved from main's pushes only, after the build passed (docs/ci.md "Caches").
+      - if: steps.changes.outputs.rust == 'true' && runner.environment == 'github-hosted' && github.event_name == 'push'
+        uses: ./.github/actions/save-setup
+        with:
+          deps: ${{ steps.setup.outputs.deps }}
+          deps-key: ${{ steps.setup.outputs.deps-key }}
+          deps-path: ${{ steps.setup.outputs.deps-path }}
       # Not on PRs. A push runs the Kani harnesses of the crates it changed, a dispatch runs every one
       # (docs/verification.md), and so does the nightly run (properties.yml). Kani brings its own pinned nightly toolchain and bundle.
       - name: Kani (${{ steps.changes.outputs.kani }})
@@ -194,7 +221,18 @@ jobs:
     runs-on: ${{ vars.LINUX_VM_POOL && vars.LINUX_VM_POOL == github.event.pull_request.user.login && vars.LINUX_VM_POOL == github.actor && vars.LINUX_VM_POOL == github.triggering_actor && github.event.pull_request.head.repo.full_name == github.repository && format('vm-{0}-{1}-cross', github.run_id, github.run_attempt) || 'ubuntu-latest' }}
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: setup
+        if: runner.environment == 'github-hosted'
+        continue-on-error: true
+        uses: kaeawc/ci-setup@b4eaa891241a77940739a1e4585c0252018c8d7a # 0.1.0
+        with:
+          sha: ${{ inputs.ref || github.event.client_payload.ref }}
+          fetch-depth: 2
+          # An entry of its own, with the two targets that the lints below need.
+          toolchain-prefix: toolchain-${{ runner.os }}-${{ runner.arch }}-cross-
+      # In a VM of the pool, or when ci-setup failed: the code alone.
+      - if: runner.environment != 'github-hosted' || steps.setup.outcome == 'failure'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           # A VM of the pool comes with main's build in target/ (docs/ci.md).
@@ -208,17 +246,8 @@ jobs:
           EVENT: ${{ github.event_name }}
       - if: runner.environment == 'self-hosted' && steps.changes.outputs.rust == 'true'
         run: scripts/ci/vm-tools.sh
-      - if: steps.changes.outputs.rust == 'true' && runner.environment == 'github-hosted'
+      - if: steps.changes.outputs.rust == 'true' && steps.setup.outcome == 'failure'
         uses: ./.github/actions/toolchain
-      # Two more targets for the lints below. They download while the cache restores; the first
-      # lint waits for them.
-      - if: steps.changes.outputs.rust == 'true' && runner.environment == 'github-hosted'
-        run: scripts/cross-clippy.sh --prefetch aarch64-apple-darwin x86_64-pc-windows-msvc
-      - if: steps.changes.outputs.rust == 'true' && runner.environment == 'github-hosted'
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          shared-key: cross
-          save-if: ${{ github.event_name == 'push' }}
       # macOS- and Windows-only code (`cfg(unix)`/`cfg(not(unix))` arms, `target_os` gates) is
       # type-checked and linted here, on Linux: clippy stops before codegen, so no SDK or linker.
       - if: steps.changes.outputs.rust == 'true'
@@ -230,6 +259,16 @@ jobs:
       - name: loom
         if: steps.changes.outputs.rust == 'true' && steps.changes.outputs.loom == 'true'
         run: scripts/verify.sh --require loom
+      # Saved from main's pushes only, after the build passed (docs/ci.md "Caches").
+      - if: steps.changes.outputs.rust == 'true' && runner.environment == 'github-hosted' && github.event_name == 'push'
+        uses: ./.github/actions/save-setup
+        with:
+          toolchain: ${{ steps.setup.outputs.toolchain }}
+          toolchain-key: ${{ steps.setup.outputs.toolchain-key }}
+          toolchain-path: ${{ steps.setup.outputs.toolchain-path }}
+          deps: ${{ steps.setup.outputs.deps }}
+          deps-key: ${{ steps.setup.outputs.deps-key }}
+          deps-path: ${{ steps.setup.outputs.deps-path }}
 
   # Each feature on its own, per package (cargo-hack, check mode): a feature-gated import that only
   # compiles under --all-features, or a crate that leans on a feature another crate turned on
@@ -322,7 +361,16 @@ jobs:
     runs-on: ${{ vars.LINUX_VM_POOL && vars.LINUX_VM_POOL == github.event.pull_request.user.login && vars.LINUX_VM_POOL == github.actor && vars.LINUX_VM_POOL == github.triggering_actor && github.event.pull_request.head.repo.full_name == github.repository && format('vm-{0}-{1}-test', github.run_id, github.run_attempt) || 'ubuntu-latest' }}
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: setup
+        if: runner.environment == 'github-hosted'
+        continue-on-error: true
+        uses: kaeawc/ci-setup@b4eaa891241a77940739a1e4585c0252018c8d7a # 0.1.0
+        with:
+          sha: ${{ inputs.ref || github.event.client_payload.ref }}
+          fetch-depth: 2
+      # In a VM of the pool, or when ci-setup failed: the code alone.
+      - if: runner.environment != 'github-hosted' || steps.setup.outcome == 'failure'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           # A VM of the pool comes with main's build in target/ (docs/ci.md).
@@ -336,14 +384,9 @@ jobs:
           EVENT: ${{ github.event_name }}
       - if: runner.environment == 'self-hosted' && steps.changes.outputs.rust == 'true'
         run: scripts/ci/vm-tools.sh
-      - if: steps.changes.outputs.rust == 'true' && runner.environment == 'github-hosted'
+      - if: steps.changes.outputs.rust == 'true' && steps.setup.outcome == 'failure'
         uses: ./.github/actions/toolchain
-      - if: steps.changes.outputs.rust == 'true' && runner.environment == 'github-hosted'
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          shared-key: test
-          save-if: ${{ github.event_name == 'push' }}
-      # The workspace crates, which rust-cache leaves out: main's last entry, its sources dated so
+      # The workspace crates, which the dependencies' entry leaves out: main's last entry, its sources dated so
       # cargo rebuilds only what this commit changed (scripts/ci/workspace-cache.sh, docs/ci.md).
       - id: workspace
         if: steps.changes.outputs.rust == 'true' && runner.environment == 'github-hosted'
@@ -390,6 +433,13 @@ jobs:
           name: junit
           path: target/nextest/ci/junit.xml
           if-no-files-found: ignore
+      # Saved from main's pushes only, after the build passed (docs/ci.md "Caches").
+      - if: steps.changes.outputs.rust == 'true' && runner.environment == 'github-hosted' && github.event_name == 'push'
+        uses: ./.github/actions/save-setup
+        with:
+          deps: ${{ steps.setup.outputs.deps }}
+          deps-key: ${{ steps.setup.outputs.deps-key }}
+          deps-path: ${{ steps.setup.outputs.deps-path }}
 
   # The Postgres and Valkey backends against real servers, on every Postgres major still in
   # community support: the `*_on_test_backend` tests (which `test` runs on the fakes) on a
