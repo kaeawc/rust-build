@@ -91,7 +91,7 @@ jobs:
         run: scripts/ci/vm-tools.sh
       - id: tools
         if: runner.environment == 'github-hosted'
-        run: echo "list=$(scripts/ci/tools.sh install-action shellcheck typos zizmor)" >> "$GITHUB_OUTPUT"
+        run: echo "list=$(scripts/ci/tools.sh install-missing shellcheck typos zizmor)" >> "$GITHUB_OUTPUT"
       - uses: taiki-e/install-action@ddbdb3c12fbe943b2930a6348dda5ca57d70454f # v2.90.18
         if: runner.environment == 'github-hosted'
         with:
@@ -128,6 +128,10 @@ jobs:
         run: scripts/ci/vm-tools.sh
       - if: steps.changes.outputs.rust == 'true' && runner.environment == 'github-hosted'
         uses: ./.github/actions/toolchain
+      # Two more targets for the cross lints below. They download while the cache restores and the
+      # first clippy runs; the first cross lint waits for them.
+      - if: steps.changes.outputs.rust == 'true' && runner.environment == 'github-hosted'
+        run: scripts/cross-clippy.sh --prefetch aarch64-apple-darwin x86_64-pc-windows-msvc
       - if: steps.changes.outputs.rust == 'true' && runner.environment == 'github-hosted'
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:

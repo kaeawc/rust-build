@@ -75,6 +75,9 @@ The `Strip` workflow strips throwaway copies of the template to fewer components
 the strip and its leftover check run, unless the PR changes the strip tool. Not part of the `ci`
 check either.
 
+`lint` also lints the macOS and Windows code. Those two targets' standard libraries download while
+the cache restores and the first clippy runs (`scripts/cross-clippy.sh --prefetch`).
+
 `integration` starts Postgres and Valkey from a step, `scripts/ci/services.sh start`, rather than
 as job `services:`. Job services start before the first step, even when no Rust changed. The step
 pulls and starts them in the background while the job compiles. `services.sh wait` then blocks
