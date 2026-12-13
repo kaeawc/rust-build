@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Runs one advisory check of the Audit workflow and says which of three things happened, so a check
-# that can't run isn't reported as a vulnerable dependency (a wrong flag once hid that desktop/ was
-# never checked).
+# that can't run isn't reported as a vulnerable dependency (a wrong flag once hid that a
+# lockfile was never checked).
 #
-#   scripts/ci/audit.sh <command> [args...]      e.g. scripts/ci/audit.sh bun audit
+#   scripts/ci/audit.sh <command> [args...]      e.g. audit.sh cargo deny check advisories
 #
 # Prints the command's output, appends it to $REPORT when set, and writes one line to $GITHUB_OUTPUT:
 #   result=clean        it exited 0 (exit 0)
@@ -19,7 +19,7 @@ echo "+ $*" >"$out"
 "$@" >>"$out" 2>&1
 rc=$?
 
-# cargo-deny's last line is "advisories FAILED"; bun's is "4 vulnerabilities (1 critical, ...)".
+# cargo-deny ends with "advisories FAILED"; npm-style audits with "4 vulnerabilities (1 critical, ...)".
 if [[ $rc == 0 ]]; then
   result=clean
 elif grep -qE '^(advisories FAILED|[0-9]+ (vulnerability|vulnerabilities) \()' < <(sed $'s/\x1b\\[[0-9;]*m//g' "$out"); then
