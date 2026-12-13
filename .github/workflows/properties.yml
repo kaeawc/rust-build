@@ -4,8 +4,8 @@ name: Properties
 # random seed and many more runs than PR CI's fixed seed. A failure's log has the shrunk
 # counterexample and a `PBT_REPLAY=tpbt2_...` line that replays it exactly; the seed is in the
 # step summary. The `formal` job runs the slow formal checks (docs/verification.md): every TLA+
-# config (liveness included), the loom models and every Kani harness; PRs run only the ones their
-# change touches.
+# config (liveness included), the loom models and every Kani harness; PRs run only the
+# TLA+ and loom checks their change touches, and no Kani.
 on:
   schedule:
     - cron: "41 3 * * *"

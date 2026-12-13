@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The one required check of a workflow: red if any job it needs failed or was cancelled (a skipped
-# job is fine: a dispatch that ran a subset, a PR-only job on main). On a push to main it also
-# reports which merges this run covers. Main CI never cancels a running run: a push while one runs
+# job is fine: a dispatch that ran a subset, a PR-only job on main), or if a dispatch ran no job.
+# On a push to main it also reports which merges this run covers. Main CI never cancels a running run: a push while one runs
 # waits, and a newer push replaces the waiting one, so one run covers every merge since the last
 # finished run. The summary lists that range so a red main can be bisected with
 # scripts/ci/dispatch.sh.
@@ -15,6 +15,12 @@ summary=${GITHUB_STEP_SUMMARY:-/dev/stdout}
 failed=$(jq -r 'to_entries[] | select(.value.result == "failure" or .value.result == "cancelled") | .key' <<<"$NEEDS")
 skipped=$(jq -r 'to_entries[] | select(.value.result == "skipped") | .key' <<<"$NEEDS" | paste -sd' ' -)
 if [[ -n "$failed" ]]; then state=red; else state=green; fi
+# Someone asked for a job by name and nothing ran: a misspelled name, or a PR-only job.
+ran=$(jq -r 'to_entries[] | select(.value.result != "skipped") | .key' <<<"$NEEDS")
+if [[ -z "$ran" && "$EVENT" == *_dispatch ]]; then
+  state=red
+  echo "::error title=nothing ran::no job matched the requested names"
+fi
 
 {
   echo "## ${WORKFLOW%.yml}: $state at ${SHA:0:9}"

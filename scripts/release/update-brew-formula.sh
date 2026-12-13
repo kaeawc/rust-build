@@ -12,6 +12,7 @@ fi
 version="${TAG#v}"
 label="${LABEL:-$version}"
 url="https://github.com/${REPO}/releases/download/${TAG}"
+license=$(bash "$(dirname "$0")/license.sh" --brew)
 sha_for() {
   local s; s=$(awk -v f="rb-${label}-$1.tar.gz" '$2 == f {print $1}' dist/SHA256SUMS)
   [[ -n "$s" ]] || { echo "no checksum for rb-${label}-$1.tar.gz" >&2; exit 1; }
@@ -28,7 +29,7 @@ class RustBuild < Formula
   desc "HTTP/1.1+2 server, client, load generator and TLS tunnel (rb)"
   homepage "https://github.com/${REPO}"
   version "${version}"
-  license "MIT"
+  ${license}
 
   on_macos do
     on_arm do

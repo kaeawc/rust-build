@@ -7,7 +7,7 @@
 #   scripts/ci/dispatch.sh <workflow> <jobs> [ref]
 #
 #   workflow  the event type the workflow listens for, then its job ids:
-#               ci      fmt,scripts,lint,features,deny,semver,test,integration,coverage,build
+#               ci      fmt,scripts,lint,features,deny,test,integration,coverage,build
 #               web     web,e2e
 #               miri    miri
 #               hosts   macos,windows

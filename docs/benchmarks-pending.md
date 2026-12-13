@@ -36,3 +36,5 @@ a row, delete its bullet.
   d411403 b99d280`). After (#142: browser from the cache, apt only for a missing library): one
   run so far, 13 s, of which 6 s is the `install-deps --dry-run` check. Measure 3 main pushes
   that hit the cache.
+- **PR wall time with the fast checks only.** C1 and C2 were measured while PRs still ran `build`, `coverage`,
+  `features`, `integration` and the browser tests.
