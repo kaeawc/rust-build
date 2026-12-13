@@ -89,6 +89,8 @@ jobs:
           checks+=(unsafe scripts/check-unsafe.sh)
           # Written rules about this repository's own files (repo-rules.toml), with a pinned binary.
           checks+=(repo-rules scripts/ci/repo-rules.sh)
+          # What the change did to Cargo.lock, with a pinned binary.
+          checks+=(lock-rules scripts/ci/lock-rules.sh)
           # Workflows, shell scripts and their tests, spelling, workflow security, Markdown links.
           for check in actionlint shellcheck typos zizmor links scripts; do
             checks+=("$check" "scripts/lint.sh --require $check")
