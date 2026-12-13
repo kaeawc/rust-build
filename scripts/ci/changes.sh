@@ -5,6 +5,7 @@
 #
 #   EVENT=pull_request scripts/ci/changes.sh   # PR checkout (fetch-depth: 2): diffs HEAD^1..HEAD
 #   scripts/ci/changes.sh --stdin < paths      # classify a list of paths (tests)
+#   scripts/ci/changes.sh --rust-inputs < paths  # the paths a change to which runs the Rust jobs
 #
 # Prints and appends to $GITHUB_OUTPUT:
 #   rust=true|false   the Rust jobs' steps
@@ -92,6 +93,14 @@ classify() {
 
 if [[ "${1:-}" == --stdin ]]; then
   classify
+  exit
+fi
+
+# The Rust jobs' input set, which verdict.sh hashes: every path not_rust can't skip.
+if [[ "${1:-}" == --rust-inputs ]]; then
+  while IFS= read -r path; do
+    not_rust "$path" || printf '%s\n' "$path"
+  done
   exit
 fi
 
