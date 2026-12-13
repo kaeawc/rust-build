@@ -196,7 +196,8 @@ restored by ci-setup or `actions/cache/restore` and saved by an explicit `action
   nightly) keeps plain rustup.
 - **The dependencies of `lint`, `cross` and `test`**: one entry per job, keyed on `rust-toolchain.toml`,
   `Cargo.lock`, and every `Cargo.toml` and `.cargo/config.toml`. When one of them changes, but not the toolchain, a
-  run starts from the nearest entry (a `partial`), and main's next run saves a new one.
+  run starts from the nearest entry (a `partial`), and main's next run saves a new one. Runs after a changed profile
+  then rebuild nothing ([C33](benchmarks.md#ci-wall-time)).
   `.github/actions/save-setup` saves it, and first runs `scripts/ci/workspace-cache.sh trim`, which leaves only the
   dependencies' artifacts in `target/`.
   **An entry saved after a `partial` keeps the crates built before the change**, so it grows until the toolchain
