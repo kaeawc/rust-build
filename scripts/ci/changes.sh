@@ -92,15 +92,19 @@ if [[ "${1:-}" == --stdin ]]; then
   exit
 fi
 
+# --no-renames: a rename is listed at its old path too. Without it, code moved to docs/ looks like a
+# change to docs/ alone, and the Rust jobs skip.
+changed() { git diff --name-only --no-renames HEAD^1 HEAD; }
+
 if [[ "${EVENT:-}" == pull_request ]]; then
   # A PR checkout is the merge commit; its first parent is the base branch tip.
-  out=$(git diff --name-only HEAD^1 HEAD | classify | sed 's/^kani=.*/kani=/')
+  out=$(changed | classify | sed 's/^kani=.*/kani=/')
 else
   case "${EVENT:-}" in
     push)
       # A new repository's first commit has no parent: everything in it is new.
       if git rev-parse -q --verify HEAD^1 >/dev/null; then
-        paths=$(git diff --name-only HEAD^1 HEAD)
+        paths=$(changed)
       else
         paths=$(git ls-files)
       fi

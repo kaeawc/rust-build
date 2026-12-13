@@ -56,7 +56,7 @@ jobs:
           EVENT: ${{ github.event_name }}
         run: |
           full=true
-          if [[ "$EVENT" == pull_request ]]; then changed=$(git diff --name-only HEAD^1 HEAD); fi
+          if [[ "$EVENT" == pull_request ]]; then changed=$(git diff --name-only --no-renames HEAD^1 HEAD); fi
           if [[ "$EVENT" == pull_request ]] && ! grep -qE '^(scripts/template/|\.claude/skills/new-tool/|scripts/ci/result\.sh$|ci/tools\.txt$|\.github/workflows/(ci|template)\.yml$)' <<<"$changed"; then
             full=false
           fi

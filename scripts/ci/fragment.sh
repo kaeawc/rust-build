@@ -4,7 +4,7 @@
 # the `no-changelog` label, or its body has a line `No changelog: <reason>`. Asking here, while the
 # author has the context, beats reconstructing entries from PR titles at release time.
 #
-#   git diff --name-only BASE HEAD | scripts/ci/fragment.sh
+#   git diff --name-only --no-renames BASE HEAD | scripts/ci/fragment.sh
 # Env: LABELS (comma-separated), PR_BODY, AUTHOR (Dependabot's bumps are exempt).
 set -euo pipefail
 
