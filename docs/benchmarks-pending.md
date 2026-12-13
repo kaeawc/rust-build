@@ -42,3 +42,5 @@ a row, delete its bullet.
   crate, and with nothing changed, next to the Cargo `test` and `lint` jobs.
 - **PR wall time with the fast checks only.** C1 and C2 were measured while PRs still ran `build`
   and the browser tests.
+- **A whole pull request run in the VM pool.** C11 has the jobs' commands only. Push to green on the
+  pool, beside C12, needs a run with real runners.

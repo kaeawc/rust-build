@@ -5,6 +5,7 @@
     scripts/ci/vm.py serve     serve jobs until Ctrl-C: turns the pool on, and off when it ends
     scripts/ci/vm.py off       turn the pool off from anywhere; new runs use GitHub's machines
     scripts/ci/vm.py status    the base, the VMs, and whether the pool is on
+    scripts/ci/vm.py bench     time the pull request jobs' commands in a clone, without GitHub
     scripts/ci/vm.py delete    delete every VM of the pool, the base included
 
 One VM serves one run of ci.yml and is deleted when the run ends. A VM gets just-in-time runners,
@@ -349,9 +350,21 @@ def serve(github, lima, login):
         lima.clear()
 
 
+def bench(lima, runs=3):
+    core = next((ROOT / "crates").glob("*-core")).relative_to(ROOT)
+    for _ in range(runs):
+        start = time.monotonic()
+        name = lima.boot()
+        try:
+            log(f"boot {time.monotonic() - start:.1f} s")
+            lima.script(name, "bench.sh", lima.repo, str(core), user="runner", slot=True)
+        finally:
+            lima.delete(name)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("command", choices=["bake", "serve", "off", "status", "delete"])
+    parser.add_argument("command", choices=["bake", "serve", "off", "status", "bench", "delete"])
     command = parser.parse_args().command
     repo = (ROOT / ".github/home-repository").read_text().strip()
     github = GitHub(repo)
@@ -365,6 +378,8 @@ def main():
         serve(github, lima, login)
     elif command == "off":
         github.switch(None)
+    elif command == "bench":
+        bench(lima)
     elif command == "delete":
         github.switch(None)
         lima.clear(base=True)
