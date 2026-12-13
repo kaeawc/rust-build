@@ -35,7 +35,7 @@ expect_plan "test" normal README.md
 expect_plan "test" normal docs/benchmarks.md
 expect_plan "test" normal .github/workflows/release.yml
 expect_plan "test" normal CONTRIBUTING.md
-expect_plan "test" normal .github/workflows/web.yml # strip:web
+expect_plan "" normal .github/workflows/web.yml # strip:web
 
 # A Rust change outside the DTO crates: fmt, both clippy passes, tests; no deny, types, web.
 expect_plan "fmt unsafe shear clippy clippy-all-features doc test" normal crates/rb-tls/src/lib.rs
@@ -57,9 +57,10 @@ expect_plan "deny shear test" normal deny.toml
 expect_plan "web" normal web/src/routes/index.tsx # strip:web
 expect_plan "fmt-desktop unsafe test desktop-clippy desktop-test" normal desktop/src/view.rs # strip:desktop
 
-# The unsafe-boundary list (repo-rules.toml) and its checker plan the unsafe check.
-expect_plan "unsafe test" normal repo-rules.toml
-expect_plan "unsafe test" normal scripts/check-unsafe.sh
+# The unsafe-boundary list (repo-rules.toml) and its checker plan the unsafe check. No test reads
+# either, so the tests don't run.
+expect_plan "unsafe" normal repo-rules.toml
+expect_plan "unsafe" normal scripts/check-unsafe.sh
 
 # Without a prebuilt repo-rules for the machine, the unsafe step says so and is skipped.
 intel=$(mktemp -d)
@@ -70,8 +71,8 @@ rm -rf "$intel"
 [[ "$out" == *"no prebuilt binary"* || "$out" == *"needs python"* ]] || fail "unsafe isn't skipped on an Intel Mac: $out"
 
 # The gate tests itself when it changes.
-expect_plan "script-tests test" normal scripts/prepush.sh
-expect_plan "script-tests test" normal .githooks/pre-push
+expect_plan "script-tests" normal scripts/prepush.sh
+expect_plan "script-tests" normal .githooks/pre-push
 
 # --quick: fmt, host clippy, tests, and still only what the change affects.
 expect_plan "fmt clippy test" quick crates/rb-tls/src/lib.rs Cargo.lock
@@ -155,12 +156,18 @@ TIMINGS=$'12 fmt\n40 clippy\n'
 [[ "$(ran_steps)" == "fmt,clippy" ]] || fail "ran_steps: $(ran_steps)"
 TIMINGS=""
 [[ -z "$(ran_steps)" ]] || fail "ran_steps of nothing: $(ran_steps)"
+# Git in a scratch repository: no host config, a fixed identity. A function, so each subshell
+# sets it the same way (exporting in several subshells trips shellcheck's SC2030/SC2031).
+scratch_git_env() {
+  export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid \
+    GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid
+}
 attest_repo="$(mktemp -d "${TMPDIR:-/tmp}/rb-test-attest.XXXXXX")"
 trap 'rm -rf "$attest_repo"' EXIT
 out="$(
   set -e
-  export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid \
-    GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid RB_ATTEST_KEY="$attest_repo/key"
+  scratch_git_env
+  export RB_ATTEST_KEY="$attest_repo/key"
   cd "$attest_repo"
   git init -q
   echo key >key
@@ -182,6 +189,29 @@ grep -q "^prepush: attested pass (fmt,test): refs/attest/$sha\$" <<<"$out" || fa
 grep -q "^signed $sha fmt,test pass\$" <<<"$out" || fail "stored attestation: $out"
 out="$(RB_ATTEST_KEY="$attest_repo/missing" attest_head normal "" 2>&1)" && fail "attest_head without a key passed"
 grep -q 'needs a signing key' <<<"$out" || fail "no missing-key message: $out"
+
+# The changed files, from git: a rename at its old path too (code moved to docs/ still runs the
+# tests), and a non-ASCII name as it is.
+out="$(
+  set -e
+  scratch_git_env
+  cd "$attest_repo"
+  mkdir docs sql
+  seq 40 >sql/committed.sql
+  seq 50 90 >sql/staged.sql
+  git add sql
+  git commit -q -m two
+  base="$(git rev-parse HEAD)"
+  git mv sql/committed.sql docs/committed.sql
+  git commit -q -m three
+  git mv sql/staged.sql docs/staged.sql
+  echo x >docs/é.md
+  unset PREPUSH_CHANGED
+  PREPUSH_BASE="$base" changed_files
+)" || fail "changed_files failed: $out"
+for p in sql/committed.sql docs/committed.sql sql/staged.sql docs/staged.sql docs/é.md; do
+  grep -qxF "$p" <<<"$out" || fail "changed_files misses $p: $out"
+done
 
 if ((failures > 0)); then
   echo "prepush.test: $failures failure(s)" >&2

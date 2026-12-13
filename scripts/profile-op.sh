@@ -41,7 +41,7 @@ port=$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0));
 addr=127.0.0.1:$port
 "$target/release/rb" serve --addr "$addr" --log warn >"$work/serve.log" 2>&1 &
 server=$!
-trap 'kill $server 2>/dev/null; wait $server 2>/dev/null; rm -rf "$work"' EXIT
+trap 'kill $server 2>/dev/null || true; wait $server 2>/dev/null || true; rm -rf "$work"' EXIT
 for _ in $(seq 100); do
   python3 -c "import socket; socket.create_connection(('127.0.0.1', $port), 1)" 2>/dev/null && break
   sleep 0.1
@@ -58,7 +58,8 @@ for op in "$@"; do
   driver=$!
   sleep 0.5
   if ! "$perf" record -q -F 999 --call-graph dwarf,16384 -p "$server" -o "$work/perf.data" -- sleep "$secs" 2>"$work/perf.err"; then
-    kill $driver 2>/dev/null
+    # The driver may be gone too, when the server died: say why perf failed all the same.
+    kill $driver 2>/dev/null || true
     wait $driver 2>/dev/null || true
     echo "perf record failed (perf needs perf_event_paranoid at 2 or below; it is $(cat /proc/sys/kernel/perf_event_paranoid 2>/dev/null || echo unknown)):" >&2
     cat "$work/perf.err" >&2
@@ -71,5 +72,8 @@ t = json.load(open(sys.argv[1]))
 print(f"\n## {t['op']}: median {t['median_ms']:.3f} ms, p90 {t['p90_ms']:.3f} ms "
       f"({t['n']} calls, {t['min_ms']:.3f}-{t['max_ms']:.3f} ms; {sys.argv[2]} users; load {sys.argv[3]})\n")
 EOF
-  "$perf" script -i "$work/perf.data" -F comm,tid,ip,sym,dso 2>/dev/null | python3 "$here/profile/categorize.py" "$here/profile/categories.tsv" "$top"
+  if ! "$perf" script -i "$work/perf.data" -F comm,tid,ip,sym,dso 2>"$work/perf.err" | python3 "$here/profile/categorize.py" "$here/profile/categories.tsv" "$top"; then
+    cat "$work/perf.err" >&2
+    exit 1
+  fi
 done

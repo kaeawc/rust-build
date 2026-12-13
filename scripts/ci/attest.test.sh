@@ -24,14 +24,22 @@ why() {
 for p in .github/workflows/ci.yml ci/tools.txt ci/attest-signers.txt deny.toml crates/rb-attest/src/lib.rs scripts/ci/changes.sh scripts/prepush.sh; do
   [[ "$(why feature/x src/a.rs "$p")" == "it changes $p (workflow or CI policy)" ]] || fail "$p is policy: $(why feature/x src/a.rs "$p")"
 done
-[[ -z "$(why feature/x scripts/release/release.sh rust-toolchain.toml)" ]] || fail "release scripts and the toolchain pin are covered by the statement"
+for p in Cargo.toml Cargo.lock .cargo/config.toml rust-toolchain rust-toolchain.toml; do
+  [[ "$(why feature/x src/a.rs "$p")" == "it changes $p (how the verifier is built)" ]] || fail "$p builds the verifier: $(why feature/x src/a.rs "$p")"
+done
+[[ -z "$(why feature/x scripts/release/release.sh crates/rb-core/Cargo.toml)" ]] || fail "release scripts and another crate's manifest are covered by the statement"
 
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/rb-test-attest-ci.XXXXXX")"
 trap 'rm -rf "$tmp"' EXIT
 export GITHUB_STEP_SUMMARY="$tmp/summary" ATTEST_DIR="$tmp" REPO=o/r HEAD_REF=feature/x
-(
+# Git in a scratch repository: no host config, a fixed identity. A function, so each subshell
+# sets it the same way (exporting in several subshells trips shellcheck's SC2030/SC2031).
+scratch_git_env() {
   export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid \
     GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid
+}
+(
+  scratch_git_env
   cd "$tmp" && git init -q repo && cd repo
   echo a >a.rs && git add a.rs && git commit -q -m base
   echo b >a.rs && git commit -q -am head
@@ -39,6 +47,27 @@ export GITHUB_STEP_SUMMARY="$tmp/summary" ATTEST_DIR="$tmp" REPO=o/r HEAD_REF=fe
 cd "$tmp/repo"
 BASE_SHA="$(git rev-parse HEAD~1)" HEAD_SHA="$(git rev-parse HEAD)"
 export BASE_SHA HEAD_SHA
+
+# Through git: a file moved away from a listed path, and a non-ASCII name under one.
+moved() {
+  local from="$1" to="$2" out
+  (
+    scratch_git_env
+    git checkout -q --detach "$HEAD_SHA" && mkdir -p "$(dirname "$from")" "$(dirname "$to")"
+    seq 40 >"$from" && git add -A && git commit -q -m before && git mv "$from" "$to" && git commit -q -m after
+  ) || fail "scratch commits for $from"
+  out="$(BASE_SHA="$(git rev-parse HEAD~1)" HEAD_SHA="$(git rev-parse HEAD)" fetch 2>&1)"
+  [[ "$out" == *"Not eligible: it changes $from ("* && "$out" == *verify=false* ]] || fail "$from moved to $to: $out"
+  git checkout -q --detach "$HEAD_SHA"
+}
+gh() { return 1; }
+(
+  unset GITHUB_STEP_SUMMARY
+  moved .cargo/config.toml tools/cfg/config.toml
+  moved deny.toml docs/deny.toml
+  moved .github/workflows/é.yml docs/e.yml
+  ((failures == 0))
+) || fail "a moved file kept the PR eligible"
 
 # No refs/attest/<sha>: not attested, nothing to verify, exit 0.
 gh() { return 1; }

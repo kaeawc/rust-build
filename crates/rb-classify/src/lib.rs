@@ -83,6 +83,73 @@ mod tests {
         assert!(shown.is_empty(), "a change to these skips the job that runs their reader:\n{}", shown.join("\n"));
     }
 
+    /// Whether `text` names the file `name`, not as part of a longer name. Comment lines don't count.
+    fn names(text: &str, name: &str) -> bool {
+        let word = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
+        text.lines()
+            .filter(|l| !l.trim_start().starts_with('#'))
+            .any(|line| line.match_indices(name).any(|(i, _)| !line[..i].ends_with(word) && !line[i + name.len()..].starts_with(word)))
+    }
+
+    /// Every script that `lint`, `cross` or `test` runs on a pull request, itself or through another
+    /// script, reruns them when it changes. A failure names a script to add to `ALWAYS_RUST` in
+    /// `rules.rs` and to `not_rust` in `scripts/ci/changes.sh`.
+    #[test]
+    fn rust_jobs_scripts_are_rust() {
+        const WORKFLOW: &str = ".github/workflows/ci.yml";
+        const TOOLCHAIN: &str = ".github/actions/toolchain/action.yml";
+        let root = repo_root();
+        let read = |path: &str| std::fs::read_to_string(root.join(path)).unwrap_or_else(|e| panic!("{path}: {e}"));
+        let workflow = read(WORKFLOW);
+        let (_, jobs) = workflow.split_once("\njobs:\n").expect("ci.yml has jobs");
+        // One text per job: a job's id is the only key indented by exactly two spaces.
+        let mut texts: Vec<(String, String)> = Vec::new();
+        for line in jobs.lines() {
+            let id = line.strip_prefix("  ").and_then(|l| l.strip_suffix(':')).filter(|l| !l.starts_with([' ', '#']));
+            if let Some(id) = id {
+                texts.push((id.to_owned(), String::new()));
+            } else if let Some((_, text)) = texts.last_mut() {
+                text.push_str(line);
+                text.push('\n');
+            }
+        }
+        texts.retain(|(_, t)| {
+            t.contains("steps.changes.outputs.rust == 'true'") && !t.contains("    if: github.event_name != 'pull_request' && ")
+        });
+        let ids: Vec<&str> = texts.iter().map(|(id, _)| id.as_str()).collect();
+        assert_eq!(ids, ["lint", "cross", "test"], "the pull request jobs whose steps changes.sh can skip");
+
+        let scripts: Vec<String> = git::tracked(&root)
+            .unwrap_or_else(|e| panic!("{e}"))
+            .into_iter()
+            .filter(|p| (p.starts_with("scripts/") || p.starts_with("ci/")) && !p.contains(".test."))
+            .collect();
+        let mut todo: Vec<String> = texts.into_iter().map(|(_, text)| text).collect();
+        todo.push(read(TOOLCHAIN));
+        let mut used = std::collections::BTreeSet::new();
+        while let Some(text) = todo.pop() {
+            for script in &scripts {
+                let name = script.rsplit('/').next().unwrap_or(script);
+                if !used.contains(script) && names(&text, name) {
+                    used.insert(script.clone());
+                    // changes.sh names the scripts it classifies; it runs none of them.
+                    if script != "scripts/ci/changes.sh" {
+                        todo.push(read(script));
+                    }
+                }
+            }
+        }
+        assert!(used.contains("scripts/ci/target-cap.sh"), "found through recover.sh: {used:?}");
+        let skipped: Vec<&String> = used.iter().filter(|p| not_rust(p)).collect();
+        assert!(skipped.is_empty(), "lint, cross or test runs these, and a change to them skips those jobs: {skipped:?}");
+
+        // This test reads them, which the `Reads` workflow would report on main.
+        used.extend([WORKFLOW, TOOLCHAIN].map(str::to_owned));
+        let (known, _) = audit_checkout(&root).unwrap_or_else(|e| panic!("{e}"));
+        let missing: Vec<&String> = used.iter().filter(|p| !known.iter().any(|r| r.input == reads::Input::Path((*p).clone()))).collect();
+        assert!(missing.is_empty(), "declare these in {}: {missing:?}", reads::DECLARED);
+    }
+
     #[test]
     fn inputs_follow_the_rules() {
         let tracked: Vec<String> =

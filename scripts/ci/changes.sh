@@ -21,10 +21,13 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
-# A path that can't affect the Rust jobs (lint, test, coverage, build). Everything else can: when
-# unsure, a path is Rust. Tests read README.md, CONTRIBUTING.md, docs/benchmarks.md, every
-# Cargo.toml (e2e's license test) and the web workflows' BUN_VERSION (`rb-classify audit` lists
-# what tests read; crates/rb-classify/src/rules.rs has the same rules).
+# A path that can't affect the Rust jobs a PR runs (lint, cross, test). Everything else can: when
+# unsure, a path is Rust. Tests read README.md, CONTRIBUTING.md, docs/benchmarks.md and every
+# Cargo.toml (e2e's license test). crates/rb-classify/src/rules.rs has the same rules.
+# Workflows and scripts are the other way round: Rust only when listed, because a Rust job runs them
+# or a test reads them. `static` lints every script and runs their tests. rb-classify's tests fail
+# when one is missing from the list: `rust_jobs_scripts_are_rust` for what the jobs run, the read
+# audit (and the Reads workflow on main) for what the tests read.
 # The web UI has its own workflow and web/dist isn't committed. # strip:web
 not_rust() {
   case "$1" in
@@ -32,16 +35,20 @@ not_rust() {
     Cargo.toml | */Cargo.toml) return 1 ;;
     docs/* | .claude/* | .github/ISSUE_TEMPLATE/* | changelog.d/*) return 0 ;;
     web/*) return 0 ;; # strip:web
-    .github/workflows/desktop.yml) return 0 ;; # strip:desktop
-    .github/workflows/miri.yml) return 0 ;; # strip:boundary-example
-    .github/workflows/strip.yml) return 0 ;;
-    .github/workflows/ci-tick.yml | .github/workflows/app-broker.yml) return 0 ;;
-    .github/workflows/interaction-limits.yml | .github/dependabot.yml | .github/CODEOWNERS) return 0 ;;
-    .github/workflows/changelog.yml | .github/workflows/hosts.yml) return 0 ;;
-    fuzz/* | .github/workflows/fuzz.yml) return 0 ;; # strip:fuzz
+    fuzz/*) return 0 ;; # strip:fuzz
     .bazel* | buildbuddy.yaml | bazel/*) return 0 ;; # strip:bazel
-    scripts/template/* | .github/workflows/template.yml) return 0 ;;
-    scripts/repo/*) return 0 ;;
+    .github/workflows/ci.yml | .github/workflows/release.yml) return 1 ;;
+    .github/workflows/*) return 0 ;;
+    scripts/release/* | scripts/leak-check.sh) return 1 ;;
+    scripts/ci/changes.sh | scripts/ci/recover.sh | scripts/ci/target-cap.sh) return 1 ;;
+    scripts/ci/tools.sh | scripts/ci/flaky.sh | scripts/cross-clippy.sh) return 1 ;;
+    scripts/stub-cc.sh | scripts/verify.sh | scripts/ci/workspace-cache.sh) return 1 ;;
+    # What a VM of the pool installs before a Rust job.
+    scripts/ci/vm-tools.sh | scripts/cloud-env-setup.sh) return 1 ;;
+    scripts/low-disk.sh | scripts/ci/actionlint.sh | scripts/ci/stale-base.py) return 1 ;;
+    scripts/* | ci/vm/* | ci/Dockerfile | .githooks/* | Makefile) return 0 ;;
+    repo-rules.toml | bacon.toml) return 0 ;;
+    .github/dependabot.yml | .github/CODEOWNERS) return 0 ;;
     .github/labels.tsv | .github/home-repository) return 0 ;;
     _typos.toml | .shellcheckrc | .editorconfig) return 0 ;;
     .github/*.md | LICENSE* | *.md) [[ "$1" != */* || "$1" == .github/* ]] ;;
