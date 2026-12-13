@@ -11,7 +11,9 @@
 #   tla=true|false    TLC on the TLA+ safety configs (docs/verification.md)
 #   loom=true|false   the loom model tests
 #   kani=<crates>     the crates whose Kani harnesses to run (space-separated; empty: none)
+#   release=true|false  the e2e release-script tests (the slowest e2e tests; `test` skips them when false)
 # Anything but a pull request (push to main, merge queue, dispatch, schedule) runs everything.
+# The release-script tests run on a PR only when something they read or run changed (`release_tests`).
 # Kani is the exception, because installing it takes over a minute. A PR and the merge queue never run
 # it. A push to main runs it for the crates its last commit changed; the nightly Properties workflow
 # runs every harness, which covers the commits a coalesced run skipped. A dispatch runs every harness,
@@ -74,11 +76,27 @@ formal() {
   return 0
 }
 
+# A path the e2e release-script tests (publish, set-version, changelog, release, preflight) read or
+# run: the scripts, the manifests they copy, the tests and their support, and the CI wiring that
+# skips them. They build no workspace code (the release scripts run on a throwaway workspace with a
+# stand-in cargo), so a change to the crates alone doesn't rerun them on a pull request.
+release_tests() {
+  case "$1" in
+    scripts/release/* | .github/workflows/release.yml) return 0 ;;
+    changelog.d/* | CHANGELOG.md) return 0 ;;
+    Cargo.toml | */Cargo.toml | Cargo.lock | rust-toolchain.toml) return 0 ;;
+    apps/rb/tests/* | crates/rb-testkit/* | .config/nextest.toml) return 0 ;;
+    .github/workflows/ci.yml | scripts/ci/changes.sh) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
 classify() {
-  local rust=false tla=false loom=false kani="" path f
+  local rust=false tla=false loom=false kani="" release=false path f
   while IFS= read -r path; do
     [[ -n "$path" ]] || continue
     if ! not_rust "$path"; then rust=true; fi
+    if release_tests "$path"; then release=true; fi
     for f in $(formal "$path"); do
       case "$f" in
         tla) tla=true ;;
@@ -87,7 +105,7 @@ classify() {
       esac
     done
   done
-  printf 'rust=%s\ntla=%s\nloom=%s\nkani=%s\n' "$rust" "$tla" "$loom" "$kani"
+  printf 'rust=%s\ntla=%s\nloom=%s\nkani=%s\nrelease=%s\n' "$rust" "$tla" "$loom" "$kani" "$release"
 }
 
 if [[ "${1:-}" == --stdin ]]; then
@@ -116,7 +134,7 @@ else
     *_dispatch) kani=$(kani_crates | sed 's/^kani://' | paste -sd' ' -) ;;
     *) kani= ;;
   esac
-  out=$(printf 'rust=true\ntla=true\nloom=true\nkani=%s\n' "$kani")
+  out=$(printf 'rust=true\ntla=true\nloom=true\nkani=%s\nrelease=true\n' "$kani")
 fi
 echo "$out"
 [[ -z "${GITHUB_OUTPUT:-}" ]] || echo "$out" >>"$GITHUB_OUTPUT"

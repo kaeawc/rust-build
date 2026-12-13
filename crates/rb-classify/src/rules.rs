@@ -78,6 +78,30 @@ pub fn not_rust(path: &str) -> bool {
     doc && (!path.contains('/') || path.starts_with(".github/"))
 }
 
+/// Paths the e2e release-script tests (publish, set-version, changelog, release, preflight) read or
+/// run: the scripts, the manifests they copy, the tests and their support, and the CI wiring that
+/// skips them. They build no workspace code, so a change to the crates alone doesn't rerun them on
+/// a pull request.
+const RELEASE_TESTS: &[Pat] = &[
+    Pat::Prefix("scripts/release/"),
+    Pat::Exact(".github/workflows/release.yml"),
+    Pat::Prefix("changelog.d/"),
+    Pat::Exact("CHANGELOG.md"),
+    Pat::Exact("Cargo.lock"),
+    Pat::Exact("rust-toolchain.toml"),
+    Pat::Prefix("apps/rb/tests/"),
+    Pat::Prefix("crates/rb-testkit/"),
+    Pat::Exact(".config/nextest.toml"),
+    Pat::Exact(".github/workflows/ci.yml"),
+    Pat::Exact("scripts/ci/changes.sh"),
+];
+
+/// Whether a change to `path` reruns the e2e release-script tests on a pull request. Every
+/// Cargo.toml does: the tests copy the workspace's manifests.
+pub fn release_tests(path: &str) -> bool {
+    path == "Cargo.toml" || path.ends_with("/Cargo.toml") || RELEASE_TESTS.iter().any(|p| p.matches(path))
+}
+
 /// A formal check a path change reruns (docs/verification.md).
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Formal {
@@ -181,17 +205,19 @@ pub struct Outcome {
     pub loom: bool,
     /// Crates whose Kani harnesses to run, in first-seen order.
     pub kani: Vec<String>,
+    /// The e2e release-script tests.
+    pub release: bool,
 }
 
 impl Outcome {
     /// Everything but Kani, which `kani` names.
     pub fn everything(kani: Vec<String>) -> Outcome {
-        Outcome { rust: true, tla: true, loom: true, kani }
+        Outcome { rust: true, tla: true, loom: true, kani, release: true }
     }
 
-    /// `rust=…`, `tla=…`, `loom=…`, `kani=…` lines, as `changes.sh` prints them.
+    /// `rust=…`, `tla=…`, `loom=…`, `kani=…`, `release=…` lines, as `changes.sh` prints them.
     pub fn render(&self) -> String {
-        format!("rust={}\ntla={}\nloom={}\nkani={}\n", self.rust, self.tla, self.loom, self.kani.join(" "))
+        format!("rust={}\ntla={}\nloom={}\nkani={}\nrelease={}\n", self.rust, self.tla, self.loom, self.kani.join(" "), self.release)
     }
 }
 
@@ -200,6 +226,7 @@ pub fn classify<'a>(root: &Path, paths: impl IntoIterator<Item = &'a str>) -> Ou
     let mut out = Outcome::default();
     for path in paths.into_iter().filter(|p| !p.is_empty()) {
         out.rust |= !not_rust(path);
+        out.release |= release_tests(path);
         for f in formal(root, path) {
             match f {
                 Formal::Tla => out.tla = true,
@@ -280,6 +307,20 @@ mod tests {
         check("loom=false", &["crates/rb-boundary-example/Cargo.toml"]); // strip:boundary-example
         check("loom=true", &["crates/rb-core/Cargo.toml"]);
         check("kani=", &[]);
+        check("release=false", &["apps/rb/src/main.rs", "crates/rb-core/src/lib.rs"]);
+        check("release=false", &["docs/ci.md", "README.md"]);
+        check("release=true", &["scripts/release/publish.sh"]);
+        check("release=true", &["apps/rb/src/main.rs", "scripts/release/set-version.sh"]);
+        check("release=true", &[".github/workflows/release.yml"]);
+        check("release=true", &["changelog.d/x.fixed.md"]);
+        check("release=true", &["CHANGELOG.md"]);
+        check("release=true", &["Cargo.toml"]);
+        check("release=true", &["crates/rb-core/Cargo.toml"]);
+        check("release=true", &["Cargo.lock"]);
+        check("release=true", &["apps/rb/tests/e2e.rs"]);
+        check("release=true", &["crates/rb-testkit/src/lib.rs"]);
+        check("release=true", &[".github/workflows/ci.yml"]);
+        check("release=false", &[]);
     }
 
     #[test]
