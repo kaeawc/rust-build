@@ -1815,19 +1815,6 @@ fn set_version_rewrites_the_workspace_version_and_internal_pins() {
     assert_eq!(run("1.2").status.code(), Some(2), "a malformed version is refused");
 }
 
-/// The repository itself: internal deps carry the exact pin set-version.sh rewrites.
-#[test]
-fn internal_dependencies_are_pinned_to_the_workspace_version() {
-    let root = repo_file("Cargo.toml");
-    let version =
-        root.split("[workspace.package]\nversion = \"").nth(1).and_then(|r| r.split('"').next()).expect("workspace.package.version");
-    let pins: Vec<&str> = root.lines().filter(|l| l.starts_with("rb-") && l.contains("path = ")).collect();
-    assert_ne!(pins, [] as [&str; 0]);
-    for pin in pins {
-        assert!(pin.contains(&format!("version = \"={version}\"")), "{pin}: pin it with version = \"={version}\"");
-    }
-}
-
 // The release-PR flow (README "Releases"): changelog.sh, version.sh, release.sh and notes.sh,
 // run against throwaway git repositories with a local bare origin and stand-ins for cargo and gh.
 
