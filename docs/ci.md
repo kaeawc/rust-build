@@ -183,8 +183,8 @@ entry that every later run restores.
 restored by ci-setup or `actions/cache/restore` and saved by an explicit `actions/cache/save`:
 
 - **The pinned toolchain**: the `rust-toolchain.toml` channel's directory under `~/.rustup/toolchains`,
-  keyed on that file. ci-setup and `.github/actions/toolchain` look for the same key and path, so every
-  Linux job shares one entry; only `ci.yml`'s `static` job saves it, so jobs don't race for one key. On a hit
+  keyed on that file. ci-setup and `.github/actions/toolchain` look for the same key and path, so the
+  Linux jobs share one entry (`cross` has its own, with two more targets); only `ci.yml`'s `static` job saves it, so jobs don't race for one key. On a hit
   nothing is installed: the key hashes the file that names the components, so a hit has them.
   The entry is saved as soon as the install succeeds, so a job that fails later still saves a
   complete entry, never a half-built one. `release.yml` installs with rustup and restores no

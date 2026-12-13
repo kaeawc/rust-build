@@ -119,6 +119,8 @@ EOF
 [[ "$left" == "$want" ]] || fail "trim left: $left"
 [[ ! -e target/doc && ! -e target/nextest && ! -e target/ci/examples && ! -e "target/ci/.fingerprint/demo-$h" ]] \
   || fail "trim left a directory"
+(PATH=$tmp/broken:$PATH; mkdir -p "$tmp/broken"; printf '#!/bin/sh\nexit 1\n' >"$tmp/broken/cargo"; chmod +x "$tmp/broken/cargo"
+  ! ws trim >/dev/null 2>&1) || fail "trim passed though cargo metadata failed"
 rm -rf target
 ws trim || fail "trim without a target/"
 ws trim x 2>/dev/null && fail "trim took a directory"
