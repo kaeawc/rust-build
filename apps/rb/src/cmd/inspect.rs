@@ -85,6 +85,7 @@ fn per_tick(scenario: Scenario, tick: u64) -> u64 {
     }
 }
 
+#[expect(clippy::disallowed_methods, reason = "a live demo: events, reports and `--duration` run in real time")]
 pub(crate) async fn run(a: Args) -> anyhow::Result<()> {
     let bus = Arc::new(Async::<Event>::new(AsyncConfig { buffer: 4096, drop_when_full: true }));
     let state = Arc::new(Mutex::new(Inspector::default()));

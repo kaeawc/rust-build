@@ -18,7 +18,7 @@ Rust port of golang-build: API server, CLI clients, TLS tunnel, and a Rune deskt
   that changes shipped code without one, unless labeled `no-changelog`. `make release
   VERSION=X.Y.Z` folds them in and opens the release PR; merging it publishes.
 - Time goes through `rb_core::clock::Clock`, sleeps in retry through `Sleeper`: tests use fakes,
-  never real waits.
+  never real waits. Clippy checks it (`clippy.toml`).
 - Tests that need real threads, sockets or processes follow `docs/timing-tests.md`: wait on the
   event (`rb_core::wait::until`) with wall time only as a generous cap, never assert absolute
   wall time unless timing is the feature. A failure only under load: first ask whether the code

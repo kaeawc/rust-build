@@ -4,7 +4,7 @@
 //! `max_requests` is reached. [`Run::snapshot`] is safe to call at any time for a live dashboard.
 
 use crate::HttpClient;
-use rb_core::clock::lock;
+use rb_core::clock::{SharedClock, System, lock};
 use rb_core::quota::Quota;
 use rb_core::stats::Latencies;
 use std::collections::BTreeMap;
@@ -59,6 +59,7 @@ pub struct Snapshot {
 }
 
 pub struct Run {
+    clock: SharedClock,
     started: Instant,
     finished: Mutex<Option<Instant>>,
     stats: Mutex<Latencies>,
@@ -72,7 +73,7 @@ impl Run {
     pub fn snapshot(&self) -> Snapshot {
         let mut stats = lock(&self.stats).clone();
         let done = self.quota.is_stopped();
-        let end = lock(&self.finished).unwrap_or_else(Instant::now);
+        let end = lock(&self.finished).unwrap_or_else(|| self.clock.now());
         let elapsed = end.saturating_duration_since(self.started);
         let total = stats.count() as u64;
         Snapshot {
@@ -108,15 +109,21 @@ impl Run {
 
     fn finish(&self) {
         self.quota.stop();
-        lock(&self.finished).get_or_insert_with(Instant::now);
+        lock(&self.finished).get_or_insert_with(|| self.clock.now());
         self.finished_tx.send_replace(true);
     }
 }
 
 /// Starts a run on the current tokio runtime.
 pub fn start<T: Target>(target: Arc<T>, cfg: Config) -> Arc<Run> {
+    start_on(Arc::new(System), target, cfg)
+}
+
+/// [`start`], timed by `clock`.
+fn start_on<T: Target>(clock: SharedClock, target: Arc<T>, cfg: Config) -> Arc<Run> {
     let run = Arc::new(Run {
-        started: Instant::now(),
+        started: clock.now(),
+        clock,
         finished: Mutex::new(None),
         stats: Mutex::default(),
         last_error: Mutex::new(None),
@@ -130,10 +137,10 @@ pub fn start<T: Target>(target: Arc<T>, cfg: Config) -> Arc<Run> {
             tokio::spawn(async move {
                 // Batch samples locally and merge periodically: one lock per batch, not per request.
                 let mut local = Latencies::default();
-                while Instant::now() < deadline && run.quota.take() {
-                    let t = Instant::now();
+                while run.clock.now() < deadline && run.quota.take() {
+                    let t = run.clock.now();
                     let result = target.hit().await;
-                    let elapsed = t.elapsed();
+                    let elapsed = run.clock.now().saturating_duration_since(t);
                     match result {
                         Ok(status) => local.record(elapsed, Some(status)),
                         Err(e) => {
@@ -163,6 +170,8 @@ pub fn start<T: Target>(target: Arc<T>, cfg: Config) -> Arc<Run> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rb_core::clock::Fake;
+    use rb_core::wait::{Budget, until};
     use std::sync::atomic::{AtomicU64, Ordering};
 
     struct Scripted {
@@ -205,11 +214,39 @@ mod tests {
             Arc::new(Scripted { n: AtomicU64::new(0) }),
             Config { concurrency: 2, duration: Duration::from_secs(60), max_requests: None },
         );
-        tokio::time::sleep(Duration::from_millis(20)).await;
+        let hits = || (run.snapshot().total > 0).then_some(());
+        until(&System, &crate::TokioSleeper, "the first requests", Budget::TEST, hits).await.expect("requests are sent");
         run.stop();
         let snap = tokio::time::timeout(Duration::from_secs(5), run.wait()).await.expect("run stops");
         assert!(snap.done);
         assert!(snap.total > 0);
         assert!(snap.elapsed < Duration::from_secs(5));
+    }
+
+    /// Answers after `takes` on the fake clock.
+    struct Slow {
+        clock: Fake,
+        takes: Duration,
+    }
+
+    impl Target for Slow {
+        fn hit(&self) -> impl Future<Output = Result<u16, String>> + Send {
+            self.clock.advance(self.takes);
+            std::future::ready(Ok(200))
+        }
+    }
+
+    #[tokio::test]
+    async fn ends_when_its_duration_is_over_and_reports_by_the_same_clock() {
+        let clock = Fake::default();
+        let target = Arc::new(Slow { clock: clock.clone(), takes: Duration::from_secs(2) });
+        let cfg = Config { concurrency: 1, duration: Duration::from_secs(60), max_requests: None };
+        let run = start_on(Arc::new(clock.clone()), target, cfg);
+        let snap = tokio::time::timeout(Duration::from_secs(5), run.wait()).await.expect("run ends");
+        assert_eq!(snap.total, 30);
+        assert_eq!(snap.elapsed, Duration::from_secs(60));
+        assert_eq!(snap.mean, Duration::from_secs(2));
+        clock.advance(Duration::from_secs(60));
+        assert_eq!(run.snapshot().elapsed, Duration::from_secs(60), "a finished run's time stands still");
     }
 }
