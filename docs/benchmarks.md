@@ -66,14 +66,14 @@ Green runs only; "warm" means `rust-cache` restored a full match. Analysis in
 
 | Row | Measure | Value | Runs (range) | Date | Machine | Command |
 | --- | --- | --- | --- | --- | --- | --- |
-| C1 | PR wall time, `ci.yml`: run created to last job done | 50.5 s | 40 (34–99 s, p90 88 s) | 2026-12-12 | `gha` | `wall.py <dir>` |
-| C2 | PR wall time, `web.yml` (the slowest PR workflow) | 75 s | 41 (50–213 s, p90 160 s) | 2026-12-12 | `gha` | `wall.py <dir>` |
+| C1 | PR wall time, `ci.yml`: run created to last job done, with `build`, `coverage`, `features` and `integration` still on PRs | 50.5 s | 40 (34–99 s, p90 88 s) | 2026-12-12 | `gha` | `wall.py <dir>` |
+| C2 | PR wall time, `web.yml` (then the slowest PR workflow), with `e2e` still on PRs | 75 s | 41 (50–213 s, p90 160 s) | 2026-12-12 | `gha` | `wall.py <dir>` |
 | C3 | Floor of a GitHub-hosted job: fastest run-created-to-job-done of any job; job queue time | 5 s fastest; queue 2 s median | 843 jobs (queue p90 5 s) | 2026-12-12 | `gha` | `wall.py <dir>`; queue is `started_at − created_at` per job |
 | C4 | PR `test` job, whole job | 32 s | 40 (23–64 s) | 2026-12-12 | `gha` | `stages.py <dir>` |
 | C5 | PR `test` job by stage, warm: queue · set up · checkout · toolchain install · cache restore (185 MB) · compile · test execution · cache save · upload and teardown | 2 · 1.5 · 1 · 8.6 · 3.6 · 7.4 · 1.1 · 0 · 1 s | 36–40 (toolchain 6.6–10.8, restore 1.9–8.5, compile 5.3–10.3, tests 0.2–2.3 s) | 2026-12-12 | `gha` | `stages.py <dir>` and `logsplit.py <dir>` |
 | C6 | Workspace units the warm PR `test` job recompiles (dependencies come from the cache, workspace crates never do) | 12 of 12 workspace units, 0 dependencies | 36 | 2026-12-12 | `gha` | `logsplit.py <dir>`: `Compiling` lines under the checkout |
-| C7 | PR `build` job (the usual critical path): release compile of `rb` | 23.9 s of a 41.5 s job | 36 (16.2–26.4 s) | 2026-12-12 | `gha` | `logsplit.py <dir>` |
-| C8 | PR `e2e` job (Web): Playwright browser install step | 23 s of a 71 s job | 41 (up to 166 s) | 2026-12-12 | `gha` | `stages.py <dir>` step table |
+| C7 | `build` job, while PRs still ran it (then the usual critical path): release compile of `rb` | 23.9 s of a 41.5 s job | 36 (16.2–26.4 s) | 2026-12-12 | `gha` | `logsplit.py <dir>` |
+| C8 | `e2e` job (Web), while PRs still ran it: Playwright browser install step | 23 s of a 71 s job | 41 (up to 166 s) | 2026-12-12 | `gha` | `stages.py <dir>` step table |
 | C9 | Push to main, `ci.yml` wall time (how long main's backstop takes to judge a merge, before coalescing) | 52 s | 13 (37–107 s, p90 98 s) | 2026-12-12 | `gha` | `wall.py <dir>` |
 
 ## CI work, locally

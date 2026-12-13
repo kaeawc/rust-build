@@ -31,3 +31,5 @@ a row, delete its bullet.
 - **The local CI rows on a quiet machine**: L1–L13 come from a shared VM.
 - **Clean builds with dev `codegen-units = 16`.** B8 covers an edit only. Against cargo's real default,
   a clean build differs only in the workspace's own crates; nobody has timed it.
+- **PR wall time with the fast checks only.** C1 and C2 were measured while PRs still ran `build`, `coverage`,
+  `features`, `integration` and the browser tests.

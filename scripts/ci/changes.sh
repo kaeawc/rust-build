@@ -12,9 +12,10 @@
 #   loom=true|false   the loom model tests
 #   kani=<crates>     the crates whose Kani harnesses to run (space-separated; empty: none)
 # Anything but a pull request (push to main, merge queue, dispatch, schedule) runs everything.
-# Kani is the exception: installing it takes over a minute, so a PR never runs it, and a push to
-# main runs it for the crates its last commit changed. The nightly Properties workflow runs every
-# harness, which covers the commits a coalesced run skipped.
+# Kani is the exception, because installing it takes over a minute. A PR and the merge queue never run
+# it. A push to main runs it for the crates its last commit changed; the nightly Properties workflow
+# runs every harness, which covers the commits a coalesced run skipped. A dispatch runs every harness,
+# so a red one can be bisected, and checked on a branch before it merges.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
@@ -94,10 +95,19 @@ if [[ "${EVENT:-}" == pull_request ]]; then
   # A PR checkout is the merge commit; its first parent is the base branch tip.
   out=$(git diff --name-only HEAD^1 HEAD | classify | sed 's/^kani=.*/kani=/')
 else
-  kani=
-  if [[ "${EVENT:-}" == push ]]; then
-    kani=$(git diff --name-only HEAD^1 HEAD | classify | sed -n 's/^kani=//p')
-  fi
+  case "${EVENT:-}" in
+    push)
+      # A new repository's first commit has no parent: everything in it is new.
+      if git rev-parse -q --verify HEAD^1 >/dev/null; then
+        paths=$(git diff --name-only HEAD^1 HEAD)
+      else
+        paths=$(git ls-files)
+      fi
+      kani=$(classify <<<"$paths" | sed -n 's/^kani=//p')
+      ;;
+    *_dispatch) kani=$(kani_crates | sed 's/^kani://' | paste -sd' ' -) ;;
+    *) kani= ;;
+  esac
   out=$(printf 'rust=true\ntla=true\nloom=true\nkani=%s\n' "$kani")
 fi
 echo "$out"

@@ -271,7 +271,7 @@ floor `COVERAGE_FLOOR` in the `Makefile`, which only ever rises; `lcov.info` art
 each with its own
 [rust-cache](https://github.com/Swatinem/rust-cache) key saved only from `main`, `--locked`,
 `CARGO_INCREMENTAL=0`, debuginfo-free `ci` profile, prebuilt tools via `taiki-e/install-action`.
-`features`, `integration`, `coverage` and `build` run on `main` only. A PR's superseded runs are
+`features`, `integration`, `coverage` and `build` don't run on PRs. A PR's superseded runs are
 cancelled and docs- or web-only PRs skip the Rust steps; main's runs are
 coalesced (never cancelled; one run covers every merge since the last), and any job can be re-run
 alone at any commit to bisect a red main ([docs/ci.md](docs/ci.md)). The desktop workflow builds nightly on macOS, Linux and Windows, and only
@@ -416,8 +416,8 @@ release, a warning on the release PR's dry run.
 
 - Only collaborators can open issues and pull requests (interaction limit; GitHub caps it at six
   months, so it needs renewing — currently until 2027-05-21).
-- `main` can't be deleted, force-pushed, or given merge commits. Pull requests need CI (`fmt`,
-  `lint`, `deny`, `test`, `build`) green and squash-merge; repository admins may push directly. Tags are
+- `main` can't be deleted, force-pushed, or given merge commits. Pull requests need the
+  `ci` check green and squash-merge; repository admins may push directly. Tags are
   immutable.
 - Actions: only GitHub-owned actions plus `Swatinem/rust-cache` and `taiki-e/install-action`,
   all pinned to commit SHAs (Dependabot updates the pins); the workflow token is read-only;

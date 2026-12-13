@@ -14,7 +14,7 @@ on:
   workflow_dispatch:
     inputs:
       jobs:
-        description: "Comma-separated job ids (fmt,scripts,lint,features,deny,semver,test,integration,coverage,build) or all"
+        description: "Comma-separated job ids (fmt,scripts,lint,features,deny,test,integration,coverage,build) or all"
         required: false
         default: all
         type: string
