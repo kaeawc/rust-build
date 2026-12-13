@@ -4,6 +4,9 @@ A new project starts as a copy of this tree that still builds and passes its tes
 renamed in one command. The template has no `{{placeholders}}`: it stays a working project, and the
 `Template` workflow checks on every change that the rename still works.
 
+For a small command-line tool, use the `new-tool` skill (`.claude/skills/new-tool/SKILL.md`) in place
+of the steps below: it runs these scripts, then cuts the result down to one crate.
+
 ## 1. Create the repository
 
 "Use this template" on GitHub, or:
@@ -15,8 +18,8 @@ gh repo create you/acme-tools --private --template kaeawc/rust-build --clone
 ## 2. Rename
 
 ```bash
-scripts/template/init.py --name acme --bin acme --repo you/acme-tools --dry-run
-scripts/template/init.py --name acme --bin acme --repo you/acme-tools
+scripts/template/init.py --name acme --bin acme --repo you/acme-tools --license dual --dry-run
+scripts/template/init.py --name acme --bin acme --repo you/acme-tools --license dual
 ```
 
 - `--name` is the crate prefix: `rb-core` → `acme-core`, `rb_core::` → `acme_core::`, `RB_*`
@@ -26,6 +29,14 @@ scripts/template/init.py --name acme --bin acme --repo you/acme-tools
 - `--repo` replaces `kaeawc/rust-build` everywhere: the GHCR image, the Homebrew tap and formula
   (`you/homebrew-tap`), `CODEOWNERS`, `SECURITY.md`'s advisory link, the README title, the desktop
   bundle id (`com.you.`).
+- `--license` is the project's license, decided now: changing it after outside contributions needs
+  every contributor's consent. `dual` (`MIT OR Apache-2.0`, the template's) is the Rust
+  ecosystem's usual choice and what a project publishing crates usually wants: Apache-2.0 adds a
+  patent grant, MIT keeps GPLv2 compatibility. `mit` or `apache` sets that one license in every
+  manifest, removes the other `LICENSE-*` file and each crate's link to it, and rewrites the
+  README's License section and CONTRIBUTING's line. The release's image labels and Homebrew
+  formula read it from `Cargo.toml` (`scripts/release/license.sh`); an e2e test fails if any of
+  these disagree. Left out, the license stays as it is.
 
 It refuses a dirty tree, so `git diff` shows exactly what it did, and it records where the project
 came from in `.template.toml` (step 7). It rewrites every tracked text
@@ -58,6 +69,9 @@ what still refers to them.
 - `scripts/template/check.sh` and `.github/workflows/template.yml`: they check the template
   itself and fail in a renamed tree. Keep `scripts/template/init.py` and `update.sh`,
   `.template.toml` and this file: they bring in later template changes (step 7).
+- `.claude/skills/new-tool/` and `scripts/template/new-tool-check.sh`: they make new tools from the
+  template itself.
+- `.claude/skills/dogfood/`: the template's own improvement loop.
 - `CHANGELOG.md`: keep the header, empty `## [Unreleased]`; delete the fragments in
   `changelog.d/` (keep its `README.md`).
 - `docs/research/`: the template's design notes. Delete it, or keep what you want to cite.

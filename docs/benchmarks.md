@@ -15,6 +15,7 @@ CI machine says so in its machine column.
 | `gha` | GitHub-hosted `ubuntu-latest` runners (shared machines), as `.github/workflows/ci.yml` uses them: warm `rust-cache`, `ci` profile. |
 | `cloud-4b` | Claude Code cloud VM: 4 vCPU Intel Xeon @ 2.30 GHz, 15 GiB RAM, Linux 6.18, rustc 1.99.1 (default linker: rust-lld). A shared host, not a quiet one: load average 0.5–4.0 during these runs. GitHub API calls from it go through an HTTPS proxy. |
 | `m3max-busy` | Apple M3 Max (16 CPUs), 128 GiB RAM, macOS 26.6.2, rustc 1.99.1. A busy machine, not a quiet one: self-hosted CI runners were building on it, so compare the variants in a row with each other, not with other machines. |
+| `vm-4` | Lima VM limited to 4 vCPU and 16 GiB RAM on an Apple M3 Max laptop: Ubuntu 24.04 arm64, rustc 1.99.1, lld. Shaped like a GitHub-hosted runner, but with faster cores of another architecture: the same CI-warm `test` command takes 5.10 s here (U10) and about 8.5 s on `gha` (compile plus tests, C5). Three VMs ran at once, and unrelated CI jobs shared the host. |
 
 ## Build loop
 
@@ -66,16 +67,17 @@ Green runs only; "warm" means `rust-cache` restored a full match. Analysis in
 
 | Row | Measure | Value | Runs (range) | Date | Machine | Command |
 | --- | --- | --- | --- | --- | --- | --- |
-| C1 | PR wall time, `ci.yml`: run created to last job done | 50.5 s | 40 (34–99 s, p90 88 s) | 2026-12-12 | `gha` | `wall.py <dir>` |
-| C2 | PR wall time, `web.yml` (the slowest PR workflow) | 75 s | 41 (50–213 s, p90 160 s) | 2026-12-12 | `gha` | `wall.py <dir>` |
+| C1 | PR wall time, `ci.yml`: run created to last job done, before the slow jobs left PRs | 50.5 s | 40 (34–99 s, p90 88 s) | 2026-12-12 | `gha` | `wall.py <dir>` |
+| C2 | PR wall time, `web.yml` (then the slowest PR workflow), with `e2e` still on PRs | 75 s | 41 (50–213 s, p90 160 s) | 2026-12-12 | `gha` | `wall.py <dir>` |
 | C3 | Floor of a GitHub-hosted job: fastest run-created-to-job-done of any job; job queue time | 5 s fastest; queue 2 s median | 843 jobs (queue p90 5 s) | 2026-12-12 | `gha` | `wall.py <dir>`; queue is `started_at − created_at` per job |
 | C4 | PR `test` job, whole job | 32 s | 40 (23–64 s) | 2026-12-12 | `gha` | `stages.py <dir>` |
 | C5 | PR `test` job by stage, warm: queue · set up · checkout · toolchain install · cache restore (185 MB) · compile · test execution · cache save · upload and teardown | 2 · 1.5 · 1 · 8.6 · 3.6 · 7.4 · 1.1 · 0 · 1 s | 36–40 (toolchain 6.6–10.8, restore 1.9–8.5, compile 5.3–10.3, tests 0.2–2.3 s) | 2026-12-12 | `gha` | `stages.py <dir>` and `logsplit.py <dir>` |
 | C6 | Workspace units the warm PR `test` job recompiles (dependencies come from the cache, workspace crates never do) | 12 of 12 workspace units, 0 dependencies | 36 | 2026-12-12 | `gha` | `logsplit.py <dir>`: `Compiling` lines under the checkout |
-| C7 | PR `build` job (the usual critical path): release compile of `rb` | 23.9 s of a 41.5 s job | 36 (16.2–26.4 s) | 2026-12-12 | `gha` | `logsplit.py <dir>` |
-| C8 | PR `e2e` job (Web): Playwright browser install step | 23 s of a 71 s job | 41 (up to 166 s) | 2026-12-12 | `gha` | `stages.py <dir>` step table |
+| C7 | `build` job, while PRs still ran it (then the usual critical path): release compile of `rb` | 23.9 s of a 41.5 s job | 36 (16.2–26.4 s) | 2026-12-12 | `gha` | `logsplit.py <dir>` |
+| C8 | `e2e` job (Web), while PRs still ran it: Playwright browser install step | 23 s of a 71 s job | 41 (up to 166 s) | 2026-12-12 | `gha` | `stages.py <dir>` step table |
 | C9 | Push to main, `ci.yml` wall time (how long main's backstop takes to judge a merge, before coalescing) | 52 s | 13 (37–107 s, p90 98 s) | 2026-12-12 | `gha` | `wall.py <dir>` |
-| C12 | PR `integration` leg (Postgres + Valkey), sum of its steps: job `services:` (before) vs `scripts/ci/services.sh` started in the background (after, #103). The services' own steps: "Initialize containers" + "Stop containers" 17.5 s before (10–23 s); `start` + `wait` 0 s after (0–1 s) | 47.5 s → 35 s | before 20 legs of 5 PR runs on main's code, 2026-12-12 23:07–23:27 UTC (42–56 s); after 16 legs of this PR's 4 runs, 2026-12-13 00:12–00:58 UTC (27–38 s) | 2026-12-13 | `gha` | `steps.py integration "" --workflow ci.yml --sha 17d5e28 eab266a d411403 b99d280 d99a80d`; the same with `--sha 0fffd15 af09228 1c2343c a193467`; step filters `"Initialize containers,Stop containers"`, `"services.sh"` |
+| C10 | Pinned toolchain in the PR `test` job: `rustup` install (before) vs restore from `.github/actions/toolchain`'s cache, then `rustup show active-toolchain` (after, #103) | 8.0 s → 3.5 s | before 5 PR runs on main's code, 2026-12-12 23:07–23:27 UTC (7–11 s); after 6 runs of #142, 2026-12-12 23:49 to 2026-12-13 00:58 UTC (3–5 s) | 2026-12-13 | `gha` | `steps.py test rustup --workflow ci.yml --sha 17d5e28 eab266a d411403 b99d280 d99a80d`; `steps.py test toolchain --workflow ci.yml --sha 15a4db4 da16a38 19b7da6 78130e0 3481458 eb1bfb4` |
+| C12 | `integration` leg (Postgres + Valkey), measured on PRs before #149 moved it to main, sum of its steps: job `services:` (before) vs `scripts/ci/services.sh` started in the background (after, #103). The services' own steps: "Initialize containers" + "Stop containers" 17.5 s before (10–23 s); `start` + `wait` 0 s after (0–1 s) | 47.5 s → 35 s | before 20 legs of 5 PR runs on main's code, 2026-12-12 23:07–23:27 UTC (42–56 s); after 16 legs of this PR's 4 runs, 2026-12-13 00:12–00:58 UTC (27–38 s) | 2026-12-13 | `gha` | `steps.py integration "" --workflow ci.yml --sha 17d5e28 eab266a d411403 b99d280 d99a80d`; the same with `--sha 0fffd15 af09228 1c2343c a193467`; step filters `"Initialize containers,Stop containers"`, `"services.sh"` |
 
 ## CI work, locally
 
@@ -114,6 +116,29 @@ Throwaway prototypes in `tools/ci-spikes` (its own workspace, not built by CI): 
 | K5 | Tests that read repository files at run time, and the distinct paths they read | 17 of 119 tests; 162 paths (107 under `crates/`, 32 `apps/`, 10 `scripts/`, 7 `desktop/`, 3 `sql/`, `README.md`, `docs/benchmarks.md`, `Cargo.toml`) | 1 (a census, not a timing) | 2026-12-12 | `cloud-4b` | `OUT=<dir> tools/ci-spikes/scripts/trace-reads.sh` (strace of `T`) |
 | K6 | Share of tests a classifier selects, over main's 37 commits and 3 open PRs, median: crate graph only · crate graph, anything else outside a crate = everything · crate graph plus traced run-time reads | 3% · 95% · 82% | 40 changes (a replay, not a timing) | 2026-12-12 | `cloud-4b` | as K5, with every `<parent>..<commit>` of main and `<merge-base>..<head>` of PRs 97, 78, 84 |
 | K7 | Changes where the crate-graph-only classifier skips a test that reads a changed file at run time | 17 of 40 | 40 (a replay) | 2026-12-12 | `cloud-4b` | as K6 |
+
+## One target at a time
+
+How long one named thing takes: one crate, one test, one fast PR check. Dependencies are built and
+nothing else is. U1–U9 and U11 come from `tools/ci-spikes/scripts/one-target-bench.sh <group>`, run from a clean
+checkout of main at `6b34723`; an edit there is a real function-body change.
+
+| Row | Measure | Value | Runs (range) | Date | Machine | Command |
+| --- | --- | --- | --- | --- | --- | --- |
+| U1 | Type-check one crate after editing a function in it: `rb-core` · `rb` | 0.098 · 0.225 s | 10 each (0.091–0.144 · 0.210–0.320 s) | 2026-12-12 | `vm-4` | `one-target-bench.sh dev` |
+| U2 | Type-check the whole workspace after editing a function in `rb-core` · with nothing changed | 0.60 · 0.12 s | 10 each (0.55–0.81 · 0.12–0.80 s) | 2026-12-12 | `vm-4` | as U1 |
+| U3 | Compile and run one unit test after editing a function in its crate: `rb-core` · `rb` | 0.32 · 0.45 s | 10 each (0.24–0.63 · 0.39–0.70 s) | 2026-12-12 | `vm-4` | as U1 |
+| U4 | Compile and run one e2e test after editing: the test file · the app · `rb-core` | 0.63 · 0.67 · 1.19 s | 10 each (0.51–0.78 · 0.60–0.78 · 1.08–2.30 s) | 2026-12-12 | `vm-4` | as U1 |
+| U5 | Clippy, all targets, after editing a function: `rb-core` alone · `rb` alone · workspace after `rb-core` | 0.23 · 0.44 · 1.06 s | 10 each (0.20–0.27 · 0.41–0.54 · 0.90–6.07 s) | 2026-12-12 | `vm-4` | `one-target-bench.sh lint` |
+| U6 | A whole fast PR check, all parts at once (rustfmt on the file, `check-unsafe.sh`, clippy on the crate, all the crate's unit tests): `rb-core` changed · `rb` changed | 0.30 · 0.46 s | 10 each (0.29–0.38 · 0.43–0.50 s) | 2026-12-12 | `vm-4` | `one-target-bench.sh pr` |
+| U7 | One test under the `ci` profile as it is (incremental off): `rb-core` unit · `rb` unit · e2e after a test edit · e2e after an `rb-core` edit | 1.04 · 0.83 · 1.83 · 3.37 s | 10 each (0.76–1.28 · 0.71–0.92 · 1.67–2.05 · 3.17–4.77 s) | 2026-12-12 | `vm-4` | `one-target-bench.sh ci` |
+| U8 | As U7 with incremental on | 0.24 · 0.38 · 0.53 · 1.02 s | 10 each (0.22–0.38 · 0.36–0.38 · 0.48–0.63 · 0.97–1.89 s) | 2026-12-12 | `vm-4` | as U7 (`CARGO_PROFILE_CI_INCREMENTAL=true`) |
+| U9 | One test right after a checkout (every source file has a new mtime, contents unchanged), `ci` profile, `rb-core` unit · `rb` unit · e2e: incremental off; on | 0.75 · 2.09 · 3.33 s; 0.21 · 0.66 · 0.86 s | 10 each (0.69–0.92 · 1.92–2.93 · 3.08–3.51; 0.21–0.22 · 0.62–0.79 · 0.81–2.31 s) | 2026-12-12 | `vm-4` | `one-target-bench.sh checkout` |
+| U10 | `T` (above) with dependencies built and workspace crates not, to compare this machine with `gha` | 5.10 s | 3 (5.04–5.11 s) | 2026-12-12 | `vm-4` | as L2 |
+| U11 | Test build cache, incremental off · on: size (zstd) and time to unpack | 132 MB, 0.44 s · 291 MB, 0.85 s | 10 each (0.44–0.46 · 0.84–1.99 s) | 2026-12-12 | `vm-4` | as U7 |
+| U12 | Run one already-built test, no cargo: `rb-core` unit · e2e | 2.2 · 5.1 ms | 20 each (2.1–2.5 · 4.7–5.2 ms) | 2026-12-12 | `m3max-busy` | `hyperfine -N --warmup 1 --runs 20 '<test binary in target/debug/deps> <test path> --exact'` |
+| U15 | Build every test binary with nothing changed: `web/dist` missing (a fresh checkout) · present | 850 · 389 ms | 5 each (787–944 · 358–417 ms) | 2026-12-12 | `m3max-busy` | `hyperfine --runs 5 --warmup 1 'cargo nextest run --no-run'`, then again after `mkdir web/dist` |
+| U16 | CI's static checks on one large file: actionlint on `ci.yml` · shellcheck on `publish.sh` · rustfmt on `e2e.rs`; `cargo deny check`, whole graph | 105 · 67 · 29 ms; 651 ms | 10 · 10 · 20 · 7 (86–130 · 65–70 · 28–30 · 603–1059 ms) | 2026-12-12 | `m3max-busy` | `hyperfine --warmup 1` on `actionlint .github/workflows/ci.yml`, `shellcheck scripts/release/publish.sh`, `rustfmt --check --edition 2024 apps/rb/tests/e2e.rs` (the toolchain's own binary), `cargo deny --locked check` |
 
 ## Where an operation's time goes
 
@@ -160,6 +185,55 @@ average 1.1–2.7 during the runs.
 | V2 | TLC, all three `JobLease` configs, liveness included | 3.39 s | 3 (3.28–3.42 s) | 2026-12-12 | `cloud-4` | `time scripts/verify.sh tla-all` |
 | V3 | loom, `rb_core::quota`'s 3 model tests: built · from an empty `target/loom` (crates downloaded) | 0.65 · 9.69 s | 3 each (0.63–1.04 · 9.56–9.78 s) | 2026-12-12 | `cloud-4` | `time scripts/verify.sh loom`; cold with `rm -rf target/loom` first |
 | V4 | Kani, `rb-tunnel`'s harness: built · from an empty `target/kani` | 1.57 · 16.9 s | 3 each (1.51–1.69 · 16.6–17.2 s) | 2026-12-12 | `cloud-4` | `time scripts/verify.sh kani rb-tunnel`; cold with `rm -rf target/kani` first |
+
+## Cargo and Bazel
+
+The same work under both tools, from `tools/ci-spikes/scripts/bazel-bench.py`. Each cell is Cargo ·
+Bazel, and the last seven rows are Bazel alone, which lints and tests in one command where Cargo
+runs two. Memory is the peak of all the tool's processes, Bazel's background server included.
+Written is what went to disk during the run. Cargo has CI's settings: not incremental, and the `ci`
+profile for lint and tests.
+
+- **From nothing:** no build state; dependencies and toolchains already downloaded.
+- **New machine:** only what CI keeps from main. For Cargo, built dependencies; for Bazel, main's
+  results in a cache on the same disk, so BuildBuddy's network time isn't in here.
+- **Warm machine:** the one that just built main, with Bazel's server still running.
+
+An edit changes a function body. The tests are the ones both tools run (`docs/bazel.md`).
+
+Build state left on disk, Cargo · Bazel's output base + its shared cache: lint 185 · 711 + 670 MB,
+tests 536 · 907 + 1,346 MB, release 386 · 613 + 678 MB.
+
+| Row | Measure | Time | CPU time | Peak memory | Written | Runs (range) | Date | Machine | Command |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Z1 | Lint: from nothing | 13.4 · 29.5 s | 49.6 · 91.9 s | 739 · 1,269 MB | 202 · 659 MB | 3 each (9.5–15.3 · 29.3–44.3 s) | 2026-12-12 | `vm-4` | `bazel-bench.py --rounds 3 lint` |
+| Z2 | Lint: new machine, nothing changed | 1.6 · 5.7 s | 5.3 · 19.6 s | 349 · 671 MB | 4 · 2 MB | 3 each (1.4–3.6 · 5.2–10.1 s) | 2026-12-12 | `vm-4` | `bazel-bench.py --rounds 3 lint` |
+| Z3 | Lint: new machine, `rb` edited | 1.5 · 8.6 s | 5.0 · 27.0 s | 353 · 856 MB | 4 · 262 MB | 3 each (1.4–1.6 · 6.0–9.3 s) | 2026-12-12 | `vm-4` | `bazel-bench.py --rounds 3 lint` |
+| Z4 | Lint: new machine, `rb-core` edited | 1.9 · 8.8 s | 6.6 · 28.9 s | 338 · 1,002 MB | 4 · 351 MB | 3 each (1.6–2.4 · 7.9–17.2 s) | 2026-12-12 | `vm-4` | `bazel-bench.py --rounds 3 lint` |
+| Z5 | Lint: warm machine, nothing changed | 0.1 · 0.2 s | 0.1 · 0.4 s | 54 · 629 MB | 0 · 0 MB | 3 each (0.1–0.1 · 0.2–0.9 s) | 2026-12-12 | `vm-4` | `bazel-bench.py --rounds 3 lint` |
+| Z6 | Lint: warm machine, `rb` edited | 0.7 · 0.8 s | 1.3 · 1.8 s | 262 · 840 MB | 0 · 0 MB | 3 each (0.6–1.0 · 0.7–1.5 s) | 2026-12-12 | `vm-4` | `bazel-bench.py --rounds 3 lint` |
+| Z7 | Lint: warm machine, `rb-core` edited | 1.8 · 2.9 s | 5.5 · 8.2 s | 338 · 923 MB | 3 · 18 MB | 3 each (1.3–2.5 · 2.5–8.4 s) | 2026-12-12 | `vm-4` | `bazel-bench.py --rounds 3 lint` |
+| Z8 | Tests: from nothing | 21.8 · 27.1 s | 69.8 · 88.9 s | 1,577 · 1,330 MB | 553 · 870 MB | 3 each (21.3–21.8 · 24.3–27.1 s) | 2026-12-12 | `vm-4` | `bazel-bench.py --rounds 3 test` |
+| Z9 | Tests: new machine, nothing changed | 8.5 · 5.1 s | 21.4 · 17.6 s | 1,387 · 614 MB | 175 · 62 MB | 3 each (7.9–9.1 · 4.7–5.4 s) | 2026-12-12 | `vm-4` | `bazel-bench.py --rounds 3 test` |
+| Z10 | Tests: new machine, `rb` edited | 8.1 · 7.2 s | 22.7 · 21.6 s | 1,404 · 1,036 MB | 170 · 403 MB | 3 each (7.8–9.3 · 6.8–9.3 s) | 2026-12-12 | `vm-4` | `bazel-bench.py --rounds 3 test` |
+| Z11 | Tests: new machine, `rb-core` edited | 8.0 · 10.1 s | 21.4 · 33.5 s | 1,388 · 1,368 MB | 170 · 568 MB | 3 each (7.8–16.9 · 10.0–10.9 s) | 2026-12-12 | `vm-4` | `bazel-bench.py --rounds 3 test` |
+| Z12 | Tests: warm machine, nothing changed | 2.4 · 0.2 s | 1.3 · 0.5 s | 58 · 640 MB | 0 · 0 MB | 3 each (2.4–3.0 · 0.2–0.7 s) | 2026-12-12 | `vm-4` | `bazel-bench.py --rounds 3 test` |
+| Z13 | Tests: warm machine, `rb` edited | 4.8 · 2.2 s | 5.9 · 4.3 s | 736 · 967 MB | 38 · 53 MB | 3 each (4.7–5.5 · 2.0–3.3 s) | 2026-12-12 | `vm-4` | `bazel-bench.py --rounds 3 test` |
+| Z14 | Tests: warm machine, `rb-core` edited | 8.0 · 5.4 s | 19.3 · 16.0 s | 1,668 · 1,279 MB | 131 · 200 MB | 3 each (7.3–8.1 · 5.0–6.4 s) | 2026-12-12 | `vm-4` | `bazel-bench.py --rounds 3 test` |
+| Z15 | Release build of `rb`: from nothing | 33.3 · 47.2 s | 118.4 · 155.3 s | 834 · 1,325 MB | 403 · 567 MB | 3 each (33.2–34.0 · 43.8–49.1 s) | 2026-12-12 | `vm-4` | `bazel-bench.py --rounds 3 release` |
+| Z16 | Release build of `rb`: new machine, nothing changed | 11.2 · 4.9 s | 35.5 · 16.6 s | 558 · 583 MB | 27 · 16 MB | 3 each (10.3–11.3 · 4.7–5.7 s) | 2026-12-12 | `vm-4` | `bazel-bench.py --rounds 3 release` |
+| Z17 | Release build of `rb`: new machine, `rb` edited | 11.4 · 13.2 s | 35.8 · 44.0 s | 573 · 1,100 MB | 27 · 246 MB | 3 each (10.7–11.5 · 11.2–14.8 s) | 2026-12-12 | `vm-4` | `bazel-bench.py --rounds 3 release` |
+| Z18 | Release build of `rb`: new machine, `rb-core` edited | 12.0 · 16.8 s | 38.3 · 53.5 s | 560 · 1,150 MB | 27 · 277 MB | 3 each (11.2–14.2 · 14.8–20.6 s) | 2026-12-12 | `vm-4` | `bazel-bench.py --rounds 3 release` |
+| Z19 | Release build of `rb`: warm machine, nothing changed | 0.1 · 0.2 s | 0.1 · 0.4 s | 44 · 632 MB | 0 · 0 MB | 3 each (0.1–0.1 · 0.2–0.7 s) | 2026-12-12 | `vm-4` | `bazel-bench.py --rounds 3 release` |
+| Z20 | Release build of `rb`: warm machine, `rb` edited | 9.1 · 8.1 s | 27.8 · 25.6 s | 572 · 1,143 MB | 18 · 20 MB | 3 each (7.2–12.3 · 6.8–10.7 s) | 2026-12-12 | `vm-4` | `bazel-bench.py --rounds 3 release` |
+| Z21 | Release build of `rb`: warm machine, `rb-core` edited | 11.2 · 11.3 s | 34.4 · 34.8 s | 559 · 1,135 MB | 25 · 23 MB | 3 each (10.2–12.7 · 10.3–17.4 s) | 2026-12-12 | `vm-4` | `bazel-bench.py --rounds 3 release` |
+| Z22 | Lint and tests in one Bazel command: from nothing | 31.5 s | 103.3 s | 1,278 MB | 902 MB | 3 each (30.2–31.9 s) | 2026-12-12 | `vm-4` | `bazel-bench.py --rounds 3 both` |
+| Z23 | Lint and tests in one Bazel command: new machine, nothing changed | 5.7 s | 19.6 s | 710 MB | 62 MB | 3 each (5.5–5.7 s) | 2026-12-12 | `vm-4` | `bazel-bench.py --rounds 3 both` |
+| Z24 | Lint and tests in one Bazel command: new machine, `rb` edited | 8.0 s | 25.9 s | 1,103 MB | 425 MB | 3 each (7.7–8.1 s) | 2026-12-12 | `vm-4` | `bazel-bench.py --rounds 3 both` |
+| Z25 | Lint and tests in one Bazel command: new machine, `rb-core` edited | 11.6 s | 40.6 s | 1,331 MB | 602 MB | 3 each (11.4–12.2 s) | 2026-12-12 | `vm-4` | `bazel-bench.py --rounds 3 both` |
+| Z26 | Lint and tests in one Bazel command: warm machine, nothing changed | 0.2 s | 0.4 s | 656 MB | 2 MB | 3 each (0.2–1.1 s) | 2026-12-12 | `vm-4` | `bazel-bench.py --rounds 3 both` |
+| Z27 | Lint and tests in one Bazel command: warm machine, `rb` edited | 2.3 s | 5.8 s | 1,079 MB | 58 MB | 3 each (2.3–2.4 s) | 2026-12-12 | `vm-4` | `bazel-bench.py --rounds 3 both` |
+| Z28 | Lint and tests in one Bazel command: warm machine, `rb-core` edited | 6.4 s | 21.2 s | 1,371 MB | 210 MB | 3 each (6.3–6.6 s) | 2026-12-12 | `vm-4` | `bazel-bench.py --rounds 3 both` |
 
 ## Not yet measured
 

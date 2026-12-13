@@ -1253,7 +1253,8 @@ fn repo_file(path: &str) -> String {
 /// (docs/development.md, "Working in several worktrees").
 fn repo_root() -> std::path::PathBuf {
     let manifest = std::env::var_os("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR");
-    std::path::Path::new(&manifest).join("../..")
+    // Absolute: Bazel sets a path relative to the test's directory, and the release tests change it.
+    std::path::absolute(&manifest).expect("an absolute manifest dir").join("../..")
 }
 
 /// Lines in Rust `source` that bake the manifest dir into a binary at compile time.
@@ -1334,6 +1335,28 @@ fn msrv_matches_the_pinned_toolchain() {
     assert_eq!(rust_version, minor, "Cargo.toml rust-version vs rust-toolchain.toml channel {channel}");
     assert_eq!(clippy_msrv, rust_version, "clippy.toml msrv vs Cargo.toml rust-version");
 }
+
+// strip:bazel begin
+/// The Bazel build (docs/bazel.md) names every crate and the toolchain a second time.
+#[test]
+fn bazel_names_every_crate_and_the_pinned_toolchain() {
+    let module = repo_file("MODULE.bazel");
+    let root = repo_file("BUILD.bazel");
+    let mut crates = vec!["apps/rb".to_string()];
+    for entry in std::fs::read_dir(repo_root().join("crates")).expect("read crates/").flatten() {
+        if entry.path().join("Cargo.toml").is_file() {
+            crates.push(format!("crates/{}", entry.file_name().to_string_lossy()));
+        }
+    }
+    for krate in crates {
+        assert!(module.contains(&format!("\"//{krate}:Cargo.toml\"")), "MODULE.bazel: no manifest for {krate}");
+        assert!(root.contains(&format!("\"//{krate}:repo_files\"")), "BUILD.bazel: no repo_files for {krate}");
+    }
+    let toolchain = repo_file("rust-toolchain.toml");
+    let channel = toolchain.lines().find(|l| l.starts_with("channel")).and_then(|l| l.split('"').nth(1)).expect("a channel");
+    assert!(module.contains(&format!("versions = [\"{channel}\"]")), "MODULE.bazel: toolchain isn't {channel}");
+}
+// strip:bazel end
 
 #[test]
 fn no_compile_time_manifest_dir_outside_build_scripts() {
@@ -2154,6 +2177,65 @@ fn binstall_metadata_names_the_packaged_archive() {
     let (code, _, err) = release_script(&dir, "check-binstall.sh", &["dist", "0.2.0"], &env);
     assert_eq!(code, Some(1));
     assert!(err.contains("rb-0.2.0-aarch64-apple-darwin.tar.gz, which is not in dist"), "{err}");
+}
+
+/// The license is chosen once, in root Cargo.toml (`scripts/template/init.py --license` switches
+/// it): every manifest that names one, the license files and every crate's links to them, the
+/// README's License section, CONTRIBUTING, `deny.toml`'s allow list and the release metadata
+/// (`license.sh`) must all say the same.
+#[test]
+#[cfg(unix)]
+fn license_is_one_choice_everywhere() {
+    let root = repo_root();
+    let manifest_license =
+        |text: &str| text.lines().find_map(|l| l.strip_prefix("license = \"").and_then(|l| l.strip_suffix('"')).map(str::to_owned));
+    let spdx = manifest_license(&repo_file("Cargo.toml")).expect("root Cargo.toml sets license");
+    let files: Vec<&str> = match spdx.as_str() {
+        "MIT OR Apache-2.0" => vec!["LICENSE-MIT", "LICENSE-APACHE"],
+        "MIT" => vec!["LICENSE-MIT"],
+        "Apache-2.0" => vec!["LICENSE-APACHE"],
+        other => panic!("license {other:?}: init.py --license knows MIT, Apache-2.0 and MIT OR Apache-2.0"),
+    };
+
+    let tracked = git(&root, &["ls-files"]);
+    let mut crate_dirs = std::collections::BTreeMap::<&str, Vec<&str>>::new();
+    for path in tracked.lines() {
+        let (dir, name) = path.rsplit_once('/').unwrap_or(("", path));
+        if name == "Cargo.toml" {
+            if let Some(own) = manifest_license(&repo_file(path)) {
+                assert_eq!(own, spdx, "{path}: license differs from root Cargo.toml's");
+            }
+        } else if name.starts_with("LICENSE") {
+            assert!(files.contains(&name), "{path}: {spdx} has no {name}; init.py --license removes it");
+            crate_dirs.entry(dir).or_default().push(name);
+        }
+    }
+    for (dir, mut have) in crate_dirs {
+        have.sort_unstable();
+        let mut want = files.clone();
+        want.sort_unstable();
+        assert_eq!(have, want, "{dir:?}: license files");
+    }
+
+    let readme = repo_file("README.md");
+    let section = readme.split("\n## License\n").nth(1).expect("README has a License section");
+    let section = section.split("\n## ").next().unwrap_or(section);
+    for name in ["LICENSE-MIT", "LICENSE-APACHE"] {
+        let linked = section.contains(&format!("]({name})"));
+        assert_eq!(linked, files.contains(&name), "README's License section and {name} for {spdx}");
+    }
+    let contributing = repo_file("CONTRIBUTING.md").replace('\n', " ");
+    assert!(contributing.contains(&format!("licensed under {spdx}, as in")), "CONTRIBUTING.md names {spdx}");
+    let deny = repo_file("deny.toml");
+    for id in spdx.split(" OR ") {
+        assert!(deny.contains(&format!("\"{id}\",")), "deny.toml's license allow list lacks {id}");
+    }
+
+    let (code, out, err) = release_script(&root, "license.sh", &[], &[]);
+    assert_eq!((code, out.trim()), (Some(0), spdx.as_str()), "{err}");
+    let (code, out, err) = release_script(&root, "license.sh", &["--brew"], &[]);
+    let brew = if files.len() == 2 { "license any_of: [\"MIT\", \"Apache-2.0\"]".to_owned() } else { format!("license \"{spdx}\"") };
+    assert_eq!((code, out.trim()), (Some(0), brew.as_str()), "{err}");
 }
 
 #[test]

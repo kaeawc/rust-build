@@ -22,6 +22,7 @@ check rust=false .github/ISSUE_TEMPLATE/bug.yml .github/pull_request_template.md
 check rust=false fuzz/fuzz_targets/token_verify.rs fuzz/Cargo.toml .github/workflows/fuzz.yml # strip:fuzz
 check rust=false .github/workflows/hosts.yml .github/workflows/strip.yml changelog.d/x.fixed.md
 check rust=false _typos.toml .shellcheckrc
+check rust=false .bazelrc bazel/crate.bzl buildbuddy.yaml docs/bazel.md # strip:bazel
 check rust=false scripts/template/init.py scripts/template/check.sh .github/workflows/template.yml
 check rust=false scripts/repo/labels.sh .github/labels.tsv .github/home-repository
 check rust=true ci/tools.txt
@@ -50,5 +51,35 @@ check kani=rb-tunnel scripts/verify.sh # strip:tunnel
 check loom=false crates/rb-boundary-example/Cargo.toml # strip:boundary-example
 check loom=true crates/rb-core/Cargo.toml
 check kani=
+
+# What each event runs, in a throwaway repository whose only Kani crate is `proved`.
+repo=$(mktemp -d)
+trap 'rm -rf "$repo"' EXIT
+mkdir -p "$repo/scripts/ci" "$repo/crates/proved/src" "$repo/apps/none/src"
+cp "$here/changes.sh" "$repo/scripts/ci/"
+echo '#[cfg(kani)] mod proofs {}' >"$repo/crates/proved/src/lib.rs"
+echo 'fn main() {}' >"$repo/apps/none/src/main.rs"
+commit() { git -C "$repo" add -A && git -C "$repo" -c user.name=t -c user.email=t@example.com -c commit.gpgsign=false commit -qm "$1"; }
+event() {
+  local want=$2 got
+  got=$(GITHUB_OUTPUT='' EVENT=$1 "$repo/scripts/ci/changes.sh" | grep -E '^(rust|kani)=' | paste -sd' ' -)
+  if [[ "$got" != "$want" ]]; then
+    echo "FAIL: $1 ($3) -> $got, want $want" >&2
+    fail=1
+  fi
+}
+git -C "$repo" init -q
+commit first
+event push "rust=true kani=proved" "a repository's first commit"
+echo '// edit' >>"$repo/crates/proved/src/lib.rs"
+commit proved
+event push "rust=true kani=proved" "the last commit touched a Kani crate"
+event pull_request "rust=true kani=" "a PR never runs Kani"
+event merge_group "rust=true kani=" "nor does the merge queue"
+echo '// edit' >>"$repo/apps/none/src/main.rs"
+commit other
+event push "rust=true kani=" "the last commit touched no Kani crate"
+event repository_dispatch "rust=true kani=proved" "a dispatch runs every harness"
+event workflow_dispatch "rust=true kani=proved" "a dispatch runs every harness"
 [[ $fail == 0 ]] && echo "changes.sh: ok"
 exit $fail

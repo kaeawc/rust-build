@@ -30,7 +30,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: rustup show active-toolchain || rustup toolchain install
+      - uses: ./.github/actions/toolchain
       - run: rustup target add i686-unknown-linux-gnu
       # 32-bit libc and the gcc -m32 runtime: the test binaries link, and ring's C compiles.
       - run: scripts/ci/apt-install.sh gcc-multilib

@@ -2,7 +2,7 @@
 """Rename this template to your project: crate prefix, binary, repository and owner.
 
     scripts/template/init.py --name acme [--bin acme] --repo you/acme-tools [--dry-run] [--strict]
-        [--no-cargo]
+        [--no-cargo] [--license mit|apache|dual]
     scripts/template/init.py --filter --name acme [--bin acme] --repo you/acme-tools < in > out
 
 --name is the crate prefix (rb-core -> acme-core, rb_core:: -> acme_core::, RB_* -> ACME_*).
@@ -13,7 +13,10 @@ Rewrites every tracked text file and renames tracked paths (crates/rb-core -> cr
 apps/rb -> apps/acme), then lists anything that still names the template. Refuses a dirty tree, so
 `git diff` shows exactly what it did; --dry-run only reports; --strict fails (exit 1) if anything
 still names the template or a re-lock fails; --no-cargo skips the re-lock and rustfmt (no toolchain
-or network: a rename check only). Running it again is a no-op. It writes .template.toml (the
+or network: a rename check only). --license picks the project's license: `dual` (MIT OR
+Apache-2.0, the template's), `mit` or `apache`; it sets every manifest's `license`, removes the
+other license file and its links, and rewrites the README's License section and CONTRIBUTING's
+line (omitted: left as it is). Running it again is a no-op. It writes .template.toml (the
 template, the names, the tree it copied) for update.sh; --filter only renames stdin to stdout,
 which is how update.sh --patch maps a template diff onto the project. Then follow docs/template.md.
 """
@@ -36,11 +39,46 @@ OWN = (
     "scripts/template/update.sh",
     "docs/template.md",
     ".github/workflows/template.yml",
+    ".claude/skills/dogfood/",
+    ".claude/skills/new-tool/",
+    "scripts/template/new-tool-check.sh",
     TEMPLATE_FILE,
 )
 # Text that names the template's owner on purpose and stays: links to outside evidence and the
 # waaagh App broker action (docs/template.md says when to delete its workflow).
 KEEP = re.compile(r"kaeawc/(golang-build|simee|auto-mobile|waaagh)\b|~/kaeawc/")
+
+
+# --license: the SPDX expression, the license files it keeps, and the README's License section.
+CONTRIB = "Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in this project by you"
+LICENSES = {
+    "dual": (
+        "MIT OR Apache-2.0",
+        ("LICENSE-MIT", "LICENSE-APACHE"),
+        "Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or [MIT license](LICENSE-MIT) "
+        f"at your option, the Rust ecosystem's usual dual license. {CONTRIB}, as defined in the Apache-2.0 "
+        "license, shall be dual licensed as above, without any additional terms or conditions.",
+    ),
+    "mit": (
+        "MIT",
+        ("LICENSE-MIT",),
+        f"Licensed under the [MIT license](LICENSE-MIT). {CONTRIB} shall be licensed as above, without any "
+        "additional terms or conditions.",
+    ),
+    "apache": (
+        "Apache-2.0",
+        ("LICENSE-APACHE",),
+        f"Licensed under the [Apache License, Version 2.0](LICENSE-APACHE). {CONTRIB}, as defined in the "
+        "Apache-2.0 license, shall be licensed as above, without any additional terms or conditions.",
+    ),
+}
+LICENSE_FILES = ("LICENSE-MIT", "LICENSE-APACHE")
+MANIFEST_LICENSE = re.compile(r'(?m)^license = "[^"]*"$')
+README_LICENSE = re.compile(r"(?ms)^## License\n\n.*?(?=^## |\Z)")
+CONTRIBUTING_LICENSE = re.compile(
+    r"By contributing you agree that your contribution is (?:dual )?licensed under [^,]+,\s+as in\s+"
+    r"the \[README\]\(README\.md#license\)\."
+)
 
 
 def git(*args, capture=True):
@@ -107,6 +145,71 @@ def new_path(path, name, bin_, repo):
     return "/".join(parts)
 
 
+def wrap(text, width=100):
+    lines, line = [], ""
+    for word in text.split():
+        if line and len(line) + 1 + len(word) > width:
+            lines.append(line)
+            line = word
+        else:
+            line = f"{line} {word}" if line else word
+    return "\n".join([*lines, line]) + "\n"
+
+
+def check_license(choice):
+    """Exits, before anything is written, if the files `choice` keeps aren't in the tree."""
+    missing = [f for f in LICENSES[choice][1] if not os.path.isfile(f)]
+    if missing:
+        sys.exit(f"init: --license {choice} needs {', '.join(missing)}; take it from the template")
+
+
+def apply_license(choice, dry_run):
+    """Switch the project to one of LICENSES. Returns (files edited, paths removed, problems)."""
+    spdx, keep, section = LICENSES[choice]
+    word = "dual licensed" if " OR " in spdx else "licensed"
+    edits = {}
+    for f in git("ls-files", "-z").split("\0"):
+        if f == "Cargo.toml" or f.endswith("/Cargo.toml"):
+            with open(f, encoding="utf-8") as fh:
+                text = fh.read()
+            edits[f] = (text, MANIFEST_LICENSE.sub(f'license = "{spdx}"', text))
+    problems = []
+    for f, pat, new in (
+        ("README.md", README_LICENSE, f"## License\n\n{wrap(section)}"),
+        ("CONTRIBUTING.md", CONTRIBUTING_LICENSE,
+         f"By contributing you agree that your contribution is {word} under {spdx}, as in\nthe [README](README.md#license)."),
+    ):
+        if not os.path.isfile(f):
+            continue
+        with open(f, encoding="utf-8") as fh:
+            text = fh.read()
+        if not pat.search(text):
+            problems.append(f"{f}: no license text to rewrite; edit it by hand")
+            continue
+        edits[f] = (text, pat.sub(lambda _m, new=new: new, text, count=1))
+    edited = 0
+    for f, (old, new) in edits.items():
+        if new != old:
+            edited += 1
+            if dry_run:
+                print(f"edit {f} (license)")
+            else:
+                with open(f, "w", encoding="utf-8", newline="") as fh:
+                    fh.write(new)
+    # The other license file and every crate's link to it.
+    drop = [
+        f for f in git("ls-files", "-z").split("\0")
+        if os.path.basename(f) in LICENSE_FILES and os.path.basename(f) not in keep
+    ]
+    for f in drop:
+        if dry_run:
+            print(f"remove {f}")
+        else:
+            # -f: a link the rename above just moved is staged, and plain `git rm` refuses it.
+            git("rm", "-q", "-f", "--", f)
+    return edited, len(drop), problems
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--name", required=True, help="crate prefix, e.g. acme")
@@ -115,6 +218,7 @@ def main():
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--strict", action="store_true", help="exit 1 if anything still names the template")
     ap.add_argument("--no-cargo", action="store_true", help="skip the Cargo.lock re-lock and rustfmt")
+    ap.add_argument("--license", choices=sorted(LICENSES), help="mit, apache or dual (MIT OR Apache-2.0); omitted: unchanged")
     ap.add_argument("--filter", action="store_true", help="rename stdin to stdout (update.sh --patch) and exit")
     a = ap.parse_args()
     bin_ = a.bin or a.name
@@ -132,6 +236,8 @@ def main():
     os.chdir(git("rev-parse", "--show-toplevel").strip())
     if not a.dry_run and git("status", "--porcelain").strip():
         sys.exit("init: the working tree has changes; commit or stash them first")
+    if a.license:
+        check_license(a.license)
 
     # The template's tree as it was copied: update.sh finds the template commit with this tree.
     tree = git("rev-parse", "HEAD^{tree}").strip()
@@ -177,6 +283,11 @@ def main():
                 os.rmdir(d)
                 d = os.path.dirname(d)
 
+    removed, problems = 0, []
+    if a.license:
+        edited, removed, problems = apply_license(a.license, a.dry_run)
+        changed += edited
+
     if not a.dry_run and changed and not os.path.exists(TEMPLATE_FILE):
         with open(TEMPLATE_FILE, "w", encoding="utf-8") as fh:
             fh.write(
@@ -189,7 +300,9 @@ def main():
                 f'repo = "{owner}/{repo}"\n'
                 f'tree = "{tree}"\n'
             )
-    failed = False
+    failed = bool(problems)
+    for p in problems:
+        print(f"init: license: {p}", file=sys.stderr)
     if not a.dry_run and changed and not a.no_cargo and shutil.which("cargo"):
         # Renamed packages move in Cargo.lock's order, and the binary's package keeps its old name
         # there (lockfiles get no bare-name rule): re-lock the workspace members, nothing else.
@@ -207,7 +320,11 @@ def main():
         extra = [f for f in git("ls-files", "desktop/src", "fuzz/fuzz_targets").split() if f.endswith(".rs")]
         if extra:
             subprocess.run(["rustfmt", "--edition", "2024", *extra], check=False)
-    print(f"init: {changed} files edited, {len(moves)} paths moved" + (" (dry run)" if a.dry_run else ""))
+    print(
+        f"init: {changed} files edited, {len(moves)} paths moved"
+        + (f", {removed} license files removed" if removed else "")
+        + (" (dry run)" if a.dry_run else "")
+    )
     if a.dry_run:
         return
     left = leftovers()

@@ -14,7 +14,7 @@ on:
   workflow_dispatch:
     inputs:
       jobs:
-        description: "Comma-separated job ids (fmt,scripts,lint,features,deny,semver,test,integration,coverage,build) or all"
+        description: "Comma-separated job ids (fmt,scripts,lint,features,deny,test,integration,coverage,build) or all"
         required: false
         default: all
         type: string
@@ -53,7 +53,9 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ inputs.ref || github.event.client_payload.ref }}
-      - run: rustup show active-toolchain || rustup toolchain install
+      - uses: ./.github/actions/toolchain
+        with:
+          save: "true"
       - run: cargo fmt --all --check
       # strip:desktop begin
       # rustfmt directly (not `cargo fmt`) so the desktop workspace's Rune git dep isn't fetched.
@@ -110,7 +112,7 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
       - if: steps.changes.outputs.rust == 'true'
-        run: rustup show active-toolchain || rustup toolchain install
+        uses: ./.github/actions/toolchain
       - if: steps.changes.outputs.rust == 'true'
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
@@ -132,8 +134,8 @@ jobs:
         run: cargo doc --locked --workspace --no-deps --all-features --profile ci
         env:
           RUSTDOCFLAGS: -D warnings
-      # Kani harnesses of the crates whose source changed (docs/verification.md); every harness
-      # runs nightly (properties.yml). Kani brings its own pinned nightly toolchain and bundle.
+      # Not on PRs. A push runs the Kani harnesses of the crates it changed, a dispatch runs every one
+      # (docs/verification.md), and so does the nightly run (properties.yml). Kani brings its own pinned nightly toolchain and bundle.
       - name: Kani (${{ steps.changes.outputs.kani }})
         if: steps.changes.outputs.kani != ''
         env:
@@ -148,7 +150,7 @@ jobs:
   # compiles under --all-features, or a crate that leans on a feature another crate turned on
   # through unification, fails here.
   features:
-    if: contains(format(',{0},', inputs.jobs || github.event.client_payload.jobs || 'all'), ',features,') || (inputs.jobs || github.event.client_payload.jobs || 'all') == 'all'
+    if: github.event_name != 'pull_request' && (contains(format(',{0},', inputs.jobs || github.event.client_payload.jobs || 'all'), ',features,') || (inputs.jobs || github.event.client_payload.jobs || 'all') == 'all')
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -162,7 +164,7 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
       - if: steps.changes.outputs.rust == 'true'
-        run: rustup show active-toolchain || rustup toolchain install
+        uses: ./.github/actions/toolchain
       - if: steps.changes.outputs.rust == 'true'
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
@@ -236,7 +238,7 @@ jobs:
           elif [[ -n "$crates" ]]; then check=true; else check=false; fi
           echo "check=$check" >> "$GITHUB_OUTPUT"
       - if: steps.released.outputs.check == 'true'
-        run: rustup show active-toolchain || rustup toolchain install
+        uses: ./.github/actions/toolchain
       - id: tools
         if: steps.released.outputs.check == 'true'
         shell: bash
@@ -267,7 +269,7 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
       - if: steps.changes.outputs.rust == 'true'
-        run: rustup show active-toolchain || rustup toolchain install
+        uses: ./.github/actions/toolchain
       - if: steps.changes.outputs.rust == 'true'
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
@@ -314,7 +316,7 @@ jobs:
   # its end of life.
   integration:
     name: integration (postgres ${{ matrix.postgres }})
-    if: contains(format(',{0},', inputs.jobs || github.event.client_payload.jobs || 'all'), ',integration,') || (inputs.jobs || github.event.client_payload.jobs || 'all') == 'all'
+    if: github.event_name != 'pull_request' && (contains(format(',{0},', inputs.jobs || github.event.client_payload.jobs || 'all'), ',integration,') || (inputs.jobs || github.event.client_payload.jobs || 'all') == 'all')
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
@@ -338,13 +340,13 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
       # Postgres and Valkey start here, in the background, and are pulled and ready by the time the
-      # build is (job services would start before the first step, even on a docs-only PR).
+      # build is (job services would start before the first step, even when no Rust changed).
       - if: steps.changes.outputs.rust == 'true'
         run: scripts/ci/services.sh start "$POSTGRES_MAJOR"
         env:
           POSTGRES_MAJOR: ${{ matrix.postgres }}
       - if: steps.changes.outputs.rust == 'true'
-        run: rustup show active-toolchain || rustup toolchain install
+        uses: ./.github/actions/toolchain
       - if: steps.changes.outputs.rust == 'true'
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
@@ -387,8 +389,9 @@ jobs:
 
   # Line coverage under nextest. llvm-cov instruments every crate, so it can't share `test`'s
   # build: its own cache key. Fails below COVERAGE_FLOOR (Makefile), a floor that only rises.
+  # Not on PRs: `test` already runs the same tests there, and main catches a drop in coverage.
   coverage:
-    if: contains(format(',{0},', inputs.jobs || github.event.client_payload.jobs || 'all'), ',coverage,') || (inputs.jobs || github.event.client_payload.jobs || 'all') == 'all'
+    if: github.event_name != 'pull_request' && (contains(format(',{0},', inputs.jobs || github.event.client_payload.jobs || 'all'), ',coverage,') || (inputs.jobs || github.event.client_payload.jobs || 'all') == 'all')
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:
@@ -408,7 +411,7 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
       - if: steps.changes.outputs.rust == 'true'
-        run: rustup show active-toolchain || rustup toolchain install
+        uses: ./.github/actions/toolchain
       - if: steps.changes.outputs.rust == 'true'
         run: rustup component add llvm-tools-preview
       - if: steps.changes.outputs.rust == 'true'
@@ -434,9 +437,10 @@ jobs:
           path: lcov.info
           if-no-files-found: ignore
 
-  # Release build of the CLI, uploaded so every commit has a runnable binary.
+  # Release build of the CLI, uploaded so every checked commit on main has a runnable binary. Not on
+  # PRs, where it was the slowest job and compiles what `test` already compiled.
   build:
-    if: contains(format(',{0},', inputs.jobs || github.event.client_payload.jobs || 'all'), ',build,') || (inputs.jobs || github.event.client_payload.jobs || 'all') == 'all'
+    if: github.event_name != 'pull_request' && (contains(format(',{0},', inputs.jobs || github.event.client_payload.jobs || 'all'), ',build,') || (inputs.jobs || github.event.client_payload.jobs || 'all') == 'all')
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -451,7 +455,7 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
       - if: steps.changes.outputs.rust == 'true'
-        run: rustup show active-toolchain || rustup toolchain install
+        uses: ./.github/actions/toolchain
       - if: steps.changes.outputs.rust == 'true'
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:

@@ -65,6 +65,43 @@ def line(path, text):
 
 
 COMPONENTS = {
+    "bazel": Component(
+        summary="the Bazel build and its BuildBuddy setup (MODULE.bazel, BUILD files, bazel/, "
+        "buildbuddy.yaml) and docs/bazel.md; Cargo is untouched",
+        paths=(
+            ".bazelignore",
+            ".bazelrc",
+            ".bazelversion",
+            "BUILD.bazel",
+            "MODULE.bazel",
+            "bazel",
+            "buildbuddy.yaml",
+            "docs/bazel.md",
+            "tools/ci-spikes/scripts/bazel-bench.py",
+            "apps/rb/BUILD.bazel",
+            "crates/rb-boundary-example/BUILD.bazel",
+            "crates/rb-client/BUILD.bazel",
+            "crates/rb-core/BUILD.bazel",
+            "crates/rb-db/BUILD.bazel",
+            "crates/rb-jobs/BUILD.bazel",
+            "crates/rb-server/BUILD.bazel",
+            "crates/rb-telemetry/BUILD.bazel",
+            "crates/rb-testkit/BUILD.bazel",
+            "crates/rb-tls/BUILD.bazel",
+            "crates/rb-tokens/BUILD.bazel",
+            "crates/rb-tunnel/BUILD.bazel",
+            "crates/rb-web/BUILD.bazel",
+        ),
+        edits=(
+            Edit(
+                "apps/rb/tests/e2e.rs",
+                "    // Absolute: Bazel sets a path relative to the test's directory, and the release tests change it.\n"
+                "    std::path::absolute(&manifest).expect(\"an absolute manifest dir\").join(\"../..\")\n",
+                "    std::path::Path::new(&manifest).join(\"../..\")\n",
+            ),
+        ),
+        leftovers=(r"(?i)\bbazel", r"(?i)buildbuddy"),
+    ),
     "boundary-example": Component(
         summary="crates/rb-boundary-example (the compiled unsafe-boundary example) and the Miri "
         "workflow that tests it; scripts/check-unsafe.sh then allows `unsafe` nowhere",

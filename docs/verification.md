@@ -13,7 +13,7 @@ either don't finish or need a proof project nobody maintains.
 | Fuzzing (`cargo fuzz`) | parsers of network input | `fuzz/` ([fuzzing.md](fuzzing.md)) | 30 s per target, when a fuzzed parser changes | 10 min per target <!-- strip:fuzz --> |
 | TLA+ (TLC) | a design with several actors and crash exits, before its code | [`JobLease.tla`](verification/JobLease.tla): rb-jobs' claim, rescue and finish | safety config, when a spec changes | every config, liveness included |
 | loom | a lock-free protocol's atomic steps, in one dependency-free module | `rb_core::quota`: `rb loadgen`'s request budget | when that module changes | every loom test |
-| Kani | arithmetic and bounds on untrusted input | `rb_tunnel::target::unhex`: a `%XY` escape's byte | the harnesses of a crate whose source changes | every harness <!-- strip:tunnel --> |
+| Kani | arithmetic and bounds on untrusted input | `rb_tunnel::target::unhex`: a `%XY` escape's byte | none; a push to main runs the harnesses of a crate whose source changed | every harness <!-- strip:tunnel --> |
 
 Climb only as far as the bug needs. Tests and fuzzing cover what can be run; TLC covers a design
 that has no code yet; loom covers interleavings no test run will hit; Kani covers every value of a
@@ -45,7 +45,7 @@ slow configurations run in the nightly `Properties` workflow's `formal` job:
 | --- | --- | --- | --- | --- |
 | TLC, `<Spec>.cfg` | `ci.yml` `scripts` | `docs/verification/`, `scripts/verify.sh`, `ci.yml` or the tool pins change | yes | every `*.cfg` |
 | loom | `ci.yml` `test` | a file with `cfg(loom)` tests, its crate's manifest, the lockfile, `scripts/verify.sh` or `ci.yml` changes | yes | yes |
-| Kani | `ci.yml` `lint` | a source file of a crate with `cfg(kani)` harnesses changes: that crate's harnesses | no | every harness |
+| Kani | `ci.yml` `lint` | never | a source file of a crate with `cfg(kani)` harnesses changes: that crate's harnesses | every harness |
 
 The same commands run locally. A missing tool prints what was skipped (CI passes `--require`):
 
@@ -54,7 +54,7 @@ scripts/verify.sh tla                # TLC on each <Spec>.cfg (needs java; fetch
 scripts/verify.sh tla-all            # every config, liveness included
 scripts/verify.sh loom               # each crate's loom_tests, under --cfg loom
 scripts/verify.sh kani [crate...]    # Kani harnesses (default: every crate with one)
-git diff --name-only origin/main... | scripts/ci/changes.sh --stdin   # which of them CI will run
+git diff --name-only origin/main... | scripts/ci/changes.sh --stdin   # which of them it touches (a PR runs no Kani)
 ```
 
 There is no pre-push hook in this repository yet; run the line for what you changed.
