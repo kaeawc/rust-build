@@ -18,7 +18,8 @@ leaves rust-build or one of its tools measurably better at that.
 | `kaeawc/release-plan` | What would this release, and do the versions agree? |
 
 Each tool repository has its own session and one worklane. This loop changes rust-build only. It asks
-for a tool change with an issue, never with a push to that repository.
+for a tool change with an issue, never with a push to that repository. The one exception is a release that
+makes a tool faster (section 3).
 
 ## Before anything
 
@@ -35,7 +36,7 @@ for a tool change with an issue, never with a push to that repository.
   on a `dogfood-*` branch, with `<!-- dogfood-pr -->` in the description. Never check out or run a
   fork's code.
 - If one of them is open, finish it before starting another. One that waits for the owner doesn't count,
-  and neither does a fix for a red main. But when two wait for the owner, do only sections 1 and 2. Never
+  and neither does a fix for a red main. But when two wait for the owner, do only sections 1 to 3. Never
   propose again what is already waiting, or what the owner closed.
 - Work in a new worktree from `origin/main`, on a branch `dogfood-<topic>`.
 - Put `.claude/skills/dogfood/compile-slot` in front of every command that compiles. At most four of
@@ -70,7 +71,26 @@ For each:
 These repositories are public. No private paths, hostnames, email addresses, tokens or names of private
 projects.
 
-## 3. Land one large improvement
+## 3. Release faster tools
+
+The owner wants a faster version of a tool released without being asked. For each tool whose main has
+commits that its latest release doesn't:
+
+1. Time the commands rust-build runs with that tool (its workflows, scripts and docs name them), in a
+   rust-build checkout: `.claude/skills/dogfood/faster <tool> <checkout> -- <arguments>`. At least one has to
+   be `faster`, and none `slower` or `differs`. Run it when the machine isn't busy.
+2. Read every commit since the release. It is a speed release only if each one keeps the commands, flags,
+   exit codes and file formats as they were, checks at least as much, and leaves the release workflow and
+   permissions alone. Otherwise leave it to the tool's session and the owner, and say so in your last
+   message.
+3. Open a pull request in the tool's repository, on a branch `release-<version>`, that changes only the
+   version in `Cargo.toml` and `Cargo.lock`, to the next patch version. Put the output of step 1 in its
+   description. Skip this if a release pull request is open there.
+4. Merge it as in section 5. The tool's release workflow does the rest: CI, binaries, and crates.io
+   through trusted publishing. Never run `cargo publish`, and never touch a token.
+5. When crates.io has the version, raise the version rust-build pins, with the numbers.
+
+## 4. Land one large improvement
 
 1. Choose by measured gain: iteration speed first, then correctness, then pass rate. Look at the open
    issues the owner's account opened here, new releases of the five tools, the slowest job on pull
@@ -83,9 +103,10 @@ projects.
 5. `cargo c && cargo lint && cargo t`, push, and open the pull request with `<!-- dogfood-pr -->` in its
    description.
 
-## 4. Merge
+## 5. Merge
 
-Merge the loop's own pull request without asking when both hold:
+Merge the loop's own pull request, here or a speed release in a tool's repository, without asking when both
+hold:
 
 - `ci` is green on its last commit;
 - a fresh subagent, given the diff and not your reasoning, reviewed that commit and found nothing
@@ -104,9 +125,10 @@ it touches any of these:
 - the release workflow or a license
 - who may run code on a self-hosted runner
 
-So are every `cargo publish`, every new account, and every pull request that isn't the loop's own.
+So are every `cargo publish`, every new account, every release that isn't a speed release, and every pull
+request that isn't the loop's own.
 
-## 5. Finish
+## 6. Finish
 
 Remove the worktree and the lock. End with: what merged and its number, the issues opened, what is red,
 and what the owner has to decide.
