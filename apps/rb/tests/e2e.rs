@@ -1554,7 +1554,7 @@ fn only_release_script_tests_take_a_name_the_pull_request_filter_skips() {
         stray.is_empty(),
         "{stray:?} take a release-script test name (skipped on a PR that changes none of their inputs) but run no script under scripts/release: rename them"
     );
-    let ci = include_str!("../../../.github/workflows/ci.yml");
+    let ci = repo_file(".github/workflows/ci.yml");
     let filter = format!("test(/^({})/)", RELEASE_TEST_PREFIXES.join("|"));
     assert!(ci.contains(&filter), "ci.yml's release-test filter no longer matches RELEASE_TEST_PREFIXES ({filter})");
 }
