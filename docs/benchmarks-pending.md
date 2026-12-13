@@ -24,6 +24,9 @@ a row, delete its bullet.
 - **The one-second path end to end.** Webhook delivery from a push to a receiver, and the time to
   post a check run, have no row: K4 only reads. Until they do, the research doc gives no
   push-to-green number for the webhook option.
+- **libtest against nextest on many tiny tests.** A suite of hundreds of sub-millisecond tests on a
+  busy host, where #147 reports libtest about 2x faster than nextest: no row here; B10 and B11
+  cover only rust-build's own suite.
 - **The cranelift backend** for test builds: needs a nightly toolchain; not tried.
 - **The wild linker**, **sccache across CI runners**, **an `ssh-keygen -Y verify` attestation**
   (not installed on `cloud-4b`), **nextest archives sharded across runners**, and **a split
