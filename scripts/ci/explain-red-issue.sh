@@ -84,9 +84,11 @@ cmd_report() {
     echo "$wf is not red on main now (red: ${red:-none}): no issue."
     return 0
   fi
-  # A newer finished push run of the same workflow on main: this report is stale.
+  # A newer failed push run of the same workflow on main: this report is stale (that run gets its
+  # own). Only failures count, the runs that are explained: a newer run that ended another way
+  # (timed out, startup failure) must not drop the only report while main is red.
   newest=$("$GH" api "repos/$GH_REPO/actions/workflows/$(jq -r .workflow_id "$tmp/run")/runs?branch=main&event=push&status=completed&per_page=20" \
-    --jq '[.workflow_runs[] | select(.conclusion != "cancelled" and .conclusion != "skipped")] | first // {} | [(.id // "" | tostring), (.created_at // "")] | @tsv')
+    --jq '[.workflow_runs[] | select(.conclusion == "failure")] | first // {} | [(.id // "" | tostring), (.created_at // "")] | @tsv')
   if [[ "${newest%%$'\t'*}" != "$run" && "${newest#*$'\t'}" > "$at" ]]; then
     echo "A newer run of $wf on main finished (${newest%%$'\t'*}): run $run's report is stale, no issue."
     return 0

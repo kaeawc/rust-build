@@ -324,8 +324,8 @@ while read -r m; do echo "- $(short "$m") $(subject "$m")"; done <"$work/merges"
 
 # Runs the checks at a commit in the one work tree, without the token; the log is $work/at.<sha>.
 # Sets $at: 0 passes; 1 fails (a test run: some of main's failed tests fail); 2 can't run there
-# (exit 126/127, a package cargo doesn't find, or a test run that fails before any test does: the
-# check, or what it builds, came in later); 3 other tests than main's fail. A commit it can't check
+# (exit 126/127, or a package cargo doesn't find: the check, or what it builds, came in later); 3
+# other tests than main's fail; 4 a test run fails before any test does (it doesn't build there). A commit it can't check
 # out stops the script.
 wt="" at=0
 cant_run='did not match any packages|package\(s\) .* not found|no matching package named'
@@ -355,7 +355,7 @@ check_at() {
     if [[ -n "$got" ]]; then
       if [[ -n "$(LC_ALL=C comm -12 <(echo "$all_tests") <(echo "$got"))" ]]; then at=1; else at=3; fi
     elif [[ "${kinds[i]}" == tests ]]; then
-      at=2
+      at=4
     else
       at=1
     fi
@@ -384,7 +384,7 @@ if ((${#checks[@]})); then
   for x in "${not_here[@]+"${not_here[@]}"}"; do echo "Inferred, not rerun: $x."; done
   echo
   check_at "$green"
-  if ((at == 2)); then
+  if ((at == 2 || at == 4)); then
     echo "It can't run at $(short "$green") (a command or package it needs isn't there, or it fails before running a test), so the check came in since. It counts as passing there."
     block "$work/at.$green" 5
   elif ((at == 3)); then
@@ -410,8 +410,8 @@ if ((${#checks[@]})); then
   echo "### 2. The first failing merge"
   echo
   check_at "$red"
-  if ((at == 2 || at == 3)); then
-    if ((at == 2)); then
+  if ((at == 2 || at == 3 || at == 4)); then
+    if ((at == 2 || at == 4)); then
       echo "It can't run at the red commit $(short "$red") either (a command or package it needs isn't there, or it fails before running a test): this can't tell which merge."
     else
       echo "It fails at the red commit $(short "$red"), but not in the tests that failed on main: this can't tell which merge."
@@ -420,15 +420,17 @@ if ((${#checks[@]})); then
     verdict="cant-run $red"
     exit 0
   elif ((at == 1)); then
-    # Bisect: merges[lo] passes (-1 is the green commit), merges[hi] fails. A merge it can't run
-    # at, or where other tests fail, counts as passing: main's failure isn't there yet.
+    # Bisect: merges[lo] passes (-1 is the green commit), merges[hi] fails. A merge where the
+    # check or its package isn't there yet, or where other tests fail, counts as passing: main's
+    # failure isn't there yet. One that doesn't build counts as failing: a later merge that fixes
+    # the build must not be named for main's failure.
     lo=-1 hi=$((n - 1)) runs=2
     while ((hi - lo > 1)); do
       mid=$(((lo + hi) / 2))
       m=$(sed -n "$((mid + 1))p" "$work/merges")
       runs=$((runs + 1))
       check_at "$m"
-      if ((at == 1)); then hi=$mid; else lo=$mid; fi
+      if ((at == 1 || at == 4)); then hi=$mid; else lo=$mid; fi
     done
     culprit=$(sed -n "$((hi + 1))p" "$work/merges")
     echo "It fails at the red commit. The first failing merge: **$(short "$culprit") $(subject "$culprit")** ($n merge(s), $runs runs)."

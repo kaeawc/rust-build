@@ -104,6 +104,9 @@ echo '{"workflow_runs": [{"conclusion": "failure"}]}' >"$j/other-red"
 # Red, but run 1 went red, then green, then red again in run 5: run 1's report is stale.
 echo '{"workflow_runs": [{"id": 5, "conclusion": "failure", "created_at": "2026-12-07T00:00:00Z"},
   {"id": 4, "conclusion": "success", "created_at": "2026-12-06T00:00:00Z"}]}' >"$j/red-newer"
+# Run 1 failed, and a newer run ended another way (startup failure): run 1's report still counts.
+echo '{"workflow_runs": [{"id": 6, "conclusion": "startup_failure", "created_at": "2026-12-07T00:00:00Z"},
+  {"id": 1, "conclusion": "failure", "created_at": "2026-12-05T00:00:00Z"}]}' >"$j/red-startup"
 
 # state <CI> <Hosts>: each workflow's runs (red or green); Other is always red and never watched.
 state() {
@@ -165,6 +168,13 @@ out=$(issue report 1 "$tmp/r5" success)
 has "$out" "A newer run of CI on main finished (5): run 1's report is stale" "stale"
 hasnt "$(cat "$tmp/issues/10/body")" "CI: stale" "stale not in the body"
 [[ "$(comments 10 'CI: stale')" == 0 ]] || no "stale commented"
+
+# A newer run that ended another way than failure doesn't make run 1's report stale.
+state red-startup green
+printf '%s\n' '## CI: after a startup failure' '' '<!-- explain-red verdict: CI culprit startup -->' >"$tmp/r6"
+out=$(issue report 1 "$tmp/r6" success)
+hasnt "$out" "is stale" "startup failure"
+[[ "$(comments 10 'CI: after a startup failure')" == 1 ]] || no "a newer startup failure dropped the report"
 
 # A refused run: nothing posted.
 printf '%s\n' '' '**explain-red failed**: refused: run 1 is a pull_request of fork/r:main' >"$tmp/refused"
