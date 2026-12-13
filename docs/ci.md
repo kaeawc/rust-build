@@ -128,6 +128,32 @@ older copies of a key whose lockfile hash moved on, then fails above the budget 
 groups by size (`scripts/ci/cache-budget.sh`). Over budget: drop or narrow the biggest group's
 `shared-key` sharing, or save it from fewer jobs.
 
+## A broken target dir
+
+An odd build failure is often a broken cache, not broken code, and `cargo clean` pays a full cold
+rebuild to fix it. Most broken caches have a known signature and a narrow fix.
+`scripts/ci/recover.sh <command>` runs a cargo step, matches a failure's stderr against the table,
+applies that row's fix once, says what it did, and retries once. CI wraps the clippy, doc and test
+steps in it. Locally: `scripts/ci/recover.sh cargo clippy --all-targets`; `--classify <stderr`
+only names the signature.
+
+| Signature | Fix | Retry |
+| --- | --- | --- |
+| `E0460` "found possibly newer version of crate", `E0786` invalid metadata | `cargo clean -p` each crate named (not the toolchain's own), in the step's profile | once |
+| an ICE or panic mentioning `rustc_incremental` or the dep graph; "failed to write bytecode" | delete every profile's `incremental/` | once |
+| `E0463` can't find crate for `core`/`std` | none: `rustup target add <triple>` is missing | never |
+| rustdoc "invalid template", a `trait.impl` file, or a failure to modify `doc/` (simee #1507: a truncated `trait.impl` JS file) | delete `target/doc` and `target/*/doc` | once |
+| "No space left on device" | prune every `incremental/`, report free space | only if that freed space |
+| "Blocking waiting for file lock" | none: report who holds the lock, never delete it | never |
+
+Anything else, an ordinary compile error or a failing test, fails as it would have: retrying it
+changes nothing. Fixes only remove paths inside the target dir (`CARGO_TARGET_DIR`, else
+`target/`), and nothing when the target dir is a symlink. Removing `incremental/` keeps cargo's
+fingerprints, so the retry recompiles only what changed. CI's `ci` profile sets
+`incremental = false`, so in CI the `incremental/` rows find nothing: the ICE row fails without a
+retry, and so does a full disk, with nothing to prune. They apply to local and
+`dev`-profile builds.
+
 ## Security advisories
 
 The daily `Audit` workflow checks main's lockfiles and keeps one issue open while something is wrong.
