@@ -58,15 +58,18 @@ grep -qx 'no newline' out || fail "the output doesn't end its line"
 grep -qx '::error title=nonl::nonl failed (exit 3)' out || fail "the annotation isn't on its own line"
 
 # INT or TERM stops every check and what it started, and names those it stopped, with their output
-# so far. The script is started under job control: a background job of a shell without it ignores
-# INT, and an ignored signal can't be trapped.
+# so far. The script is started under job control, since a background job of a shell without it
+# ignores INT, and through perl, which puts INT back to its default: a test run from a background
+# job (CI runs the script tests together) inherits INT ignored, and bash can't trap a signal that
+# was ignored when it started.
 waitfor() { for _ in $(seq 200); do eval "$1" && return 0; sleep 0.05; done; return 1; }
 stopped() {
   local sig=$1 want=$2 got=0
   rm -f grandchild
   set -m
   # shellcheck disable=SC2016 # expanded by the check's own shell
-  "$together" quick 'echo fine' slow 'printf partial; sleep 300 & echo $! >grandchild; wait' >out 2>&1 &
+  perl -e '$SIG{INT} = "DEFAULT"; exec @ARGV or die "exec: $!"' \
+    "$together" quick 'echo fine' slow 'printf partial; sleep 300 & echo $! >grandchild; wait' >out 2>&1 &
   bg=$!
   set +m
   waitfor '[[ -s grandchild ]] && grep -q "^== quick: ok" out' || fail "the checks didn't start"
