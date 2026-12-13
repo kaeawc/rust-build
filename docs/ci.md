@@ -106,6 +106,51 @@ the first column hides. Run it before and after a change to compare medians; its
 3. Fix forward on a branch. If the failed job is one that pull requests skip, run it on the branch
    before merging: `scripts/ci/dispatch.sh ci coverage <branch>`.
 
+### Why main is red: the explain-red issue
+
+Steps 1 and 2 usually run by themselves. When CI, Web, Hosts, Template or Strip fails on a push to
+main, the `explain-red` workflow runs `scripts/ci/explain-red.sh` on the red run and keeps one open
+issue, labeled `main-red-explained`, with what it found:
+
+- **The last green commit, again.** It runs the failed check (only the failed tests, for a `test`
+  job) on the last commit where the same workflow passed. If it fails there too (for tests: the
+  same tests fail), something outside the repository changed (a new advisory, a tool, the runner),
+  and it stops there. If it can't run there (exit 126 or 127, a crate cargo doesn't find, a build
+  that fails before any test runs: the check came in since), it counts as passing.
+- **The red commit, again.** If the check passes there, the failure doesn't reproduce: a flaky test,
+  not a merge.
+- **The first failing merge.** Otherwise it bisects the merges between, in one work tree with one
+  build folder.
+- **Why the pull request was green.** Its checks never ran that workflow (`Hosts` runs only on
+  main), or skipped that job, or passed on an older main. In that last case it lists the merges the
+  run never saw, and names the one that last changed the line the failure points at.
+
+It reruns only the jobs it can run as CI does: `REPLAYABLE` in the script lists them (`static` and
+`test` of CI), with the environment it copies from the workflow file at the red commit (`test`'s
+`PBT_SEED`). Any other job, such as `integration` (Postgres and Valkey services, features), a job for
+another host (the Windows and macOS jobs of `Hosts`), or a listed job whose workflow now sets
+something the script doesn't know, is marked "Inferred, not rerun": the script names the only merge
+in the range, or the one that added the failed test, and says it inferred that. So it never calls a
+failure it couldn't rerun flaky. A check it has no command for is reported the same way.
+
+Only a run of a push to this repository's main is explained, at a commit on main: the script
+refuses any other run (a pull request's, a fork's), since it runs the commit's code. The job that
+runs it reads only, and the checks run without the token. A second job,
+`scripts/ci/explain-red-issue.sh`, posts the report as the issue's body, and as a comment when its
+verdict is new (in a comment by the bot; a marker anyone else pastes doesn't count), and posts
+nothing when a newer run of that workflow has finished on main since. If explain-red itself fails, the issue says so, with a link to its run. Which
+workflows are red is read from their latest runs on main each time, not from the issue, so jobs of
+different workflows need no lock; the issue closes once none is red. "Run workflow" on
+`explain-red` (on main) explains one run by its id. Locally, in a clone with main's history:
+
+```bash
+REPO=owner/name EXPLAIN_RED_DIR=../explain-red scripts/ci/explain-red.sh <run-id>
+```
+
+`EXPLAIN_RED_DIR` keeps its work tree and build for the next run. The tests,
+`scripts/ci/explain-red.test.sh` and `scripts/ci/explain-red-issue.test.sh`, use a throwaway
+repository, saved API answers, stand-in checks and a fake `gh` that keeps issues in a folder.
+
 Job ids: `ci`: `static`, `lint`, `cross`, `features`, `test`, `integration`, `coverage`,
 `build`. `web`: `web`, `e2e`. `miri`: `miri`. `hosts`: `macos`, `windows`. `reads`: `reads`.
 `template`: `template`. `strip`: `strip`. Several at once: `static,lint`; everything: `all`.
