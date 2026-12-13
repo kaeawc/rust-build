@@ -6,14 +6,16 @@ How CI is laid out, what a red main means and how to forward-fix it.
 
 - **Pull requests** get fast feedback. A PR's newer push cancels its older run. Each Rust job
   decides as its first step whether the PR touched anything Rust can see
-  (`scripts/ci/changes.sh`); a docs- or web-only PR skips the steps, and the job still reports
-  success, so required checks stay green. The decision is a step, not a separate `changes` job: a
+  (`scripts/ci/changes.sh`); a PR of only docs, web files, or workflows and scripts that no Rust
+  job runs and no test reads skips the steps, and the job still reports success, so required checks
+  stay green. `static` still lints those scripts and runs their tests. The decision is a step, not a separate `changes` job: a
   `needs:` would put a whole job in front of `test`, the critical path. The same step gates the
   formal checks (TLC in `static`, loom in `cross`) on their own files
   ([verification.md](verification.md#placement)). `crates/rb-classify` holds the same rules in
   Rust (a test fails when the two disagree on any tracked path) and audits the files code reads
   from the checkout: a test that reads a path whose change would skip the Rust jobs fails
-  (`rb-classify audit`). Reads it can't see in the source, through a variable, are declared in
+  (`rb-classify audit`), and so does a script that `lint`, `cross` or `test` runs
+  (`rust_jobs_scripts_are_rust`). Reads it can't see in the source, through a variable, are declared in
   `ci/runtime-reads.txt`. On main, the `Reads` workflow runs the tests under strace and fails on
   each path a test read that the scan and the declarations miss (`rb-classify trace`).
 - **Left to main**: a pull request gets `static`, `lint`, `cross` and `test`

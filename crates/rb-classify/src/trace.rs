@@ -374,7 +374,7 @@ mod tests {
 
     #[test]
     fn the_audit_finds_skippable_and_undeclared_reads() {
-        let tracked = sorted(&["README.md", "apps/rb/src/main.rs", "docs/a.md", "docs/benchmarks.md", "scripts/x.sh"]);
+        let tracked = sorted(&["README.md", "apps/rb/src/main.rs", "docs/a.md", "docs/benchmarks.md", "sql/x.sql"]);
         let declared = [Read { source: "e.rs".to_owned(), line: 1, input: Input::Path("docs/benchmarks.md".to_owned()) }];
         let trace = [
             traced("README.md", Access::Open),          // tracked, Rust, undeclared
@@ -382,7 +382,7 @@ mod tests {
             traced("docs/a.md", Access::Open),          // a change to it skips the reader
             traced("docs/benchmarks.md", Access::Open), // declared
             traced("docs/new.md", Access::Probe),       // not there yet, and skippable
-            traced("scripts", Access::Open),            // walked whole: its files count
+            traced("sql", Access::Open),                // walked whole: its files count
             traced("gen/out/index.html", Access::Open), // accepted
         ];
         let got: Vec<String> = audit(&trace, &declared, &tracked, &["gen/out".to_owned()]).iter().map(render).collect();
@@ -392,7 +392,7 @@ mod tests {
                 "undeclared README.md: read by e2e::t",
                 "skippable docs/a.md: read by e2e::t",
                 "skippable docs/new.md: read by e2e::t",
-                "undeclared scripts: read by e2e::t",
+                "undeclared sql: read by e2e::t",
             ]
         );
     }
