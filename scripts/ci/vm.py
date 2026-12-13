@@ -175,16 +175,20 @@ class Lima:
             old = None
         if new in self.names():
             self.ctl("delete", "-f", new)
-        if fresh or not old:
-            self.ctl("start", "--tty=false", "--name", new, str(ROOT / "ci/vm/lima.yaml"), capture_output=False)
-            script = (ROOT / "ci/vm/provision.sh").read_text()
-            self.shell(new, "sudo", "bash", "-s", self.repo, self.login, input=script)
-        else:
-            self.ctl("clone", "--tty=false", old, new)
-            self.ctl("start", "--tty=false", new)
-        script = (ROOT / "ci/vm/warm.sh").read_text()
-        self.shell(new, "sudo", "-u", "runner", "-H", "bash", "-s", self.repo, commit, input=script, slot=True)
-        self.ctl("stop", new)
+        try:
+            if fresh or not old:
+                self.ctl("start", "--tty=false", "--timeout=3m", "--name", new, str(ROOT / "ci/vm/lima.yaml"), capture_output=False)
+                script = (ROOT / "ci/vm/provision.sh").read_text()
+                self.shell(new, "sudo", "bash", "-s", self.repo, self.login, input=script)
+            else:
+                self.ctl("clone", "--tty=false", old, new)
+                self.ctl("start", "--tty=false", new)
+            script = (ROOT / "ci/vm/warm.sh").read_text()
+            self.shell(new, "sudo", "-u", "runner", "-H", "bash", "-s", self.repo, commit, input=script, slot=True)
+            self.ctl("stop", new)
+        except BaseException:  # Ctrl-C too.
+            self.delete(new)
+            raise
         self.state.mkdir(parents=True, exist_ok=True)
         (self.state / "base").write_text(new + "\n")
         if old:

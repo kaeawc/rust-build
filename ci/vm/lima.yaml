@@ -14,5 +14,5 @@ plain: true
 mounts: []
 containerd: { system: false, user: false }
 # The admin account in the guest. Jobs run as `runner`, which has no sudo.
-user: { name: admin }
+user: { name: vm, comment: vm }
 ssh: { forwardAgent: false, loadDotSSHPubKeys: false }
