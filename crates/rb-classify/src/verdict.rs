@@ -84,6 +84,8 @@ mod tests {
             Key,
             OtherImage,
             None,
+            /// The annotation request fails: the lookup must miss, not skip the attempt.
+            Unreadable,
         }
 
         /// A pull request whose Rust inputs went back to main's first two commits (a revert): the
@@ -138,6 +140,7 @@ mod tests {
                 ("a cancelled run doesn't", &[(&c1, &[("success", Note::Key)]), (&c2, &[("cancelled", Note::Key)])]),
                 ("a pass at another tree", &[(&c3, &[("success", Note::Key)])]),
                 ("a pass off main", &[(&forged, &[("success", Note::Key)])]),
+                ("an unreadable failed attempt misses", &[(&c1, &[("failure", Note::Unreadable), ("success", Note::Key)])]),
             ];
             let mut id = 0u32;
             for (name, runs) in scenarios {
@@ -156,6 +159,8 @@ mod tests {
                                 Note::Key => format!("test {key}"),
                                 Note::OtherImage => format!("test {other}"),
                                 Note::None => String::new(),
+                                // No stub file: the request fails.
+                                Note::Unreadable => continue,
                             };
                             let notes = if message.is_empty() {
                                 "[]".to_owned()
@@ -173,14 +178,14 @@ mod tests {
                     std::fs::write(file(&stub, &path), format!(r#"{{"workflow_runs":[{}]}}"#, list.join(","))).expect("write");
                 }
                 // The rules: conclusions from main's commits with the pull request's tree, on its key.
-                let counted: Vec<&str> = runs
-                    .iter()
-                    .filter(|(sha, _)| *sha == c1 || *sha == c2)
-                    .flat_map(|(_, attempts)| attempts.iter().filter(|(_, n)| matches!(n, Note::Key)).map(|(c, _)| *c))
-                    .collect();
+                // Anything unreadable there is a miss.
+                let read = runs.iter().filter(|(sha, _)| *sha == c1 || *sha == c2);
+                let unreadable = read.clone().any(|(_, attempts)| attempts.iter().any(|(_, n)| matches!(n, Note::Unreadable)));
+                let counted: Vec<&str> =
+                    read.flat_map(|(_, attempts)| attempts.iter().filter(|(_, n)| matches!(n, Note::Key)).map(|(c, _)| *c)).collect();
                 let out = script(&work, &stub, &remote, &["lookup", "test"], &env);
                 let skipped = out.lines().any(|l| l == "run=false");
-                assert_eq!(skipped, serves(&counted), "{name}: verdict.sh said\n{out}");
+                assert_eq!(skipped, !unreadable && serves(&counted), "{name}: verdict.sh said\n{out}");
             }
         }
 

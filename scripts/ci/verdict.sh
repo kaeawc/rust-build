@@ -62,7 +62,7 @@ api() {
 # The conclusions of JOB, every attempt, in main's push runs of ci.yml at SHA whose job carries
 # KEY's annotation: one per line.
 main_results() {
-  local sha=$1 job=$2 k=$3 runs run jobs id conclusion
+  local sha=$1 job=$2 k=$3 runs run jobs id conclusion notes
   runs=$(api "actions/workflows/ci.yml/runs?head_sha=$sha&event=push&branch=main&per_page=100") || return 1
   runs=$(jq -r --arg sha "$sha" '.workflow_runs[] | select(.event == "push" and .head_branch == "main" and .head_sha == $sha) | .id' <<<"$runs") || return 1
   for run in $runs; do
@@ -70,8 +70,9 @@ main_results() {
     jobs=$(jq -r --arg job "$job" '.jobs[] | select(.name == $job and .status == "completed") | "\(.id) \(.conclusion)"' <<<"$jobs") || return 1
     while read -r id conclusion; do
       [[ -n "$id" ]] || continue
-      api "check-runs/$id/annotations?per_page=100" |
-        jq -e --arg m "$job $k" 'any(.[]; .title == "verdict key" and .message == $m)' >/dev/null || continue
+      # A failed read is a miss, never "no annotation": skipping the attempt could drop a failure.
+      notes=$(api "check-runs/$id/annotations?per_page=100") || return 1
+      jq -e --arg m "$job $k" 'any(.[]; .title == "verdict key" and .message == $m)' >/dev/null <<<"$notes" || continue
       echo "$conclusion"
     done <<<"$jobs"
   done
