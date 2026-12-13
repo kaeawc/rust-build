@@ -38,7 +38,8 @@ commit() { git -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=
 commit first
 check() { scripts/ci/lock-rules.sh "$@" 2>&1; }
 
-sums "$(sha256sum "$tmp/archive.tar.gz" | cut -d' ' -f1)"
+hash=$(if command -v sha256sum >/dev/null; then sha256sum "$tmp/archive.tar.gz"; else shasum -a 256 "$tmp/archive.tar.gz"; fi)
+sums "${hash%% *}"
 out=$(FAKE_CURL_FAILS=1 check) || fail "a failed download must not fail the job: $out"
 grep -q '^::warning title=lock-rules' <<<"$out" || fail "a failed download gave no warning: $out"
 

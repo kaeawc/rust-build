@@ -186,7 +186,6 @@ COMPONENTS = {
                 "3. Optional repository variables: `RELEASE_DESKTOP=false` skips the desktop app,\n   `HOMEBREW_TAP=false` skips the tap.",
                 "3. Optional repository variable: `HOMEBREW_TAP=false` skips the tap.",
             ),
-            Edit("apps/rb/tests/e2e.rs", '["apps", "crates", "desktop"]', '["apps", "crates"]'),
             Edit("crates/rb-core/src/lib.rs", "the server, client, CLI and desktop app.", "the server, client and CLI."),
             Edit("crates/rb-server/src/store.rs", "//! tests, demos and the desktop app's embedded server.", "//! tests and demos."),
             Edit("apps/rb/tests/e2e.rs", "this checkout's Cargo.toml (and desktop/Cargo.toml) plus", "this checkout's Cargo.toml plus"),
