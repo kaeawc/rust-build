@@ -153,12 +153,16 @@ def wrap(text, width=100):
     return "\n".join([*lines, line]) + "\n"
 
 
+def check_license(choice):
+    """Exits, before anything is written, if the files `choice` keeps aren't in the tree."""
+    missing = [f for f in LICENSES[choice][1] if not os.path.isfile(f)]
+    if missing:
+        sys.exit(f"init: --license {choice} needs {', '.join(missing)}; take it from the template")
+
+
 def apply_license(choice, dry_run):
     """Switch the project to one of LICENSES. Returns (files edited, paths removed, problems)."""
     spdx, keep, section = LICENSES[choice]
-    missing = [f for f in keep if not os.path.isfile(f)]
-    if missing:
-        sys.exit(f"init: --license {choice} needs {', '.join(missing)}; take it from the template")
     word = "dual licensed" if " OR " in spdx else "licensed"
     edits = {}
     for f in git("ls-files", "-z").split("\0"):
@@ -229,6 +233,8 @@ def main():
     os.chdir(git("rev-parse", "--show-toplevel").strip())
     if not a.dry_run and git("status", "--porcelain").strip():
         sys.exit("init: the working tree has changes; commit or stash them first")
+    if a.license:
+        check_license(a.license)
 
     # The template's tree as it was copied: update.sh finds the template commit with this tree.
     tree = git("rev-parse", "HEAD^{tree}").strip()
