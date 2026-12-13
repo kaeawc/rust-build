@@ -5,7 +5,7 @@ load("@rules_rust//cargo:defs.bzl", "extract_cargo_lints")
 load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
 
 # Never an input, whatever directory a command wrote them to.
-SECRETS = ["**/.env*", "**/certs/**", "**/*.key", "**/*.pem", "**/.tear-failures/**"]
+SECRETS = ["**/.env*", "**/*.env", "**/certs/**", "**/*.key", "**/*.pem", "**/.tear-failures/**"]
 
 def crate_files():
     """`:lints` from Cargo.toml, and `:repo_files`, the crate's files for tests that read the checkout."""
