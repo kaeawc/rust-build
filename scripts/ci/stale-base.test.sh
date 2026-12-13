@@ -171,6 +171,12 @@ class Refresh(unittest.TestCase):
         self.assertEqual(decisions[0].split(":")[0], "comment #1")
         self.assertEqual([w[0] for w in writes], ["POST"])
 
+    def test_refused_comment_is_reported(self):
+        s = red_episode_with_pr()
+        s.a[f"POST {P}/issues/1/comments"] = False
+        decisions, _ = self.run_refresh(s, COMMENT_ONLY="1")
+        self.assertEqual(decisions[0].split(":")[0], "comment failed #1")
+
 
 def red_episode_with_pr():
     s = red_episode()

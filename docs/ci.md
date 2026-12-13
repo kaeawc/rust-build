@@ -141,7 +141,8 @@ You rarely need to work that out yourself:
   the same way, and updates their branches with the App's token, so CI runs again; a push with the
   workflow's own `GITHUB_TOKEN` would start nothing. A PR from a fork, or one that doesn't merge
   cleanly, gets a comment instead; so does every PR when the repository has no App
-  (`GH_APP_ID`, `GH_APP_PRIVATE_KEY`). A PR red for its own reason is left alone, and so is
+  (`GH_APP_ID`, `GH_APP_PRIVATE_KEY`); that comment uses the workflow's `GITHUB_TOKEN`, and the
+  run summary says `comment failed #N` when GitHub refuses it. A PR red for its own reason is left alone, and so is
   every PR on an ordinary green merge: refreshing all of them would multiply CI by their number.
 
 The matching is `scripts/ci/stale-base.py`, tested on saved API answers

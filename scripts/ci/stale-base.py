@@ -192,7 +192,7 @@ def explain(gh, env, out):
 
 
 def refresh(gh, env):
-    """Returns the decisions, one line each: `update #N`, `comment #N`, or `skip #N: <why>`."""
+    """Returns the decisions, one line each: `update #N`, `comment #N`, `comment failed #N`, or `skip #N: <why>`."""
     main = Main(gh, env["WORKFLOW"])
     run_id = env.get("RUN_ID")
     if run_id:
@@ -275,8 +275,8 @@ def act(gh, env, pr, base, fixed_at, why):
         f"Main is green again since `{fixed_at[:9]}`. Merge main into this branch to run CI on the fixed "
         "base; a re-run tests the old base again (docs/ci.md, \"My PR is red: is it me?\")."
     )
-    if not dry:
-        gh.write("POST", f"issues/{n}/comments", {"body": body}, token)
+    if not dry and not gh.write("POST", f"issues/{n}/comments", {"body": body}, token):
+        return f"comment failed #{n}: {why}"
     return f"comment #{n}: {why}"
 
 
