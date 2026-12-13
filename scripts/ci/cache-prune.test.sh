@@ -6,7 +6,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 mkdir "$tmp/bin"
-# Page N prints $FAKE/page.N (missing: empty); $FAKE/fail.N makes that page fail. DELETEs are logged.
+# Page N prints $FAKE/page.N (missing: empty); $FAKE/fail.N makes that page fail. Each DELETE is logged.
 cat >"$tmp/bin/gh" <<'EOF2'
 #!/usr/bin/env bash
 t=$FAKE
