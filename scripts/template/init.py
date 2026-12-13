@@ -330,7 +330,7 @@ def main():
                     print(f"init: re-lock failed: run `{' '.join(cmd)}`", file=sys.stderr)
                     failed = True
         # Renames change line lengths: restore rustfmt's layout. rustfmt directly for desktop/ and
-        # fuzz/ (their own workspaces), as CI's fmt job does, so nothing is fetched.
+        # fuzz/ (their own workspaces), as CI's static job does, so nothing is fetched.
         subprocess.run(["cargo", "fmt", "--all"], check=False)
         extra = [f for f in git("ls-files", "desktop/src", "fuzz/fuzz_targets").split() if f.endswith(".rs")]
         if extra:
