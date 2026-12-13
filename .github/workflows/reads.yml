@@ -45,16 +45,22 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # The dependencies are the entry that CI's `test` job saves: same profile, so the same build. This
+      # workflow saves none of its own.
+      - id: setup
+        continue-on-error: true
+        uses: kaeawc/ci-setup@b4eaa891241a77940739a1e4585c0252018c8d7a # 0.1.0
+        with:
+          sha: ${{ inputs.ref || github.event.client_payload.ref }}
+          deps-prefix: deps-${{ runner.os }}-${{ runner.arch }}-test-
+      # When ci-setup failed: the code and the toolchain alone (docs/ci.md, "Getting a job ready").
+      - if: steps.setup.outcome == 'failure'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           ref: ${{ inputs.ref || github.event.client_payload.ref }}
-      - uses: ./.github/actions/toolchain
-      # CI's `test` build: same profile, so this restores its entry and saves none of its own.
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          shared-key: test
-          save-if: "false"
+      - if: steps.setup.outcome == 'failure'
+        uses: ./.github/actions/toolchain
       - id: tools
         shell: bash
         run: echo "list=$(scripts/ci/tools.sh install-action cargo-nextest)" >> "$GITHUB_OUTPUT"

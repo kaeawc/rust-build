@@ -172,8 +172,8 @@ and restores the dependencies at the same time, where `actions/checkout`, the to
 - **Updating it** is by hand, to the commit that pins the new release's binary. Dependabot would pick the
   release's tag, which still runs the version before it.
 
-The jobs that only main runs, and the other workflows, still use `.github/actions/toolchain` and
-`Swatinem/rust-cache`.
+`Reads` starts the same way, with the `test` job's dependencies. The jobs of `ci.yml` that only main runs,
+and the other workflows, still use `.github/actions/toolchain` and `Swatinem/rust-cache`.
 
 ## Caches
 
@@ -185,8 +185,8 @@ entry that every later run restores.
 restored by ci-setup or `actions/cache/restore` and saved by an explicit `actions/cache/save`:
 
 - **The pinned toolchain**: the `rust-toolchain.toml` channel's directory under `~/.rustup/toolchains`,
-  keyed on that file. ci-setup and `.github/actions/toolchain` look for the same key and path, so every
-  Linux job shares one entry; only `ci.yml`'s `static` job saves it, so jobs don't race for one key. On a hit
+  keyed on that file. ci-setup and `.github/actions/toolchain` look for the same key and path, so the
+  Linux jobs share one entry (`cross` has its own, with two more targets); only `ci.yml`'s `static` job saves it, so jobs don't race for one key. On a hit
   nothing is installed: the key hashes the file that names the components, so a hit has them.
   The entry is saved as soon as the install succeeds, so a job that fails later still saves a
   complete entry, never a half-built one. `release.yml` installs with rustup and restores no

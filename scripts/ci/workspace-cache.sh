@@ -44,7 +44,7 @@ members() {
   # writes them: `rb-core-<hash>` in .fingerprint, `librb_core-<hash>.rlib` in deps.
   local names re
   names=$(cargo metadata --no-deps --format-version 1 --offline \
-    | jq -r '.packages[] | .name, (.name | gsub("-"; "_")), (.targets[].name | gsub("-"; "_"))' | sort -u)
+    | jq -r '.packages[] | .name, (.name | gsub("-"; "_")), (.targets[].name | gsub("-"; "_"))' | sort -u) || exit 1
   re=$(paste -sd'|' - <<<"$names")
   profiles | while read -r p; do
     (cd "$target" && find "$p/.fingerprint" "$p/build" "$p/deps" -mindepth 1 -maxdepth 1 2>/dev/null) \
@@ -91,7 +91,7 @@ case $mode in
     echo "workspace-cache: restored; $(grep -c . <<<"$changed" || true) tracked files differ from the entry's commit"
     ;;
   trim)
-    # What a build of this lockfile can reuse: the dependencies' artifacts. Not the members', which
+    # The dependencies' artifacts stay, those of an older lockfile too. Not the members', which
     # the entry would keep as they were on this commit, and nothing that tests, docs or tools wrote.
     [[ -d "$target" ]] || exit 0
     list=$(members)
