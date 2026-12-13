@@ -80,9 +80,12 @@ def label(run, job):
 
 
 def waiting(run, jobs):
-    """The jobs of this attempt that wait for a runner of ours: none if the pool was off."""
-    asked = {name for job in jobs if job["status"] == "queued" for name in job["labels"]}
-    return [job for job in JOBS if label(run, job) in asked]
+    """The jobs of this attempt that wait for a runner of ours: none if the pool was off. Some may
+    not be in JOBS, when the run is from a commit whose ci.yml had other jobs."""
+    ours = label(run, "")
+    labels = [name for job in jobs if job["status"] == "queued" for name in job["labels"]]
+    asked = {name.removeprefix(ours) for name in labels if name.startswith(ours)}
+    return [job for job in JOBS if job in asked] + sorted(asked.difference(JOBS))
 
 
 class GitHub:
@@ -388,6 +391,10 @@ class Pool:
         jobs = [job for job in waiting(run, listed) if job not in served.jobs]
         if not jobs:
             return
+        if not set(jobs) <= set(JOBS):  # It can't end here.
+            self.release(run["id"])
+            self.move(run["id"], served.attempt, f"no runner for {', '.join(set(jobs) - set(JOBS))}")
+            return
         if served.failures < TRIES:
             served.jobs.update(jobs)
             try:
@@ -515,6 +522,11 @@ class Pool:
             except Exception as error:
                 log(f"run {run_id}: {error}")
 
+    def superseded(self, run):
+        """Has the run's branch moved on, or is it gone? Run again, the run would cancel the newer
+        commit's: they share a concurrency group."""
+        return "head_sha" not in run or self.github.head(run["head_branch"]) != run["head_sha"]
+
     def carried(self, run_id, moving, now):
         run = self.github.run(run_id)
         if run["run_attempt"] != moving.attempt:  # Someone ran it again.
@@ -529,8 +541,7 @@ class Pool:
             return True
         if now < moving.next:
             return False
-        if self.github.head(run["head_branch"]) != run["head_sha"]:
-            # Run again, it would cancel the newer commit's run: they share a concurrency group.
+        if self.superseded(run):
             log(f"run {run_id}: cancelled. {run['head_branch']} has moved on or is gone")
             return True
         if (run_id, moving.attempt) in self.moved or moving.reruns >= RERUNS:
@@ -618,10 +629,19 @@ class Pool:
             sleep(POLL_SECONDS)
         if not off:
             log("NOT off: new runs wait for a VM. Run `scripts/ci/vm.py off`")
-        for run_id in self.moving:
-            log(f"run {run_id} is not moved. Run `gh run cancel --force {run_id}`, then `gh run rerun {run_id}`")
-        for run_id in self.left:
-            log(f"run {run_id} is cancelled. Run `gh run rerun {run_id}`")
+        for run_id in [*self.moving, *self.left]:
+            cancel, rerun, unsure = run_id in self.moving, True, ""
+            try:
+                run = self.github.run(run_id)
+                cancel, rerun = run["status"] != "completed", not self.superseded(run)
+            except Exception:
+                unsure = ", unless its branch has a newer commit"
+            if cancel or rerun:
+                steps = [f"`gh run cancel --force {run_id}`"] * cancel + [f"`gh run rerun {run_id}`{unsure}"] * rerun
+                log(f"run {run_id} is not moved. Run {', then '.join(steps)}")
+            else:  # The newer commit's run is the one that counts.
+                self.moving.pop(run_id, None)
+                self.left.pop(run_id, None)
         for run_id in self.unborn:
             log(f"run {run_id} has no jobs yet. If they wait for a VM, move it as docs/ci.md says")
         if not looked:

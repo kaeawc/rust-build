@@ -197,6 +197,27 @@ class Serve(unittest.TestCase):
         self.pool.step()
         self.assertEqual(self.github.made, [])
 
+    def test_a_run_with_a_job_the_pool_does_not_know_is_moved(self):
+        # A run from before ci.yml's jobs changed. `lint` is known, `fmt` is not.
+        self.github.all, self.github.waits = [a_run(1), a_run(2)], ["fmt", "lint"]
+        self.assertEqual(vm.waiting(a_run(1), self.github.jobs(a_run(1))), ["lint", "fmt"])
+        self.steps(0, 10)
+        self.assertEqual((self.github.made, self.lima.started), ([], {}))
+        self.assertEqual(self.github.reruns, [(1, vm.PAUSED), (2, vm.PAUSED)])
+
+    def test_an_unknown_job_that_comes_later_moves_the_run(self):
+        self.github.all = [a_run()]
+        self.pool.step(0)
+        self.github.waits, self.github.running = ["fmt"], ["lint"]
+        self.steps(2, 10)
+        self.assertEqual((self.pool.busy, self.github.reruns), ({}, [(1, vm.PAUSED)]))
+        self.assertNotIn("vm1", self.lima.alive)
+        self.assertNotIn("vm-1-1-fmt", self.github.made)
+
+    def test_another_attempts_label_is_not_ours(self):
+        jobs = [{"status": "queued", "labels": ["vm-1-2-lint", "vm-11-1-lint", "ubuntu-latest"]}]
+        self.assertEqual(vm.waiting(a_run(1), jobs), [])
+
     def test_a_run_started_again_gets_a_new_vm(self):
         self.github.all = [a_run()]
         self.pool.step()
@@ -558,6 +579,54 @@ class Serve(unittest.TestCase):
 
                 self.assertTrue(self.close(wait))
                 self.assertEqual(self.github.reruns, [(2, None)])
+
+    def test_the_end_of_serve_advises_no_rerun_after_a_newer_commit(self):
+        for cancels, advice in ((True, []), (False, ["run 1 is not moved. Run `gh run cancel --force 1`"])):
+            with self.subTest(cancels=cancels):
+                self.setUp()
+                self.github.all = [a_run()]
+                self.pool.step()
+                self.refuse_reruns(100)
+                if not cancels:
+                    self.github.cancel = lambda run_id, force: None
+                said = []
+
+                def push():  # Between two tries to run it again, so only the advice looks at the branch.
+                    if self.now >= vm.CLOSE_SECONDS:
+                        self.github.heads["topic"] = "d" * 40
+
+                with mock.patch.object(vm, "log", said.append):
+                    self.assertEqual(self.close(push), cancels)
+                self.assertEqual([line for line in said if "gh run" in line], advice)
+
+    def test_a_dropped_run_does_not_count_after_a_newer_commit(self):
+        self.github.all = [a_run()]
+        self.refuse_reruns(100)
+        self.pool.move(1, 1, "a test")
+        self.steps(0, 400)
+        self.assertEqual(self.pool.left, {1: 1})
+        self.github.heads["topic"] = "d" * 40
+        self.assertTrue(self.close())
+
+    def test_the_end_of_serve_says_what_to_run(self):
+        for cancels, answers, advice in (
+            (True, True, "`gh run rerun 1`"),
+            (False, True, "`gh run cancel --force 1`, then `gh run rerun 1`"),
+            (True, False, "`gh run cancel --force 1`, then `gh run rerun 1`, unless its branch has a newer commit"),
+        ):
+            with self.subTest(cancels=cancels, answers=answers):
+                self.setUp()
+                self.github.all = [a_run()]
+                self.pool.step()
+                self.refuse_reruns(100)
+                if not cancels:
+                    self.github.cancel = lambda run_id, force: None
+                if not answers:
+                    self.github.run = mock.Mock(side_effect=RuntimeError("no answer"))
+                said = []
+                with mock.patch.object(vm, "log", said.append):
+                    self.assertFalse(self.close())
+                self.assertIn(f"run 1 is not moved. Run {advice}", said)
 
     def test_the_end_of_serve_turns_the_pool_off_before_it_runs_anything_again(self):
         self.github.all, self.github.lost = [a_run()], [False] * 5
