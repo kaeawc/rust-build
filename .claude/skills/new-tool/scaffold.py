@@ -37,7 +37,8 @@ def values(dest, owner_repo, about):
     """What the {{placeholders}} in files/ stand for, read from the template."""
     manifest = (dest / "Cargo.toml").read_text()
     ci = (dest / ".github/workflows/ci.yml").read_text()
-    pins = dict(re.findall(r"uses: ([\w./-]+)(@[0-9a-f]{40} # v[\d.]+)", ci))
+    # ci-setup's comment has no `v`: the commit that pins a release's binaries comes after the release's tag.
+    pins = dict(re.findall(r"uses: ([\w./-]+)(@[0-9a-f]{40} # v?[\d.]+)", ci))
     tools = dict(re.findall(r"^([\w-]+) +(\d[\w.]*)", (dest / "ci/tools.txt").read_text(), re.M))
     sums = {name: sha for sha, name in re.findall(r"^([0-9a-f]{64}) +(\S+)", (dest / "ci/tools.sha256").read_text(), re.M)}
 

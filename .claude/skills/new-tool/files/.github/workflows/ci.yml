@@ -18,7 +18,7 @@ on:
         options: [all, rust, policy]
         default: all
       ref:
-        description: Branch, tag or full commit SHA
+        description: Full commit SHA
         type: string
       test:
         description: "rust job only: run just the tests matching this nextest filter"
@@ -41,14 +41,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: {{action:actions/checkout}}
+      # The code, the pinned toolchain and the dependencies, at the same time. If only a cache fails, it
+      # warns and the job goes on. The last steps save what it didn't find.
+      - uses: {{action:kaeawc/ci-setup}}
+        id: setup
         with:
-          persist-credentials: false
-          ref: ${{ inputs.ref }}
-      - run: rustup show active-toolchain || rustup toolchain install
-      - uses: {{action:Swatinem/rust-cache}}
-        with:
-          save-if: ${{ github.event_name == 'push' }}
+          sha: ${{ inputs.ref }}
       - uses: {{action:taiki-e/install-action}}
         with:
           tool: {{tool:cargo-nextest}}
@@ -60,6 +58,20 @@ jobs:
       - run: cargo nextest run --locked --cargo-profile ci --profile ci -E "${TEST:-all()}"
         env:
           TEST: ${{ inputs.test }}
+      # Main saves for everyone, after the tests passed.
+      - if: github.event_name == 'push' && steps.setup.outputs.toolchain != 'hit'
+        uses: {{action:actions/cache/save}}
+        with:
+          path: ${{ steps.setup.outputs.toolchain-path }}
+          key: ${{ steps.setup.outputs.toolchain-key }}
+      # What tests left behind: ci-setup refuses an entry with a symlink that leads out of `target`.
+      - if: github.event_name == 'push' && steps.setup.outputs.deps != 'hit'
+        run: rm -rf target/tmp
+      - if: github.event_name == 'push' && steps.setup.outputs.deps != 'hit'
+        uses: {{action:actions/cache/save}}
+        with:
+          path: ${{ steps.setup.outputs.deps-path }}
+          key: ${{ steps.setup.outputs.deps-key }}
 
   # No compiling: dependencies, unused dependencies, workflows, shell, spelling.
   policy:

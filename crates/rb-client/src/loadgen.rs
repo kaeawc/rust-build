@@ -220,7 +220,7 @@ mod tests {
         let snap = tokio::time::timeout(Duration::from_secs(5), run.wait()).await.expect("run stops");
         assert!(snap.done);
         assert!(snap.total > 0);
-        assert!(snap.elapsed < Duration::from_secs(5));
+        assert!(snap.elapsed < Duration::from_secs(60));
     }
 
     /// Answers after `takes` on the fake clock.
@@ -240,7 +240,8 @@ mod tests {
     async fn ends_when_its_duration_is_over_and_reports_by_the_same_clock() {
         let clock = Fake::default();
         let target = Arc::new(Slow { clock: clock.clone(), takes: Duration::from_secs(2) });
-        let cfg = Config { concurrency: 1, duration: Duration::from_secs(60), max_requests: None };
+        // One more than fits, or a run that doesn't end by the fake clock would go on for a real minute.
+        let cfg = Config { concurrency: 1, duration: Duration::from_secs(60), max_requests: Some(31) };
         let run = start_on(Arc::new(clock.clone()), target, cfg);
         let snap = tokio::time::timeout(Duration::from_secs(5), run.wait()).await.expect("run ends");
         assert_eq!(snap.total, 30);

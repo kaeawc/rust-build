@@ -1,7 +1,7 @@
 name: Save what ci-setup missed
 description: >-
-  Saves the toolchain and the dependencies that kaeawc/ci-setup had no cache entry for, under the key
-  and paths it looked for. Call it from main's pushes only, after the build passed, as a job's last use
+  Saves the toolchain and the dependencies that kaeawc/ci-setup had no cache entry for, or refused, under
+  the key and paths it names. It names no key when it couldn't make one. Call it from main's pushes only, after the build passed, as a job's last use
   of target/: it deletes what doesn't belong in the entry (docs/ci.md, "Caches").
 inputs:
   toolchain:
@@ -19,15 +19,15 @@ inputs:
 runs:
   using: composite
   steps:
-    - if: inputs.toolchain == 'miss'
+    - if: inputs.toolchain-key != '' && inputs.toolchain != 'hit'
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ inputs.toolchain-path }}
         key: ${{ inputs.toolchain-key }}
-    - if: inputs.deps == 'miss' || inputs.deps == 'partial'
+    - if: inputs.deps-key != '' && inputs.deps != 'hit'
       shell: bash
       run: scripts/ci/workspace-cache.sh trim
-    - if: inputs.deps == 'miss' || inputs.deps == 'partial'
+    - if: inputs.deps-key != '' && inputs.deps != 'hit'
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ inputs.deps-path }}

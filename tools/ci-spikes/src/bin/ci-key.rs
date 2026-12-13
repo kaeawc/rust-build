@@ -9,11 +9,11 @@ use ci_spikes::key::{Entry, Spec, hex, key, parse_ls_tree};
 use ring::digest::{SHA256, digest};
 use std::time::Instant;
 
+#[expect(clippy::disallowed_methods, reason = "how long each part took is half of the output, and git lists the files once")]
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let opt = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned();
     let commit = opt("--commit").unwrap_or_else(|| "HEAD".into());
-    #[expect(clippy::disallowed_methods, reason = "how long each part took is half of the output")]
     let t0 = Instant::now();
     let listing = match opt("--ls-tree") {
         Some(f) => std::fs::read_to_string(f).expect("read listing"),

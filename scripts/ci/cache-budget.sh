@@ -10,8 +10,9 @@
 #   scripts/ci/cache-budget.sh --stale            print the ids of superseded entries
 #
 # Entries are grouped by key without its last segment (rust-cache keys end in an environment hash,
-# kept, and a lockfile hash, dropped; fuzz corpus keys end in a run id), per ref. A group with more than one entry holds stale
-# copies: the newest stays, the rest are superseded. Report goes to stdout and, in Actions, to the
+# kept, and a lockfile hash, dropped; fuzz corpus keys end in a run id), per ref. ci-setup's `deps-` keys end
+# in two, the lockfile's and the manifests', and `-again` marks the entry that replaces a refused one.
+# A group with more than one entry holds stale copies: the newest stays, the rest are superseded. Report goes to stdout and, in Actions, to the
 # step summary; a superseded entry is a warning, an over-budget total an error.
 set -euo pipefail
 
@@ -26,7 +27,10 @@ esac
 # id key size ref accessed -> group ref accessed id size, newest first within a group.
 rows=$(awk -F'\t' 'NF >= 5 {
   g = $2
+  sub(/-again$/, "", g)
   if (match(g, /-[0-9a-f]+$/) && RLENGTH > 8) g = substr(g, 1, RSTART - 1)
+  # A git id is the lockfile. What is in front of it is the hash of the toolchain, and stays.
+  if (g ~ /^deps-/ && match(g, /-[0-9a-f]+$/) && RLENGTH == 41) g = substr(g, 1, RSTART - 1)
   print g "\t" $4 "\t" $5 "\t" $1 "\t" $3
 }' | sort -t$'\t' -k1,1 -k2,2 -k3,3r)
 
