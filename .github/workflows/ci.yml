@@ -465,11 +465,20 @@ jobs:
       # Under scripts/leak-check.sh: the run fails if it leaves an `rb-test-*` directory
       # (rb_testkit::Scratch removes each on drop, panics included) or a process in its session
       # (one a test orphaned, which nextest's leak-timeout can't see once it lets go of the output).
+      # The e2e release-script tests, the slowest, run on a pull request only when something they
+      # read changed (`release` in scripts/ci/changes.sh); main runs them all. A new one takes a
+      # name this filter matches (apps/rb/tests/e2e.rs says which).
       - if: steps.changes.outputs.rust == 'true'
-        run: scripts/leak-check.sh scripts/ci/recover.sh cargo nextest run --locked --cargo-profile ci --profile ci
+        run: |
+          filter=()
+          if [[ "$RELEASE" == false ]]; then
+            filter=(-E 'not (binary(e2e) & test(/^(changelog_|first_publish_|publish_|release_|set_version_)/))')
+          fi
+          scripts/leak-check.sh scripts/ci/recover.sh cargo nextest run --locked --cargo-profile ci --profile ci "${filter[@]}"
         env:
           PBT_SEED: "20261212"
           PBT_FAILURE_DIR: none
+          RELEASE: ${{ steps.changes.outputs.release }}
       # Saved from main's pushes only, after the build passed (docs/ci.md "Caches").
       - if: steps.changes.outputs.rust == 'true' && runner.environment == 'github-hosted' && github.event_name == 'push'
         run: scripts/ci/workspace-cache.sh pack "$HOME/.cache/rb-workspace"

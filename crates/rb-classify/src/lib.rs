@@ -15,16 +15,19 @@ pub mod reads;
 pub mod rules;
 pub mod trace;
 
-use rules::{Formal, formal, not_rust};
+use rules::{Formal, formal, not_rust, release_tests};
 use std::path::Path;
 
-/// Every `(job, path)`: `path` is an input of `job`. Jobs are `rust`, `tla`, `loom` and
-/// `kani:<crate>`; a path may be an input of several.
+/// Every `(job, path)`: `path` is an input of `job`. Jobs are `rust`, `tla`, `loom`,
+/// `kani:<crate>` and `release` (the e2e release-script tests); a path may be an input of several.
 pub fn inputs(root: &Path, tracked: &[String]) -> Vec<(String, String)> {
     let mut out = Vec::new();
     for path in tracked {
         if !not_rust(path) {
             out.push(("rust".to_owned(), path.clone()));
+        }
+        if release_tests(path) {
+            out.push(("release".to_owned(), path.clone()));
         }
         let mut jobs: Vec<Formal> = formal(root, path);
         jobs.sort();
@@ -155,6 +158,7 @@ mod tests {
         let want = [
             ("loom", "Cargo.lock"),
             ("loom", "crates/rb-core/src/quota.rs"),
+            ("release", "Cargo.lock"),
             ("rust", "Cargo.lock"),
             ("rust", "crates/rb-core/src/quota.rs"),
             ("tla", "docs/verification/JobLease.cfg"),
@@ -164,7 +168,7 @@ mod tests {
     }
 
     /// The Rust rules decide every tracked path (and a few that aren't there) as `changes.sh`
-    /// does: one bash process runs its `not_rust` and `formal` functions over the list.
+    /// does: one bash process runs its `not_rust`, `release_tests` and `formal` functions over the list.
     #[cfg(unix)]
     #[test]
     fn rules_agree_with_changes_sh_on_every_tracked_path() {
@@ -183,8 +187,9 @@ mod tests {
             text[start..end + 3].to_owned()
         };
         let program = format!(
-            "{}{}{}\nwhile IFS= read -r p; do\n  if not_rust \"$p\"; then r=skip; else r=rust; fi\n  printf '%s\\t%s\\t%s\\n' \"$p\" \"$r\" \"$(formal \"$p\" | paste -sd' ' -)\"\ndone\n",
+            "{}{}{}{}\nwhile IFS= read -r p; do\n  if not_rust \"$p\"; then r=skip; else r=rust; fi\n  if release_tests \"$p\"; then r=\"$r+release\"; fi\n  printf '%s\\t%s\\t%s\\n' \"$p\" \"$r\" \"$(formal \"$p\" | paste -sd' ' -)\"\ndone\n",
             body("not_rust"),
+            body("release_tests"),
             body("kani_crates"),
             body("formal"),
         );
@@ -207,7 +212,7 @@ mod tests {
         for line in String::from_utf8_lossy(&out.stdout).lines() {
             let mut f = line.split('\t');
             let (p, sh_rust, sh_formal) = (f.next().unwrap_or(""), f.next().unwrap_or(""), f.next().unwrap_or(""));
-            let rs_rust = if not_rust(p) { "skip" } else { "rust" };
+            let rs_rust = format!("{}{}", if not_rust(p) { "skip" } else { "rust" }, if release_tests(p) { "+release" } else { "" });
             let rs_formal = formal(&root, p)
                 .into_iter()
                 .map(|f| match f {
@@ -217,7 +222,7 @@ mod tests {
                 })
                 .collect::<Vec<_>>()
                 .join(" ");
-            if (sh_rust, sh_formal) != (rs_rust, rs_formal.as_str()) {
+            if (sh_rust, sh_formal) != (rs_rust.as_str(), rs_formal.as_str()) {
                 diffs.push(format!("{p}: changes.sh {sh_rust} [{sh_formal}], rb-classify {rs_rust} [{rs_formal}]"));
             }
         }

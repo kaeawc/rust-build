@@ -62,6 +62,20 @@ check kani=rb-tunnel scripts/verify.sh # strip:tunnel
 check loom=false crates/rb-boundary-example/Cargo.toml # strip:boundary-example
 check loom=true crates/rb-core/Cargo.toml
 check kani=
+check release=false apps/rb/src/main.rs crates/rb-core/src/lib.rs
+check release=false docs/ci.md README.md
+check release=true scripts/release/publish.sh
+check release=true apps/rb/src/main.rs scripts/release/set-version.sh
+check release=true .github/workflows/release.yml
+check release=true changelog.d/x.fixed.md
+check release=true CHANGELOG.md
+check release=true Cargo.toml
+check release=true crates/rb-core/Cargo.toml
+check release=true Cargo.lock
+check release=true apps/rb/tests/e2e.rs
+check release=true crates/rb-testkit/src/lib.rs
+check release=true .github/workflows/ci.yml
+check release=false
 
 # What each event runs, in a throwaway repository whose only Kani crate is `proved`.
 repo=$(mktemp -d)
@@ -73,7 +87,7 @@ echo 'fn main() {}' >"$repo/apps/none/src/main.rs"
 commit() { git -C "$repo" add -A && git -C "$repo" -c user.name=t -c user.email=t@example.com -c commit.gpgsign=false commit -qm "$1"; }
 event() {
   local want=$2 got
-  got=$(GITHUB_OUTPUT='' EVENT=$1 "$repo/scripts/ci/changes.sh" | grep -E '^(rust|kani)=' | paste -sd' ' -)
+  got=$(GITHUB_OUTPUT='' EVENT=$1 "$repo/scripts/ci/changes.sh" | grep -E '^(rust|kani|release)=' | paste -sd' ' -)
   if [[ "$got" != "$want" ]]; then
     echo "FAIL: $1 ($3) -> $got, want $want" >&2
     fail=1
@@ -81,27 +95,27 @@ event() {
 }
 git -C "$repo" init -q
 commit first
-event push "rust=true kani=proved" "a repository's first commit"
+event push "rust=true kani=proved release=true" "a repository's first commit"
 echo '// edit' >>"$repo/crates/proved/src/lib.rs"
 commit proved
-event push "rust=true kani=proved" "the last commit touched a Kani crate"
-event pull_request "rust=true kani=" "a PR never runs Kani"
-event merge_group "rust=true kani=" "nor does the merge queue"
+event push "rust=true kani=proved release=true" "the last commit touched a Kani crate"
+event pull_request "rust=true kani= release=false" "a PR never runs Kani"
+event merge_group "rust=true kani= release=true" "nor does the merge queue"
 echo '// edit' >>"$repo/apps/none/src/main.rs"
 commit other
-event push "rust=true kani=" "the last commit touched no Kani crate"
-event repository_dispatch "rust=true kani=proved" "a dispatch runs every harness"
-event workflow_dispatch "rust=true kani=proved" "a dispatch runs every harness"
+event push "rust=true kani= release=true" "the last commit touched no Kani crate"
+event repository_dispatch "rust=true kani=proved release=true" "a dispatch runs every harness"
+event workflow_dispatch "rust=true kani=proved release=true" "a dispatch runs every harness"
 # A rename counts at its old path too: git would otherwise report only where the file went.
 mkdir -p "$repo/docs"
 echo '#[cfg(kani)] mod more {}' >"$repo/crates/proved/src/more.rs"
 commit "a second file with harnesses"
 git -C "$repo" mv crates/proved/src/lib.rs docs/moved.md
 commit "code moved to docs"
-event pull_request "rust=true kani=" "code moved to docs/"
-event push "rust=true kani=proved" "code moved out of a Kani crate"
+event pull_request "rust=true kani= release=false" "code moved to docs/"
+event push "rust=true kani=proved release=true" "code moved out of a Kani crate"
 git -C "$repo" mv docs/moved.md docs/again.md
 commit "docs moved"
-event pull_request "rust=false kani=" "a document moved within docs/"
+event pull_request "rust=false kani= release=false" "a document moved within docs/"
 [[ $fail == 0 ]] && echo "changes.sh: ok"
 exit $fail

@@ -1506,6 +1506,9 @@ fn readme_cannot_link_a_missing_section() {
 
 // scripts/release/publish.sh and set-version.sh (crates.io publishing, README "Releases →
 // crates.io"), run against a throwaway workspace and a local sparse index: no network.
+// CI's `test` job skips the tests named `changelog_`, `first_publish_`, `publish_`, `release_` and
+// `set_version_` on a pull request that changes none of their inputs (`release_tests` in
+// scripts/ci/changes.sh): a release-script test takes one of those names, and no other test does.
 /// A fresh directory for one test, removed when it drops, on a failed assertion too (rb-testkit).
 #[cfg(unix)]
 fn scratch(name: &str) -> rb_testkit::Scratch {
