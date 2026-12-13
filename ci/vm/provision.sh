@@ -12,7 +12,7 @@ export DEBIAN_FRONTEND=noninteractive
 apt-get update -q
 # What GitHub's image has and the fast checks use. Java is for TLC; gh and jq are for result.sh.
 apt-get install -y -q --no-install-recommends build-essential pkg-config git curl ca-certificates \
-  xz-utils unzip zstd jq gh nftables python3-pip openjdk-21-jre-headless
+  xz-utils unzip zstd jq gh nftables openjdk-21-jre-headless
 # Nothing may wake up and compete with a job, or change the image under it.
 systemctl disable --now unattended-upgrades apt-daily.timer apt-daily-upgrade.timer man-db.timer 2>/dev/null || true
 apt-get purge -y -q snapd >/dev/null
