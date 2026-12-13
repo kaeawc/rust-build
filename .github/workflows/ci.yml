@@ -133,6 +133,17 @@ jobs:
         with:
           shared-key: lint
           save-if: ${{ github.event_name == 'push' }}
+      # The workspace crates, which rust-cache leaves out: main's last entry, its sources dated so
+      # cargo rebuilds only what this commit changed (scripts/ci/workspace-cache.sh, docs/ci.md).
+      - id: workspace
+        if: steps.changes.outputs.rust == 'true' && runner.environment == 'github-hosted'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/rb-workspace
+          key: workspace-lint-${{ runner.os }}-${{ runner.arch }}-${{ github.sha }}
+          restore-keys: workspace-lint-${{ runner.os }}-${{ runner.arch }}-
+      - if: steps.changes.outputs.rust == 'true' && runner.environment == 'github-hosted'
+        run: scripts/ci/workspace-cache.sh unpack "$HOME/.cache/rb-workspace"
       - if: steps.changes.outputs.rust == 'true'
         run: cargo clippy --locked --all-targets --profile ci -- -D warnings
       # Optional features (OpenTelemetry, database backends) compile and lint too.
@@ -149,6 +160,14 @@ jobs:
         run: cargo doc --locked --workspace --no-deps --all-features --profile ci
         env:
           RUSTDOCFLAGS: -D warnings
+      # Saved from main's pushes only, after the build passed (docs/ci.md "Caches").
+      - if: steps.changes.outputs.rust == 'true' && runner.environment == 'github-hosted' && github.event_name == 'push'
+        run: scripts/ci/workspace-cache.sh pack "$HOME/.cache/rb-workspace"
+      - if: steps.changes.outputs.rust == 'true' && runner.environment == 'github-hosted' && github.event_name == 'push'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/rb-workspace
+          key: ${{ steps.workspace.outputs.cache-primary-key }}
       # Not on PRs. A push runs the Kani harnesses of the crates it changed, a dispatch runs every one
       # (docs/verification.md), and so does the nightly run (properties.yml). Kani brings its own pinned nightly toolchain and bundle.
       - name: Kani (${{ steps.changes.outputs.kani }})
@@ -300,6 +319,17 @@ jobs:
         with:
           shared-key: test
           save-if: ${{ github.event_name == 'push' }}
+      # The workspace crates, which rust-cache leaves out: main's last entry, its sources dated so
+      # cargo rebuilds only what this commit changed (scripts/ci/workspace-cache.sh, docs/ci.md).
+      - id: workspace
+        if: steps.changes.outputs.rust == 'true' && runner.environment == 'github-hosted'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/rb-workspace
+          key: workspace-test-${{ runner.os }}-${{ runner.arch }}-${{ github.sha }}
+          restore-keys: workspace-test-${{ runner.os }}-${{ runner.arch }}-
+      - if: steps.changes.outputs.rust == 'true' && runner.environment == 'github-hosted'
+        run: scripts/ci/workspace-cache.sh unpack "$HOME/.cache/rb-workspace"
       - id: tools
         if: steps.changes.outputs.rust == 'true' && runner.environment == 'github-hosted'
         shell: bash
@@ -324,6 +354,14 @@ jobs:
       - name: loom
         if: steps.changes.outputs.rust == 'true' && steps.changes.outputs.loom == 'true'
         run: scripts/verify.sh --require loom
+      # Saved from main's pushes only, after the build passed (docs/ci.md "Caches").
+      - if: steps.changes.outputs.rust == 'true' && runner.environment == 'github-hosted' && github.event_name == 'push'
+        run: scripts/ci/workspace-cache.sh pack "$HOME/.cache/rb-workspace"
+      - if: steps.changes.outputs.rust == 'true' && runner.environment == 'github-hosted' && github.event_name == 'push'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/rb-workspace
+          key: ${{ steps.workspace.outputs.cache-primary-key }}
       # A test that passed only on retry: a warning on the PR and a line in the summary.
       - if: always() && steps.changes.outputs.rust == 'true'
         run: scripts/ci/flaky.sh

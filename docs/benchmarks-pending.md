@@ -42,3 +42,6 @@ a row, delete its bullet.
   crate, and with nothing changed, next to the Cargo `test` and `lint` jobs.
 - **A whole pull request run in the VM pool.** C21 has the jobs' commands only. Push to green on the
   pool, beside C22, needs a run with real runners.
+- **The workspace-crate cache on GitHub's runners.** L15 measures it locally. The `test` and
+  `lint` jobs' compile with and without it on PRs, and its entry's restore time and size, need a
+  few main pushes that save an entry first.
