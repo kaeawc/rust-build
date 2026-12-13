@@ -105,8 +105,8 @@ The `Strip` workflow strips throwaway copies of the template to fewer components
 the strip and its leftover check run, unless the PR changes the strip tool. Not part of the `ci`
 check either.
 
-`cross` lints the macOS and Windows code. Those two targets' standard libraries download while
-the cache restores (`scripts/cross-clippy.sh --prefetch`).
+`cross` lints the macOS and Windows code. Its toolchain has a cache entry of its own that holds those
+two targets' standard libraries, so nothing downloads them again.
 
 `integration` is one job, not one per Postgres major. The tests take about a second on each major
 and the setup and build before them about 30 s, so one job builds once and runs the tests on every major in turn, also
@@ -120,30 +120,58 @@ side, major 17 on port 5417. `services.sh wait` then blocks until all are health
 on a failed pull or a container that stops or turns unhealthy, and after 120 s otherwise. Postgres's
 health check asks over TCP, which the image's first-start setup server doesn't listen on.
 
+## Getting a job ready
+
+A pull request's `static`, `lint`, `cross` and `test` start with one step, the
+[ci-setup](https://github.com/kaeawc/ci-setup) action. It fetches the code, restores the pinned toolchain
+and restores the dependencies at the same time, where `actions/checkout`, the toolchain's cache and
+`Swatinem/rust-cache` took turns ([C31](benchmarks.md#ci-wall-time)).
+
+- **A docs-only pull request restores the caches too.** Whether anything Rust changed is known only once
+  the code is there, and by then they are nearly done.
+- **When ci-setup fails** (the cache service is down, or an entry is damaged), the job goes on as it did
+  before: `actions/checkout`, then `.github/actions/toolchain`. It builds the dependencies itself.
+  A dispatch at a branch or tag takes this way too, because ci-setup wants a full commit SHA.
+- **A VM of the pool** has its toolchain and build already, and only checks out the code.
+- **Updating it** is by hand, to the commit that pins the new release's binary. Dependabot would pick the
+  release's tag, which still runs the version before it.
+
+The jobs that only main runs, and the other workflows, still use `.github/actions/toolchain` and
+`Swatinem/rust-cache`.
+
 ## Caches
 
-`Swatinem/rust-cache` saves only from main's own runs (pushes, or the schedule for scheduled
-workflows; never PRs, dispatches or the merge queue) and never on failure (no
-`cache-on-failure`): a cancelled or failed run would otherwise save a half-built entry that every
-later run restores. Each job has its own `shared-key`.
+Only main's own runs save (pushes, or the schedule for scheduled workflows; never PRs, dispatches or
+the merge queue), and never on failure: a cancelled or failed run would otherwise save a half-built
+entry that every later run restores.
 
-The entries below follow the same rule, each restored with `actions/cache/restore` and saved by an
-explicit `actions/cache/save` that runs only on a main push:
+`Swatinem/rust-cache` does it in the jobs that use it, each with its own `shared-key`. The entries below are
+restored by ci-setup or `actions/cache/restore` and saved by an explicit `actions/cache/save`:
 
-- **The pinned toolchain** (`.github/actions/toolchain`): the `rust-toolchain.toml` channel's
-  directory under `~/.rustup/toolchains`, keyed on that file. Linux jobs on the root toolchain use
-  it (`grep -rl actions/toolchain .github/workflows` lists them); only `ci.yml`'s `static` job saves,
-  so jobs don't race for one key. On a hit `rustup show active-toolchain` finds the toolchain and
+- **The pinned toolchain**: the `rust-toolchain.toml` channel's directory under `~/.rustup/toolchains`,
+  keyed on that file. ci-setup and `.github/actions/toolchain` look for the same key and path, so every
+  Linux job shares one entry; only `ci.yml`'s `static` job saves it, so jobs don't race for one key. On a hit
   nothing is installed: the key hashes the file that names the components, so a hit has them.
   The entry is saved as soon as the install succeeds, so a job that fails later still saves a
   complete entry, never a half-built one. `release.yml` installs with rustup and restores no
   cache, so a release never builds from a cache entry; a workflow on another toolchain file (a
   nightly) keeps plain rustup.
-- **The workspace crates** (`lint` and `test`): rust-cache leaves them out, so each job rebuilt
-  all of them (benchmarks C6). `scripts/ci/workspace-cache.sh pack` takes the members' files
+- **The dependencies of `lint`, `cross` and `test`**: one entry per job, keyed on `rust-toolchain.toml` and
+  `Cargo.lock`. A new lockfile starts from the last one's entry. `.github/actions/save-setup` saves it, and first
+  runs `scripts/ci/workspace-cache.sh trim`, which leaves only the dependencies' artifacts in `target/`.
+  **A change to a profile, a feature or `.cargo/` that leaves `Cargo.lock` alone** doesn't change the key: every run
+  then rebuilds the dependencies it affects, until the next new lockfile
+  ([ci-setup#6](https://github.com/kaeawc/ci-setup/issues/6)). After merging one, delete the entries, and main's
+  next run saves new ones:
+
+  ```bash
+  gh cache list --key deps- --json id --jq '.[].id' | xargs -n1 gh cache delete
+  ```
+- **The workspace crates** (`lint` and `test`): the dependencies' entry leaves them out, so each job
+  rebuilt all of them (benchmarks C6). `scripts/ci/workspace-cache.sh pack` takes the members' files
   from every profile directory under `target/` (pax tar, which keeps sub-second mtimes), with the
   checkout's `git ls-files -s`; the entry is keyed on the job and commit and restored by prefix,
-  so a PR gets main's latest. `unpack` extracts it after rust-cache's restore and dates every
+  so a PR gets main's latest. `unpack` extracts it after the dependencies and dates every
   tracked file whose blob matches the entry's commit to 2000-01-01. Files that differ, edits on
   top of the checkout included, keep the checkout's time, newer than any artifact, so cargo
   rebuilds exactly what they feed. Dating everything old would let a PR's changed file look

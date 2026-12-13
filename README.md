@@ -290,7 +290,8 @@ CI (`.github/workflows/ci.yml`): `static` (formatting, dependency policy, script
 floor `COVERAGE_FLOOR` in the `Makefile`, which only ever rises; `lcov.info` artifact) ·
 `integration` (one build, tested on Postgres 15–18 and Valkey 8, TLS to Postgres) · `build` (release `rb` artifact),
 each with its own
-[rust-cache](https://github.com/Swatinem/rust-cache) key saved only from `main`, `--locked`,
+cache entry saved only from `main` ([ci-setup](https://github.com/kaeawc/ci-setup) in the jobs a PR runs,
+[rust-cache](https://github.com/Swatinem/rust-cache) in the others), `--locked`,
 `CARGO_INCREMENTAL=0`, debuginfo-free `ci` profile, prebuilt tools via `taiki-e/install-action`.
 `features`, `integration`, `coverage` and `build` don't run on PRs. A PR's superseded runs are
 cancelled and docs- or web-only PRs skip the Rust steps; main's runs are
@@ -442,7 +443,7 @@ release, a warning on the release PR's dry run.
 - `main` can't be deleted, force-pushed, or given merge commits. Pull requests need the
   `ci` check green and squash-merge; repository admins may push directly. Tags are
   immutable.
-- Actions: only GitHub-owned actions plus `Swatinem/rust-cache` and `taiki-e/install-action`,
+- Actions: only GitHub-owned actions plus `Swatinem/rust-cache`, `taiki-e/install-action` and `kaeawc/ci-setup`,
   all pinned to commit SHAs (Dependabot updates the pins); the workflow token is read-only;
   checkout doesn't persist credentials; outside contributors' workflow runs need approval.
 - Secret scanning with push protection, Dependabot alerts and security updates, private
