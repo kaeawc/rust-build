@@ -150,7 +150,8 @@ preflight)
     ;;
 prune)
     [[ -d $target ]] || { echo "low-disk: nothing to prune (no $target)"; exit 0; }
-    host=$(rustc -vV | sed -n 's/^host: //p')
+    # From /, so any Rust answers: here, rustup would first download the toolchain the repository pins.
+    host=$({ cd / && rustc -vV; } | sed -n 's/^host: //p')
     gone=()
     shopt -s nullglob
     # Incremental state of every profile, for the host and for each triple.
