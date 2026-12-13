@@ -183,6 +183,30 @@ grep -q "^signed $sha fmt,test pass\$" <<<"$out" || fail "stored attestation: $o
 out="$(RB_ATTEST_KEY="$attest_repo/missing" attest_head normal "" 2>&1)" && fail "attest_head without a key passed"
 grep -q 'needs a signing key' <<<"$out" || fail "no missing-key message: $out"
 
+# The changed files, from git: a rename at its old path too (code moved to docs/ still runs the
+# tests), and a non-ASCII name as it is.
+out="$(
+  set -e
+  export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid \
+    GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid
+  cd "$attest_repo"
+  mkdir docs sql
+  seq 40 >sql/committed.sql
+  seq 50 90 >sql/staged.sql
+  git add sql
+  git commit -q -m two
+  base="$(git rev-parse HEAD)"
+  git mv sql/committed.sql docs/committed.sql
+  git commit -q -m three
+  git mv sql/staged.sql docs/staged.sql
+  echo x >docs/é.md
+  unset PREPUSH_CHANGED
+  PREPUSH_BASE="$base" changed_files
+)" || fail "changed_files failed: $out"
+for p in sql/committed.sql docs/committed.sql sql/staged.sql docs/staged.sql docs/é.md; do
+  grep -qxF "$p" <<<"$out" || fail "changed_files misses $p: $out"
+done
+
 if ((failures > 0)); then
   echo "prepush.test: $failures failure(s)" >&2
   exit 1

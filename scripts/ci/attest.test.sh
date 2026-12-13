@@ -43,6 +43,28 @@ cd "$tmp/repo"
 BASE_SHA="$(git rev-parse HEAD~1)" HEAD_SHA="$(git rev-parse HEAD)"
 export BASE_SHA HEAD_SHA
 
+# Through git: a file moved away from a listed path, and a non-ASCII name under one.
+moved() {
+  local from="$1" to="$2" out
+  (
+    export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid \
+      GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid
+    git checkout -q --detach "$HEAD_SHA" && mkdir -p "$(dirname "$from")" "$(dirname "$to")"
+    seq 40 >"$from" && git add -A && git commit -q -m before && git mv "$from" "$to" && git commit -q -m after
+  ) || fail "scratch commits for $from"
+  out="$(BASE_SHA="$(git rev-parse HEAD~1)" HEAD_SHA="$(git rev-parse HEAD)" fetch 2>&1)"
+  [[ "$out" == *"Not eligible: it changes $from ("* && "$out" == *verify=false* ]] || fail "$from moved to $to: $out"
+  git checkout -q --detach "$HEAD_SHA"
+}
+gh() { return 1; }
+(
+  unset GITHUB_STEP_SUMMARY
+  moved .cargo/config.toml tools/cfg/config.toml
+  moved deny.toml docs/deny.toml
+  moved .github/workflows/é.yml docs/e.yml
+  ((failures == 0))
+) || fail "a moved file kept the PR eligible"
+
 # No refs/attest/<sha>: not attested, nothing to verify, exit 0.
 gh() { return 1; }
 out="$(fetch 2>/dev/null)" || fail "fetch without an attestation failed"

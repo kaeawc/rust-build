@@ -97,9 +97,10 @@ changed_files() {
     return 0
   fi
   {
-    git diff --name-only "$mb" HEAD
-    git diff --name-only HEAD
-    git ls-files --others --exclude-standard
+    # As changes.sh lists them: a rename at its old path too, and names unquoted.
+    git -c core.quotePath=false diff --name-only --no-renames "$mb" HEAD
+    git -c core.quotePath=false diff --name-only --no-renames HEAD
+    git -c core.quotePath=false ls-files --others --exclude-standard
   } | sort -u
 }
 
