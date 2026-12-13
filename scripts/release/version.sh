@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # version.sh: what this release.yml run does, as key=value lines for $GITHUB_OUTPUT. Run from
 # the checkout (tags fetched). Env: EVENT, REF_TYPE, REF_NAME (github.*), BEFORE (push only: the
-# commit main was at before the push), HEAD_REF and BASE (pull_request only: the PR's branch and
-# the base commit it is diffed against).
+# commit main was at before the push), HEAD_REF (pull_request only: the PR's branch; the checkout
+# is its merge commit).
 #   mode=release  a vX.Y.Z tag push matching the workspace version, or a push to main that
 #                 changed workspace.package.version to one with no tag yet (a merged release PR)
 #   mode=skip     a push to main that left the version alone, or whose version is already tagged
@@ -50,8 +50,10 @@ elif [[ "$event" == push ]]; then
   fi
 elif [[ "$event" == pull_request ]]; then
   # The release PR runs the whole build before it is merged; other Cargo.toml PRs end here.
+  # HEAD^1 is the main GitHub merged the PR into. The event's base.sha can be older, and then other
+  # people's changes count as the PR's. --no-renames lists a moved file at its old path too.
   changed="?"
-  if [[ -n "${BASE:-}" ]] && files=$(git diff --name-only "$BASE" HEAD 2>/dev/null); then changed=$files; fi
+  if files=$(git -c core.quotePath=false diff --name-only --no-renames HEAD^1 HEAD 2>/dev/null); then changed=$files; fi
   if [[ "${HEAD_REF:-}" == release/* ]]; then
     mode=dry-run why="release PR (a release/ branch)"
   elif [[ "$changed" == "?" ]]; then

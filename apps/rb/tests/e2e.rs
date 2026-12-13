@@ -2255,32 +2255,80 @@ fn version_on_dispatch_is_a_dev_dry_run() {
     // strip:desktop end
 }
 
+/// version.sh on a pull request from `head_ref`, run in `dir` with the PR's merge commit checked out.
+#[cfg(unix)]
+fn version_on_pr(dir: &std::path::Path, head_ref: &str) -> (Option<i32>, String, String) {
+    release_script(dir, "version.sh", &[], &[("EVENT", "pull_request"), ("HEAD_REF", head_ref)])
+}
+
+/// Checks out what GitHub does for a pull request: `branch` merged into the current `main`.
+#[cfg(unix)]
+fn checkout_pr_merge(dir: &std::path::Path, branch: &str) {
+    git(dir, &["checkout", "-q", "--detach", "main"]);
+    git(dir, &["merge", "-q", "--no-ff", "-m", "merge the PR", branch]);
+}
+
 #[test]
 #[cfg(unix)]
 fn version_on_a_pr_dry_runs_the_release_pr_and_release_build_edits() {
     // PRs: the release PR and PRs that edit the release build are dry runs; a PR that only
     // touched Cargo.toml (a dependency bump) skips.
-    let dir = release_repo_at("version-pr", "0.9.0");
-    let base = git(&dir, &["rev-parse", "HEAD"]);
-    let pr = |head_ref: &str, base: &str| {
-        release_script(&dir, "version.sh", &[], &[("EVENT", "pull_request"), ("HEAD_REF", head_ref), ("BASE", base)])
-    };
+    let dir = release_repo("version-pr", CHANGELOG);
+    let (_, out, _) = version_on_pr(&dir, "dependabot/cargo/x");
+    assert_eq!(mode(&out), "dry-run", "unknown changed files (no parent commit) run the build");
+
+    git(&dir, &["checkout", "-qb", "pr"]);
     let toml = std::fs::read_to_string(dir.join("Cargo.toml")).expect("read Cargo.toml");
     write(&dir.join("Cargo.toml"), &format!("{toml}\n# a dependency bump\n"));
     git(&dir, &["commit", "-qam", "bump a dependency"]);
-    let (code, out, err) = pr("dependabot/cargo/x", &base);
+    checkout_pr_merge(&dir, "pr");
+    let (code, out, err) = version_on_pr(&dir, "dependabot/cargo/x");
     assert_eq!((code, mode(&out)), (Some(0), "skip"), "{out}{err}");
-    let (_, out, _) = pr("release/v0.9.1", &base);
+    let (_, out, _) = version_on_pr(&dir, "release/v0.9.1");
     assert_eq!(mode(&out), "dry-run", "the release PR builds everything before it merges");
     assert!(out.lines().any(|l| l == "publish=false"), "{out}");
-    let (_, out, _) = pr("dependabot/cargo/x", "");
-    assert_eq!(mode(&out), "dry-run", "unknown changed files run the build");
-    std::fs::create_dir_all(dir.join("scripts/release")).expect("mkdir");
+
+    git(&dir, &["checkout", "-q", "pr"]);
     write(&dir.join("scripts/release/new.sh"), "true\n");
     git(&dir, &["add", "-A"]);
     git(&dir, &["commit", "-qm", "edit the release build"]);
-    let (_, out, _) = pr("feature", &base);
+    checkout_pr_merge(&dir, "pr");
+    let (_, out, _) = version_on_pr(&dir, "feature");
     assert_eq!(mode(&out), "dry-run", "{out}");
+}
+
+#[test]
+#[cfg(unix)]
+fn version_on_a_pr_that_moves_a_release_file_away_is_a_dry_run() {
+    let dir = release_repo("version-pr-move", CHANGELOG);
+    write(&dir.join("scripts/release/old.sh"), "echo a release script\n");
+    git(&dir, &["add", "-A"]);
+    git(&dir, &["commit", "-qm", "a release script"]);
+    git(&dir, &["checkout", "-qb", "pr"]);
+    git(&dir, &["mv", "scripts/release/old.sh", "scripts/old.sh"]);
+    git(&dir, &["commit", "-qm", "move it away"]);
+    checkout_pr_merge(&dir, "pr");
+    let (code, out, err) = version_on_pr(&dir, "feature");
+    assert_eq!((code, mode(&out)), (Some(0), "dry-run"), "{out}{err}");
+}
+
+#[test]
+#[cfg(unix)]
+fn version_on_a_pr_ignores_release_edits_main_got_since_the_pr_opened() {
+    let dir = release_repo("version-pr-stale", CHANGELOG);
+    git(&dir, &["checkout", "-qb", "pr"]);
+    let toml = std::fs::read_to_string(dir.join("Cargo.toml")).expect("read Cargo.toml");
+    write(&dir.join("Cargo.toml"), &format!("{toml}\n# a dependency bump\n"));
+    git(&dir, &["commit", "-qam", "bump a dependency"]);
+    git(&dir, &["checkout", "-q", "main"]);
+    write(&dir.join("scripts/release/new.sh"), "true\n");
+    git(&dir, &["add", "-A"]);
+    git(&dir, &["commit", "-qm", "someone else edits the release build"]);
+    checkout_pr_merge(&dir, "pr");
+    let (code, out, err) = version_on_pr(&dir, "dependabot/cargo/x");
+    assert_eq!((code, mode(&out)), (Some(0), "skip"), "{out}{err}");
+    // The workflow must not bring the event's (possibly older) base back.
+    assert!(!repo_file(".github/workflows/release.yml").contains("pull_request.base.sha"));
 }
 
 /// A repo (`release_repo`) pushed to a local bare origin, and stand-ins for cargo and gh that

@@ -28,13 +28,12 @@ lint() {
     RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --no-deps --all-features --profile ci
 }
 start=$(now)
-job fmt bash -c 'cargo fmt --all --check && scripts/check-unsafe.sh' &
-job scripts scripts/lint.sh --require &
+job static scripts/ci/together.sh fmt 'cargo fmt --all --check' unsafe scripts/check-unsafe.sh \
+  lint 'scripts/lint.sh --require' deny 'cargo deny --locked check' shear 'cargo shear' &
 job lint lint &
-job deny bash -c 'cargo deny --locked check && cargo shear' &
 PBT_SEED=20261212 PBT_FAILURE_DIR=none \
   job test scripts/leak-check.sh cargo nextest run --locked --cargo-profile ci --profile ci &
 failed=0
-for _ in 1 2 3 4 5; do wait -n || failed=1; done
+for _ in 1 2 3; do wait -n || failed=1; done
 printf 'all %d.%02d s\n' $((($(now) - start) / 1000000000)) $((($(now) - start) / 10000000 % 100))
 exit "$failed"

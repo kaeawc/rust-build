@@ -75,14 +75,14 @@ pass on files your branch changed, and CI, which builds from scratch, disagrees.
 So code that reads repository files resolves the path at run time:
 `std::env::var_os("CARGO_MANIFEST_DIR")`, which cargo and nextest set for test processes and
 `cargo run`, and cargo sets for build scripts. The `baked-manifest-dir` rule in `repo-rules.toml`
-(CI's `fmt` job) fails on any `env!("CARGO_MANIFEST_DIR")`. If you do move a worktree, run
+(CI's `static` job) fails on any `env!("CARGO_MANIFEST_DIR")`. If you do move a worktree, run
 `cargo clean -p <crate>` for any crate whose build output still records a path.
 
 ## MSRV
 
 The minimum supported Rust version follows the pinned toolchain: `rust-version` in `Cargo.toml`
 is `rust-toolchain.toml`'s `channel` without the patch, and `clippy.toml`'s `msrv` matches it
-(the `msrv` rule in `repo-rules.toml`, which CI's `fmt` job checks). Resolver 3 picks
+(the `msrv` rule in `repo-rules.toml`, which CI's `static` job checks). Resolver 3 picks
 dependency versions compatible with `rust-version`, so a wrong value silently changes resolution.
 
 Bump them together, with Rune's toolchain (`desktop/`). Dependabot's `rust-toolchain` PR is the
@@ -366,7 +366,7 @@ and the script exits 0 so that a setup hook still boots; `--strict` exits 1 inst
 - **Bumping a tool.** Change its line in `ci/tools.txt`. For a tool the script downloads as a
   tarball (cargo-binstall, shellcheck, bun), also add the new tarball's SHA-256 to
   `ci/tools.sha256`, for both x86_64 and aarch64; actionlint needs all four platforms. Bun's release publishes its sums in
-  `SHASUMS256.txt`. `scripts/ci/repo-rules.sh origin/main` (CI's `fmt` job) fails when a hash
+  `SHASUMS256.txt`. `scripts/ci/repo-rules.sh origin/main` (CI's `static` job) fails when a hash
   is missing, or when the workflows' `BUN_VERSION` differs from `ci/tools.txt`.
 
 ## Small VMs: low-disk mode
