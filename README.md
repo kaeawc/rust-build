@@ -271,7 +271,8 @@ floor `COVERAGE_FLOOR` in the `Makefile`, which only ever rises; `lcov.info` art
 each with its own
 [rust-cache](https://github.com/Swatinem/rust-cache) key saved only from `main`, `--locked`,
 `CARGO_INCREMENTAL=0`, debuginfo-free `ci` profile, prebuilt tools via `taiki-e/install-action`.
-A PR's superseded runs are cancelled and docs- or web-only PRs skip the Rust steps; main's runs are
+`features`, `integration`, `coverage` and `build` run on `main` only. A PR's superseded runs are
+cancelled and docs- or web-only PRs skip the Rust steps; main's runs are
 coalesced (never cancelled; one run covers every merge since the last), and any job can be re-run
 alone at any commit to bisect a red main ([docs/ci.md](docs/ci.md)). The desktop workflow builds nightly on macOS, Linux and Windows, and only
 when something it depends on changed since the last successful nightly (or on demand). CI wall

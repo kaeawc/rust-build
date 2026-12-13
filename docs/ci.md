@@ -11,14 +11,26 @@ How CI is laid out, what a red main means and how to forward-fix it.
   `needs:` would put a whole job in front of `test`, the critical path. The same step gates the
   formal checks (TLC in `scripts`, loom in `test`, Kani in `lint`) on their own files
   ([verification.md](verification.md#placement)).
+- **Left to main**: a pull request gets `fmt`, `scripts`, `lint`, `deny`, `semver` and `test`
+  (Linux, default features). These run after the merge instead, and what they catch is fixed forward:
+  - `features`: every feature combination
+  - `integration`: every supported Postgres major, and Valkey
+  - `coverage`
+  - `build`: the release binary
+  - Kani, for the crates the last commit changed
+  - the macOS and Windows tests (`hosts.yml`)
+  - the browser tests (`e2e` in `web.yml`)
+
+  A change aimed at one of these can ask for it before merging:
+  `scripts/ci/dispatch.sh ci integration <branch>`.
 - **Main** is checked after the merge, and runs are **coalesced**. Every push to main joins one
   concurrency group that never cancels a running run. While a run is going, the next push waits;
   a newer push replaces the waiting one. So one run covers every merge since the last finished
   run, CI never falls behind, and no run is wasted on a commit that's already been superseded.
 - **The `ci` job** (and the `result` step of each workflow) is the one check to require. It is red
-  if any job failed or was cancelled, green if the rest passed or were skipped. On main it also
-  writes the coalesced range to the run summary: which merges this run covers, what the previous
-  verdict was, and, when main just turned red, the commands to bisect it.
+  if any job failed or was cancelled, or if a dispatch named no job that exists; green if the
+  rest passed or were skipped. On main it also writes the coalesced range to the run summary:
+  which merges this run covers, what the previous verdict was, and, when main just turned red, the commands to bisect it.
 - **Merge queue**: `ci.yml` also runs on `merge_group`, like a push to main (never cancelled,
   every job). To turn it on in a derived repository: Settings → Rules → Rulesets → the default
   branch → "Require merge queue", and require the `ci` check.
