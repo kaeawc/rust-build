@@ -37,7 +37,8 @@ makes a tool faster (section 3).
   a speed release. Never check out or run a fork's code.
 - If one of them is open, finish it before starting another. One that waits for the owner doesn't count,
   and neither does a fix for a red main. But when two wait for the owner, do only sections 1 to 3. Never
-  propose again what is already waiting, or what the owner closed.
+  propose again what is already waiting, or what the owner closed: the loop uses the owner's account, so it
+  marks its own closings with a `<!-- dogfood-closed -->` comment, and any other is the owner's.
 - Work in a new worktree from `origin/main`, on a branch `dogfood-<topic>`.
 - Put `.claude/skills/dogfood/compile-slot` in front of every command that compiles. At most four of
   those run at once on the machine, over all repositories that use it.
@@ -76,27 +77,41 @@ projects.
 The owner wants a faster version of a tool released without being asked. For each tool whose main has
 commits that its latest release doesn't:
 
-1. Stop here for this tool if a release pull request is open in its repository that isn't the loop's own.
-   A tool's session opened it, and it waits for the owner. Never merge or change it. Finish one of the
-   loop's own only if step 5 still holds, and close it otherwise.
-2. Time the commands rust-build runs with the tool, or the examples in the tool's README while rust-build
-   runs none, in a rust-build checkout: `.claude/skills/dogfood/faster <tool> <checkout> -- <arguments>`.
-   At least one has to be `faster`, twice in a row, and none `slower` or `differs`. Run it when the
-   machine isn't busy. Note the commit of main that it built.
-3. Read every commit from the release to that commit. It is a speed release only if one of them explains
-   the gain and each keeps the commands, flags, output, exit codes, file formats and what is checked as
-   they were, and leaves the release workflow, permissions and dependencies' sources alone. Otherwise
-   leave it to the tool's session and the owner, and say so in your last message.
+1. Skip the tool, and say why in your last message, when one of these holds:
+   - A release pull request is open in its repository that isn't the loop's own. A tool's session opened
+     it, and it waits for the owner. Never merge or change it.
+   - The version in main's `Cargo.toml` isn't the latest release's. A release was started and didn't
+     finish, and the next push could publish it. Tell the owner first of all.
+   - A `dogfood-release-*` pull request was closed without merging and has no `<!-- dogfood-closed -->`
+     comment. The owner closed it: propose nothing until main has a commit that it didn't have.
+
+   Finish an open one of the loop's own only if step 5 still holds. Whenever the loop closes one, it first
+   comments `<!-- dogfood-closed -->` and the reason.
+2. Read every commit from the latest release to main. It is a speed release only if one of them explains a
+   gain and each keeps the commands, flags, output, exit codes, files written and what is checked as they
+   were, and changes no dependency, permission or release workflow. Otherwise leave it to the tool's
+   session and the owner, and say so in your last message.
+3. Time every command rust-build runs with the tool, or the examples in the tool's README while rust-build
+   runs none, in a directory where they work: `.claude/skills/dogfood/faster <tool> <directory> --
+   <arguments>`. Run each twice, when the machine isn't busy. All runs must name the same commit, the one
+   you read up to. One command has to be `faster` both times, and every other `faster` or `same`. `slower`,
+   `differs` or no verdict on any of them ends it: never leave a command out to get a release.
 4. From that commit, on a branch `dogfood-release-<version>` in the tool's repository, change only the
-   version in `Cargo.toml` and `Cargo.lock`, to the next patch version. Open a pull request with
-   `<!-- dogfood-pr -->`, the measured commit and the output of step 2 in its description.
+   version, to the next patch version: in `Cargo.toml`, in `Cargo.lock`, and where the README pins it.
+   Open a pull request with `<!-- dogfood-pr -->`, the measured commit and all output of step 3 in its
+   description.
 5. Merge it as in section 5, with two differences. The reviewer gets the whole diff from the last release
-   to the measured commit, step 3's conditions, and the version change, not the version change alone. And
-   right before merging, main must still be the measured commit. If it moved, close the pull request and
-   start over in a later pass.
-6. The tool's release workflow does the rest: CI, binaries, and crates.io through trusted publishing.
+   to the measured commit, the conditions in steps 2 and 3, and the version change, not the version change
+   alone. And right before merging, step 1 must still hold and main must still be the measured commit. If
+   it moved, close the pull request and start over in a later pass.
+6. Right after merging, check that the merge commit's parent is the measured commit. If it isn't, cancel
+   the release run at once and do what the next step says about a failed one.
+7. The tool's release workflow does the rest: CI, binaries, and crates.io through trusted publishing. Wait
+   for it to end. If it fails, rerun the failed jobs of that same run once. If it fails again before the
+   tag exists, revert the version change the same day: until then, any later push can publish that version
+   with commits nobody reviewed for it. That revert is the loop's own pull request too. Tell the owner.
    Never run `cargo publish`, and never touch a token.
-7. When crates.io has the version, raise the version rust-build pins, with the numbers.
+8. When crates.io has the version, raise the version rust-build pins, with the numbers.
 
 ## 4. Land one large improvement
 
