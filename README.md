@@ -382,7 +382,7 @@ deleting its `publish.workspace = true` line. From then on each release run:
 
 Internal dependencies are pinned exactly in root `[workspace.dependencies]`
 (`rb-core = { path = "crates/rb-core", version = "=0.1.0" }`); `make release` rewrites the pins
-with the version. Every crate already has a `README.md`, `LICENSE-MIT` and `LICENSE-APACHE` links and docs.rs settings.
+with the version. Every crate already has a `README.md`, links to the license files and docs.rs settings.
 What a crate needs before it can opt in:
 
 - Every internal crate it depends on is publishable too (crates.io needs them all).

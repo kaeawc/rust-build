@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Prove the template renames cleanly: clone HEAD into a throwaway directory, run init.py with a
-# crate prefix and a binary name that differ, then require that nothing still names the template,
-# that a second run changes nothing, and that the renamed workspace builds, passes its tests and
-# its dependency policy. CI's Template workflow runs this; locally it checks HEAD, not the
+# crate prefix and a binary name that differ, and MIT alone where the template is dual-licensed,
+# then require that nothing still names the template, that a second run changes nothing, and that
+# the renamed workspace builds, passes its tests (the license checks among them) and its
+# dependency policy. CI's Template workflow runs this; locally it checks HEAD, not the
 # working tree.
 #
 #   scripts/template/check.sh [--no-test]     --no-test: rename and leftover checks only (no cargo)
@@ -23,7 +24,7 @@ cd "$dir/acme"
 commit() { git add -A && git -c user.name=template-check -c user.email=template-check@example.invalid commit -qm "$1"; }
 git init -q && commit template
 
-init() { python3 scripts/template/init.py --name acme --bin ac --repo example/acme-tools --strict ${cargo_flag[@]+"${cargo_flag[@]}"}; }
+init() { python3 scripts/template/init.py --name acme --bin ac --repo example/acme-tools --license mit --strict ${cargo_flag[@]+"${cargo_flag[@]}"}; }
 
 echo "== init"
 init
@@ -36,6 +37,8 @@ grep -q '^init: 0 files edited, 0 paths moved$' <<<"$again" || { echo "check: a 
 
 [[ -d apps/ac && -d crates/acme-core && ! -e apps/rb ]] || { echo "check: paths were not renamed" >&2; exit 1; }
 [[ "$(cat .github/home-repository)" == example/acme-tools ]] || { echo "check: .github/home-repository (the runner gate) was not renamed" >&2; exit 1; }
+[[ "$(bash scripts/release/license.sh)" == MIT && -f LICENSE-MIT && ! -e LICENSE-APACHE && ! -e crates/acme-core/LICENSE-APACHE ]] ||
+  { echo "check: --license mit did not leave MIT alone" >&2; exit 1; }
 
 echo "== update.sh finds the template commit by its tree"
 head=$(git -C "$root" rev-parse HEAD)
