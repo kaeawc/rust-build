@@ -40,7 +40,7 @@ not_rust() {
     scripts/release/* | scripts/leak-check.sh) return 1 ;;
     scripts/ci/changes.sh | scripts/ci/recover.sh | scripts/ci/target-cap.sh) return 1 ;;
     scripts/ci/tools.sh | scripts/ci/flaky.sh | scripts/cross-clippy.sh) return 1 ;;
-    scripts/stub-cc.sh | scripts/verify.sh) return 1 ;;
+    scripts/stub-cc.sh | scripts/verify.sh | scripts/ci/workspace-cache.sh) return 1 ;;
     # What a VM of the pool installs before a Rust job.
     scripts/ci/vm-tools.sh | scripts/cloud-env-setup.sh) return 1 ;;
     scripts/low-disk.sh | scripts/ci/actionlint.sh) return 1 ;;

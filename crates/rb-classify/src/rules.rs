@@ -41,6 +41,7 @@ const ALWAYS_RUST: &[Pat] = &[
     Pat::Exact("scripts/cross-clippy.sh"),
     Pat::Exact("scripts/stub-cc.sh"),
     Pat::Exact("scripts/verify.sh"),
+    Pat::Exact("scripts/ci/workspace-cache.sh"),
     // What a VM of the pool installs before a Rust job.
     Pat::Exact("scripts/ci/vm-tools.sh"),
     Pat::Exact("scripts/cloud-env-setup.sh"),

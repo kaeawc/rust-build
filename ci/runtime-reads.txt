@@ -19,6 +19,7 @@ scripts/ci/recover.sh
 scripts/ci/target-cap.sh
 scripts/ci/tools.sh
 scripts/ci/vm-tools.sh
+scripts/ci/workspace-cache.sh
 scripts/cloud-env-setup.sh
 scripts/cross-clippy.sh
 scripts/low-disk.sh
