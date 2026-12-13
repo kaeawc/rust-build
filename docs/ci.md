@@ -9,14 +9,14 @@ How CI is laid out, what a red main means and how to forward-fix it.
   (`scripts/ci/changes.sh`); a docs- or web-only PR skips the steps, and the job still reports
   success, so required checks stay green. The decision is a step, not a separate `changes` job: a
   `needs:` would put a whole job in front of `test`, the critical path. The same step gates the
-  formal checks (TLC in `static`, loom in `test`) on their own files
+  formal checks (TLC in `static`, loom in `cross`) on their own files
   ([verification.md](verification.md#placement)). `crates/rb-classify` holds the same rules in
   Rust (a test fails when the two disagree on any tracked path) and audits the files code reads
   from the checkout: a test that reads a path whose change would skip the Rust jobs fails
   (`rb-classify audit`). Reads it can't see in the source, through a variable, are declared in
   `ci/runtime-reads.txt`. On main, the `Reads` workflow runs the tests under strace and fails on
   each path a test read that the scan and the declarations miss (`rb-classify trace`).
-- **Left to main**: a pull request gets `static`, `lint`, `semver` and `test`
+- **Left to main**: a pull request gets `static`, `lint`, `cross` and `test`
   (Linux, default features). These run after the merge instead, and what they catch is fixed forward:
   - `features`: every feature combination
   - `integration`: every supported Postgres major, and Valkey
@@ -38,7 +38,12 @@ How CI is laid out, what a red main means and how to forward-fix it.
   shell scripts and their tests, spelling, links, `cargo deny` and `cargo shear`. They run at the same
   time on one runner (`scripts/ci/together.sh`), each with its own output and its own error, and all
   of them finish even when one fails. They share a job because every job waits for a runner: a pull
-  request uses five (`static`, `lint`, `test`, `semver`, `ci`).
+  request uses five (`static`, `lint`, `cross`, `test`, `ci`).
+- **`cross`** lints the macOS and Windows code and runs the loom tests. `lint` and `test` decide when a
+  pull request is done, so what needs neither's build runs beside them
+  ([C28](benchmarks.md#ci-wall-time)).
+- **`semver`** gets a runner only once a crate has a release. `static` looks that up, so from then on
+  `semver` starts when `static` is done.
 - **The `ci` job** of `ci.yml` is the one check to require. It is red if any job failed or was
   cancelled, or if a dispatch ran no job at all (a misspelled name, or `semver`, which only runs on
   pull requests); green if the rest passed or were skipped. On main it also writes the coalesced
@@ -71,7 +76,7 @@ How CI is laid out, what a red main means and how to forward-fix it.
 3. Fix forward on a branch. If the failed job is one that pull requests skip, run it on the branch
    before merging: `scripts/ci/dispatch.sh ci coverage <branch>`.
 
-Job ids: `ci`: `static`, `lint`, `features`, `test`, `integration`, `coverage`,
+Job ids: `ci`: `static`, `lint`, `cross`, `features`, `test`, `integration`, `coverage`,
 `build`. `web`: `web`, `e2e`. `miri`: `miri`. `hosts`: `macos`, `windows`. `reads`: `reads`.
 `template`: `template`. `strip`: `strip`. Several at once: `static,lint`; everything: `all`.
 
@@ -100,8 +105,8 @@ The `Strip` workflow strips throwaway copies of the template to fewer components
 the strip and its leftover check run, unless the PR changes the strip tool. Not part of the `ci`
 check either.
 
-`lint` also lints the macOS and Windows code. Those two targets' standard libraries download while
-the cache restores and the first clippy runs (`scripts/cross-clippy.sh --prefetch`).
+`cross` lints the macOS and Windows code. Those two targets' standard libraries download while
+the cache restores (`scripts/cross-clippy.sh --prefetch`).
 
 `integration` is one job, not one per Postgres major. The tests take about a second on each major
 and the setup and build before them about 30 s, so one job builds once and runs the tests on every major in turn, also

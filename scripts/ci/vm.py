@@ -36,7 +36,7 @@ from urllib.parse import quote
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW = ".github/workflows/ci.yml"
 # ci.yml's jobs that run on pull requests; each has its directory in the base (ci/vm/warm.sh).
-JOBS = ("static", "lint", "semver", "test", "ci")
+JOBS = ("static", "lint", "cross", "semver", "test", "ci")
 VARIABLE = "LINUX_VM_POOL"
 # The variable while `serve` sends new runs to GitHub's machines. No login has parentheses, so ci.yml
 # takes it as off. It isn't deleted: that is what `off` does, and `serve` must not undo that.

@@ -284,8 +284,8 @@ What makes it fast, and why:
   ([S3](docs/benchmarks.md#sizes)). `make worktree NAME=<branch>` and the recommended setup for
   running several on one machine are in [docs/development.md](docs/development.md#working-in-several-worktrees).
 
-CI (`.github/workflows/ci.yml`): `static` (formatting, dependency policy, scripts, written rules: no compile) · `lint` (clippy, check-mode cache,
-plus macOS and Windows targets from Linux via `scripts/cross-clippy.sh`)
+CI (`.github/workflows/ci.yml`): `static` (formatting, dependency policy, scripts, written rules: no compile) · `lint` (clippy, check-mode cache)
+· `cross` (clippy for the macOS and Windows targets from Linux via `scripts/cross-clippy.sh`, loom tests)
 · `test` (nextest, JUnit) · `coverage` (`cargo llvm-cov nextest`, fails below the line-coverage
 floor `COVERAGE_FLOOR` in the `Makefile`, which only ever rises; `lcov.info` artifact) ·
 `integration` (one build, tested on Postgres 15–18 and Valkey 8, TLS to Postgres) · `build` (release `rb` artifact),
