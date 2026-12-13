@@ -132,8 +132,8 @@ jobs:
         run: cargo doc --locked --workspace --no-deps --all-features --profile ci
         env:
           RUSTDOCFLAGS: -D warnings
-      # Main only: Kani harnesses of the crates whose source changed (docs/verification.md); every
-      # harness runs nightly (properties.yml). Kani brings its own pinned nightly toolchain and bundle.
+      # Not on PRs. A push runs the Kani harnesses of the crates it changed, a dispatch runs every one
+      # (docs/verification.md), and so does the nightly run (properties.yml). Kani brings its own pinned nightly toolchain and bundle.
       - name: Kani (${{ steps.changes.outputs.kani }})
         if: steps.changes.outputs.kani != ''
         env:

@@ -23,7 +23,8 @@ How CI is laid out, what a red main means and how to forward-fix it.
 
   A change aimed at one of these can ask for it before merging:
   `scripts/ci/dispatch.sh ci integration <branch>`. For Kani that is `ci lint <branch>`, which runs
-  every harness.
+  every harness (at a commit from before 2026-12-13 it runs none).
+- **Bazel**: BuildBuddy can run tests and clippy as a second, optional check ([bazel.md](bazel.md)). <!-- strip:bazel -->
 - **Main** is checked after the merge, and runs are **coalesced**. Every push to main joins one
   concurrency group that never cancels a running run. While a run is going, the next push waits;
   a newer push replaces the waiting one. So one run covers every merge since the last finished
