@@ -169,7 +169,7 @@ plan_steps() {
       deny) [[ "$deny" == 1 ]] && echo "$step" ;;
       # Any file may be under a rule of repo-rules.toml; CI runs it on every change.
       repo-rules) [[ "$any" == 1 ]] && echo "$step" ;;
-      # Cargo.lock and, against it, desktop/Cargo.lock.
+      # Cargo.lock, and the other lock files it checks against that one.
       lock-rules) [[ "$deny" == 1 ]] && echo "$step" ;;
       # A source edit can drop a dependency's last use.
       shear) [[ "$rust" == 1 || "$deny" == 1 ]] && echo "$step" ;;
