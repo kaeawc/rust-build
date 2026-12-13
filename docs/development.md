@@ -97,10 +97,14 @@ tested.
 `[workspace.lints]` in `Cargo.toml` is the baseline: clippy `pedantic` at warn, with the noisy
 lints allowed by name, and `allow_attributes_without_reason` denied. Silence a lint at the site
 with `#[expect(lint, reason = "...")]`, which also warns once the suppression is no longer needed.
-`clippy.toml` holds thresholds and `disallowed-methods`: `std::thread::sleep` and
+`clippy.toml` holds thresholds and `disallowed-methods`: `std::thread::sleep`, `tokio::time::sleep` and
 `Command::new` need a reasoned `expect`, because fixed sleeps and per-call spawns are where latency
 hides without showing up in a CPU profile. Wait on the event, pace timed loops against deadlines
 (`next = start + i * period`), and keep one long-lived child rather than spawning per call.
+`Instant::now` and `SystemTime::now` need one too: read an injected `Clock`, so a test can move the time.
+
+A template update brings `clippy.toml`, but not the code in `apps/` and `crates/`. When it bans a method,
+`cargo lint` names your calls: change each to what the message says, or give it an `expect` with a reason.
 Rustdoc lints deny broken and private intra-doc links; CI builds the docs with `-D warnings`.
 
 ## Tests on a loaded host

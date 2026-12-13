@@ -55,7 +55,7 @@ How CI is laid out, what a red main means and how to forward-fix it.
   main just turned red, the commands to bisect it. On a pull request it says, for each failed job,
   whether main was red the same way ([My PR is red](#my-pr-is-red-is-it-me)). Everyone waits for this job
   after all the others, so on a green pull request it has no checkout and runs no script
-  ([C32](benchmarks.md#ci-wall-time)): `GREEN_PR` in `ci.yml` is the rule of `scripts/ci/result.sh` as an
+  ([C33](benchmarks.md#ci-wall-time)): `GREEN_PR` in `ci.yml` is the rule of `scripts/ci/result.sh` as an
   expression, and any other answer than `true` runs the script.
 - **Merge queue**: `ci.yml` also runs on `merge_group`, like a push to main (never cancelled,
   every job but `semver` and Kani). To turn it on in a derived repository: Settings → Rules → Rulesets → the default
@@ -114,7 +114,9 @@ the strip and its leftover check run, unless the PR changes the strip tool. Not 
 check either.
 
 `cross` lints the macOS and Windows code. Its toolchain has a cache entry of its own that holds those
-two targets' standard libraries, so nothing downloads them again.
+two targets' standard libraries, so nothing downloads them again. Its workspace-crate entry holds
+both targets' profile directories, so a pull request relints only the crates it changed, for each
+([L17](benchmarks.md#ci-work-locally)).
 
 `integration` is one job, not one per Postgres major. The tests take about a second on each major
 and the setup and build before them about 30 s, so one job builds once and runs the tests on every major in turn, also
@@ -208,7 +210,7 @@ restored by ci-setup or `actions/cache/restore` and saved by an explicit `action
 - **The crates' sources for `static`**: `cargo deny` and `cargo shear` read every crate's manifest and
   license, and downloading them took 4 s. Its entry has cargo's registry and git checkouts, unpacked, and no
   `target/`. Same key and same saving as the dependencies above.
-- **The workspace crates** (`lint` and `test`): the dependencies' entry leaves them out, so each job
+- **The workspace crates** (`lint`, `cross` and `test`): the dependencies' entry leaves them out, so each job
   rebuilt all of them (benchmarks C6). `scripts/ci/workspace-cache.sh pack` takes the members' files
   from every profile directory under `target/` (pax tar, which keeps sub-second mtimes), with the
   checkout's `git ls-files -s`; the entry is keyed on the job and commit and restored by prefix,

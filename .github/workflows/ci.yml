@@ -261,6 +261,16 @@ jobs:
         run: scripts/ci/vm-tools.sh
       - if: steps.changes.outputs.rust == 'true' && steps.setup.outcome == 'failure'
         uses: ./.github/actions/toolchain
+      # The workspace crates for both targets, as in `lint` (scripts/ci/workspace-cache.sh, docs/ci.md).
+      - id: workspace
+        if: steps.changes.outputs.rust == 'true' && runner.environment == 'github-hosted'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/rb-workspace
+          key: workspace-cross-${{ runner.os }}-${{ runner.arch }}-${{ github.sha }}
+          restore-keys: workspace-cross-${{ runner.os }}-${{ runner.arch }}-
+      - if: steps.changes.outputs.rust == 'true' && runner.environment == 'github-hosted'
+        run: scripts/ci/workspace-cache.sh unpack "$HOME/.cache/rb-workspace"
       # macOS- and Windows-only code (`cfg(unix)`/`cfg(not(unix))` arms, `target_os` gates) is
       # type-checked and linted here, on Linux: clippy stops before codegen, so no SDK or linker.
       - if: steps.changes.outputs.rust == 'true'
@@ -272,6 +282,14 @@ jobs:
       - name: loom
         if: steps.changes.outputs.rust == 'true' && steps.changes.outputs.loom == 'true'
         run: scripts/verify.sh --require loom
+      # Saved from main's pushes only, after the build passed (docs/ci.md "Caches").
+      - if: steps.changes.outputs.rust == 'true' && runner.environment == 'github-hosted' && github.event_name == 'push'
+        run: scripts/ci/workspace-cache.sh pack "$HOME/.cache/rb-workspace"
+      - if: steps.changes.outputs.rust == 'true' && runner.environment == 'github-hosted' && github.event_name == 'push'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/rb-workspace
+          key: ${{ steps.workspace.outputs.cache-primary-key }}
       # Saved from main's pushes only, after the build passed (docs/ci.md "Caches").
       - if: steps.changes.outputs.rust == 'true' && runner.environment == 'github-hosted' && github.event_name == 'push'
         uses: ./.github/actions/save-setup
@@ -651,13 +669,13 @@ jobs:
           name: rb-linux-x86_64
           path: target/release/rb
 
-  # After a main push saved its workspace entries (lint, test): the copies they supersede go now,
+  # After a main push saved its workspace entries (lint, cross, test): the copies they supersede go now,
   # not at the daily Audit, so one entry per job and push doesn't fill the 10 GB cache in a busy
   # day (scripts/ci/cache-prune.sh, docs/ci.md "Caches"). Not in `ci`'s needs: a failed prune
   # doesn't judge the merge; the Audit sweep and budget check still run daily.
   cache-prune:
-    if: always() && github.event_name == 'push' && (needs.lint.result == 'success' || needs.test.result == 'success')
-    needs: [lint, test]
+    if: always() && github.event_name == 'push' && (needs.lint.result == 'success' || needs.cross.result == 'success' || needs.test.result == 'success')
+    needs: [lint, cross, test]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
