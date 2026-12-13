@@ -55,7 +55,10 @@ COMPILE_SLOT = ROOT / ".claude/skills/dogfood/compile-slot"
 
 
 def log(message):
-    print(time.strftime("%H:%M:%S"), message, flush=True)
+    try:
+        print(time.strftime("%H:%M:%S"), message, flush=True)
+    except OSError:  # The terminal was closed. `serve` still has runs to move and VMs to delete.
+        pass
 
 
 def trusted(run, repo, login):
@@ -172,7 +175,8 @@ class GitHub:
         """Set the variable: the login whose pull requests ci.yml sends to the pool, or PAUSED. None deletes it."""
         if value:
             subprocess.run(
-                ["gh", "variable", "set", VARIABLE, "-R", self.repo, "--body", value], check=True, timeout=30
+                ["gh", "variable", "set", VARIABLE, "-R", self.repo, "--body", value],
+                check=True, capture_output=True, timeout=30,
             )
             return
         done = subprocess.run(
@@ -321,8 +325,10 @@ class Pool:
         self.waited = set()  # Run ids that waited at the last step. GitHub lists only the newest runs.
         self.moving = {}  # run id -> Moving
         self.moved = set()  # (run id, attempt) that a move created.
+        self.changed = float("-inf")  # When the last move ended.
+        self.unborn = set()  # Run ids without a job yet, such as one that waits for an older run to end.
         self.took = deque([GITHUB_SECONDS], maxlen=5)  # Seconds the last runs took here. A guess to start.
-        self.on = False  # Does ci.yml send new runs here, as far as this process knows?
+        self.on = False  # Does ci.yml send new runs here? None: a write failed, or only its answer did.
         self.held = False  # `vm.py off` ran somewhere: never on again in this process.
         self.paused = float("-inf")  # When new runs, or a moved one, last went to GitHub's machines.
         self.empty = None  # Since when there is no spare.
@@ -418,6 +424,7 @@ class Pool:
         ]
         with ThreadPoolExecutor(8) as pool:
             listed = list(pool.map(self.github.jobs, active))
+        self.unborn = {run["id"] for run, jobs in zip(active, listed) if not jobs}
         queue = [run for run, jobs in zip(active, listed) if waiting(run, jobs)]
         return sorted(queue, key=lambda run: (run["run_started_at"], run["id"]))
 
@@ -436,19 +443,33 @@ class Pool:
         return waits
 
     def open(self):
-        self.github.switch(self.login)
-        self.on = True
+        self.write(self.login)
+
+    def write(self, value):
+        self.on = None
+        self.github.switch(value)
+        self.on = value == self.login
+
+    def look(self):
+        """After a write that failed, read what the variable is: the write may have worked."""
+        if self.on is None:
+            value = self.github.switched()
+            self.on = value == self.login
+            if value not in (self.login, PAUSED):
+                self.hold()
 
     def pause(self, now):
         """New runs use GitHub's machines. Raises if ci.yml may still send them here."""
+        self.look()
         if not self.on:
             return
+        self.paused = now
         if self.github.switched() == self.login:
-            self.github.switch(PAUSED)
+            self.write(PAUSED)
             log("paused: new runs use GitHub's machines")
         else:
+            self.on = False
             self.hold()
-        self.on, self.paused = False, now
 
     def resume(self):
         if self.github.switched() == PAUSED:
@@ -463,6 +484,7 @@ class Pool:
 
     def route(self, now, queue):
         """Send runs where they end first: new ones by the variable, waiting ones by a move."""
+        self.look()
         waits = self.waits(now, len(queue))
         if waits[-1] > GITHUB_SECONDS:
             self.pause(now)
@@ -486,6 +508,7 @@ class Pool:
             try:
                 if self.carried(run_id, moving, now):
                     del self.moving[run_id]
+                    self.changed = now
             except Exception as error:
                 log(f"run {run_id}: {error}")
 
@@ -551,33 +574,53 @@ class Pool:
         self.carry(now)
         self.refresh(now)
 
+    def turn_off(self):
+        try:
+            self.github.switch(None)
+        except Exception as error:
+            log(f"not off yet: {error}")
+            return False
+        self.on = False
+        log("off: new runs use GitHub's machines")
+        return True
+
     def close(self, clock=time.monotonic, sleep=time.sleep):
-        """`serve` ends: move every run that has a VM or waits for one, or say what is left."""
+        """`serve` ends: turn the pool off, and move every run that has a VM or waits for one. False
+        if something is left, which it names."""
+        off = self.turn_off()
         for run_id, served in list(self.busy.items()):
             self.release(run_id)
             self.move(run_id, served.attempt, "cut off")
-        start = clock()
+        start = self.changed = clock()
         while True:
             now, looked = clock(), False
+            off = off or self.turn_off()
             try:
-                for run in self.queue(self.runs()):
-                    self.move(run["id"], run["run_attempt"], "no VM any more")
-                looked = True
-                self.carry(now)
+                if off:  # Until then, a run that runs again would ask for a VM again.
+                    for run in self.queue(self.runs()):
+                        self.move(run["id"], run["run_attempt"], "no VM any more")
+                    looked = True
+                    self.carry(now)
             except Exception as error:
                 log(f"{error}")
-            if looked and not self.moving and now - max(start, self.paused) >= SETTLE_SECONDS:
-                return
+            # A run created just before may not have its jobs yet, and they may ask for a VM.
+            if looked and not self.moving and not self.unborn and now - self.changed >= SETTLE_SECONDS:
+                return True
             if now - start >= CLOSE_SECONDS:
                 break
             sleep(POLL_SECONDS)
+        if not off:
+            log("NOT off: new runs wait for a VM. Run `scripts/ci/vm.py off`")
         for run_id in self.moving:
             log(f"run {run_id} is not moved. Run `gh run cancel --force {run_id}`, then `gh run rerun {run_id}`")
+        for run_id in self.unborn:
+            log(f"run {run_id} has no jobs yet. If they wait for a VM, move it as docs/ci.md says")
         if not looked:
             log("GitHub didn't answer, so more runs may wait for a VM: see docs/ci.md")
+        return False
 
 
-def serve(github, lima, login):
+def serve(github, lima, login, clock=time.monotonic, sleep=time.sleep):
     if not lima.base():
         sys.exit("vm.py: no base VM yet: run `scripts/ci/vm.py bake`")
     lima.clear()
@@ -599,22 +642,18 @@ def serve(github, lima, login):
                 pool.stale = True
             last = time.time()
             try:
-                pool.step(time.monotonic())
+                pool.step(clock())
             except Exception as error:  # The network goes away when the Mac sleeps.
                 log(f"{error}")
     finally:
         try:
-            github.switch(None)
-            pool.on = False
-            log("off: new runs use GitHub's machines")
-        except Exception as error:
-            log(f"NOT off: {error}. Run `scripts/ci/vm.py off`")
-        try:
-            pool.close()
+            closed = pool.close(clock, sleep)
             while pool.booting or pool.building:
                 time.sleep(0.5)
         finally:
             lima.clear()
+    if not closed:
+        sys.exit(1)
 
 
 def alone(lima):

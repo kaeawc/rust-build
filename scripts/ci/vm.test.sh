@@ -10,17 +10,19 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 python3 -I - "$here/vm.py" <<'E'
 import copy
 import importlib.util
+import io
 import re
 import sys
 import types
 import unittest
 from pathlib import Path
+from unittest import mock
 
 path = Path(sys.argv.pop(1))
 spec = importlib.util.spec_from_file_location("vm", path)
 vm = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(vm)
-vm.log = lambda message: None
+real_log, vm.log = vm.log, lambda message: None
 REPO, ME = "home/repo", "me"
 
 
@@ -48,6 +50,8 @@ class FakeGitHub:
         self.heads, self.cancels, self.reruns = {"topic": "c" * 40}, [], []
         self.variable, self.switches = None, []
         self.sticky = False  # Does a run that runs again ask for the pool again?
+        self.pending = set()  # Runs without jobs yet: an older run of their branch hasn't ended.
+        self.lost = []  # For each coming write of the variable: does it work, though its answer is lost?
 
     def runs(self):
         newest_first = sorted(self.all, key=lambda run: run["id"], reverse=True)
@@ -60,7 +64,7 @@ class FakeGitHub:
         return next(run for run in self.all if run["id"] == run_id)
 
     def jobs(self, run):
-        return [
+        return [] if run["id"] in self.pending else [
             {"status": status, "labels": ["ubuntu-latest"] if run["id"] in self.hosted else [vm.label(run, job)]}
             for status, jobs in (("queued", self.waits), ("in_progress", self.running)) for job in jobs
         ]
@@ -86,8 +90,12 @@ class FakeGitHub:
         return self.heads.get(branch)
 
     def switch(self, value):
-        self.variable = value
-        self.switches.append(value)
+        works = self.lost.pop(0) if self.lost else None
+        if works is not False:
+            self.variable = value
+            self.switches.append(value)
+        if works is not None:
+            raise RuntimeError("no answer")
 
     def switched(self):
         return self.variable
@@ -108,6 +116,12 @@ class FakeGitHub:
 class FakeLima:
     def __init__(self):
         self.booted, self.alive, self.started, self.at = 0, set(), {}, "a" * 12
+
+    def base(self):
+        return "base"
+
+    def clear(self):
+        self.alive.clear()
 
     def commit(self):
         return self.at
@@ -390,32 +404,176 @@ class Serve(unittest.TestCase):
         self.pool.step()
         self.assertEqual((self.pool.moving, self.github.cancels, self.github.reruns), ({}, [], []))
 
+    def test_a_run_that_someone_ran_again_is_left_alone(self):
+        self.github.all = [a_run(run_attempt=2)]
+        self.pool.move(1, 1, "a test")
+        self.pool.step()
+        self.assertEqual((self.pool.moving, self.github.cancels, self.github.reruns), ({}, [], []))
+
+    def test_a_run_that_succeeds_while_it_is_cancelled_is_not_run_again(self):
+        self.github.all = [a_run()]
+        self.pool.move(1, 1, "a test")
+        self.pool.step()
+        self.github.end(1, "success")
+        self.pool.step(2)
+        self.assertEqual((self.pool.moving, self.github.cancels, self.github.reruns), ({}, [(1, False)], []))
+
+    def test_a_run_that_github_will_not_run_again_is_dropped(self):
+        asked = []
+
+        def rerun(run_id):
+            asked.append(run_id)
+            raise RuntimeError("no")
+
+        self.github.all, self.github.rerun = [a_run()], rerun
+        self.pool.move(1, 1, "a test")
+        self.steps(0, 40)
+        self.assertEqual((asked, self.pool.moving), ([1] * vm.TRIES, {}))
+
+    def test_the_pool_stays_paused_while_a_run_waits(self):
+        self.github.all = [a_run(number) for number in (1, 2, 3, 4)]
+        self.steps(0, vm.GITHUB_SECONDS + 1)
+        for number in (1, 2):
+            self.github.end(number, "success")
+        # 3 takes the booted VM. The next one boots at once here, but it is for 4.
+        self.pool.step(vm.GITHUB_SECONDS + 3)
+        self.assertEqual((list(self.pool.busy), self.github.variable), ([3], vm.PAUSED))
+        self.pool.step(vm.GITHUB_SECONDS + 5)
+        self.assertEqual(list(self.pool.busy), [3, 4])
+
+    def test_the_pool_stays_paused_until_a_moved_run_has_its_machines(self):
+        self.github.all = [a_run()]
+        self.pool.move(1, 1, "a test")
+        self.steps(0, 10)
+        self.assertEqual(self.github.reruns, [(1, vm.PAUSED)])
+        rerun_at = self.pool.paused
+        self.assertGreater(rerun_at, 0)
+        self.pool.step(rerun_at + vm.GITHUB_SECONDS - 1)
+        self.assertEqual(self.github.variable, vm.PAUSED)
+        self.pool.step(rerun_at + vm.GITHUB_SECONDS)
+        self.assertEqual(self.github.variable, ME)
+
+    def try_step(self, now):
+        try:
+            self.pool.step(now)
+        except RuntimeError:  # As `serve` does.
+            pass
+
+    def test_an_unclear_write_is_read_back(self):
+        for works in (True, False):
+            with self.subTest(works=works):
+                self.setUp()
+                self.github.all = [a_run(number) for number in (1, 2, 3, 4)]
+                self.pool.step(0)
+                self.github.lost = [works]  # The pause at the next step.
+                for now in (2, 4):
+                    self.try_step(now)
+                self.assertEqual((self.github.variable, self.pool.held), (vm.PAUSED, False))
+                for number in (1, 2, 3, 4):
+                    self.github.end(number, "success")
+                self.github.lost = [works]  # Turning it on again.
+                for now in (70, 72, 74):
+                    self.try_step(now)
+                self.assertEqual((self.github.variable, self.pool.on, self.pool.held), (ME, True, False))
+                # It knows that it is on, so a long queue still turns it off.
+                self.github.all += [a_run(number) for number in range(5, 10)]
+                self.steps(76, 4)
+                self.assertEqual(self.github.variable, vm.PAUSED)
+
     def test_the_end_of_serve_strands_no_run(self):
         self.github.all = [a_run(number) for number in (1, 2, 3)] + [a_run(4, actor={"login": "someone"})]
         self.steps(0, 4)
-        self.github.switch(None)
-        self.pool.on = False
-        self.close()
+        self.assertTrue(self.close())
         self.assertEqual(sorted(self.github.reruns), [(1, None), (2, None), (3, None)])
         self.assertEqual((self.pool.busy, self.pool.moving), ({}, {}))
         self.assertEqual(self.github.find(4)["run_attempt"], 1)
         self.assertLess(self.now, vm.CLOSE_SECONDS)
 
+    def test_the_end_of_serve_moves_a_run_whose_jobs_all_run(self):
+        self.github.all = [a_run()]
+        self.pool.step()
+        self.github.waits, self.github.running = [], ["fmt", "lint", "test"]
+        self.assertTrue(self.close())
+        self.assertEqual(self.github.reruns, [(1, None)])
+
+    def test_the_end_of_serve_waits_for_a_run_created_just_before(self):
+        self.assertTrue(self.close(lambda: self.now == 10 and self.github.all.append(a_run())))
+        self.assertEqual(self.github.reruns, [(1, None)])
+
+    def test_the_end_of_serve_waits_for_a_newer_commits_run(self):
+        # 2 has no jobs until 1 has ended. Then it takes a while, or it doesn't show that it has none.
+        for pending in ({2}, set()):
+            with self.subTest(pending=pending):
+                self.setUp()
+                self.github.all = [a_run(1), a_run(2, head_sha="d" * 40)]
+                self.github.heads["topic"], self.github.pending = "d" * 40, {2}
+                self.pool.step()
+                ended = []
+
+                def wait():
+                    if not ended and self.github.find(1)["status"] == "completed":
+                        ended.append(self.now)
+                        if not pending:
+                            self.github.pending, self.github.hosted = set(), {2}
+                    if ended and self.now == ended[0] + (30 if pending else 8):
+                        self.github.pending, self.github.hosted = set(), set()
+
+                self.assertTrue(self.close(wait))
+                self.assertEqual(self.github.reruns, [(2, None)])
+
+    def test_the_end_of_serve_turns_the_pool_off_before_it_runs_anything_again(self):
+        self.github.all, self.github.lost = [a_run()], [False] * 5
+        self.pool.step()
+        self.assertTrue(self.close())
+        self.assertEqual((self.github.variable, self.github.reruns), (None, [(1, None)]))
+
     def test_the_end_of_serve_does_not_wait_for_ever(self):
         self.github.all = [a_run()]
         self.pool.step()
         self.github.cancel = lambda run_id, force: None
-        self.close()
+        self.assertFalse(self.close())
         self.assertEqual((list(self.pool.moving), self.github.reruns), ([1], []))
         self.assertLessEqual(self.now, 4 + vm.CLOSE_SECONDS + vm.POLL_SECONDS)
 
-    def close(self):
+    def test_the_end_of_serve_says_that_the_pool_is_still_on(self):
+        self.github.lost = [False] * 100
+        self.assertFalse(self.close())
+        self.assertEqual(self.github.variable, ME)
+
+    def close(self, wait=lambda: None):
         self.now = 4
 
         def sleep(seconds):
             self.now += seconds
+            wait()
 
-        self.pool.close(lambda: self.now, sleep)
+        return self.pool.close(lambda: self.now, sleep)
+
+    def test_closing_the_terminal_ends_serve_properly(self):
+        class ClosedTerminal:
+            def write(self, _):
+                raise OSError(5, "Input/output error")
+
+            flush = write
+
+        self.now, handlers = 0, {}
+
+        def sleep(seconds):
+            self.now += max(seconds, 1)
+
+        def runner(run, job):  # The terminal goes away while a run starts.
+            handlers[vm.signal.SIGHUP]()
+            sys.stdout = ClosedTerminal()
+            return f"config-{job}"
+
+        self.github.all, self.github.runner = [a_run()], runner
+        lima = FakeLima()
+        with (
+            mock.patch.object(vm, "log", real_log), mock.patch.object(vm, "POLL_SECONDS", 0),
+            mock.patch.object(vm.signal, "signal", handlers.__setitem__), mock.patch.object(sys, "stdout", io.StringIO()),
+        ):
+            vm.serve(self.github, lima, ME, lambda: self.now, sleep)
+        self.assertEqual((self.github.variable, self.github.reruns, lima.alive), (None, [(1, None)], set()))
 
 
 class Machines(unittest.TestCase):

@@ -284,8 +284,11 @@ machines ([C22](benchmarks.md#ci-wall-time)):
 - A run that already waits asks for a VM by name, and the variable can't change that. If it would
   wait longer than 55 s, `serve` cancels it and runs it again on GitHub's machines. The same goes for
   a run that got no runner in three VMs or didn't end in 30 minutes, and for every run that is left
-  when `serve` ends (Ctrl-C then takes up to 90 s). If the branch has a newer commit by then, the old
-  run is only cancelled.
+  when `serve` ends. If the branch has a newer commit by then, the old run is only cancelled.
+
+Ctrl-C, or closing the terminal, ends `serve`. It then takes 10 to about 90 s to turn the pool off and
+move the runs. If GitHub doesn't answer, it says what is left and exits with 1: go on as for a killed
+`serve`, below. After closing the terminal you don't see that, so check with `scripts/ci/vm.py status`.
 
 `vm.py off` is final: a running `serve` finishes what waits and doesn't turn the pool on again.
 
@@ -327,38 +330,42 @@ terminals, and registers no runner.
    python3 -m http.server 8765 --bind 127.0.0.1 --directory "$(mktemp -d)"
    ```
 
-2. Boot a clone, in the second terminal. Take the base's name from `scripts/ci/vm.py status`:
+2. Boot a clone, in the second terminal. Put the base's name from `scripts/ci/vm.py status` in the
+   first line:
 
    ```bash
-   base=ci-REPO-base-0123456789ab  # the base name from `status`
+   base=ci-REPO-base-0123456789ab
    vm=firewall-check
-   limactl clone --tty=false $base $vm
-   limactl start --tty=false $vm
+   limactl clone --tty=false "$base" "$vm" && limactl start --tty=false "$vm"
    ```
 
-3. Run these there, in this order:
+3. Run the checks there. They are one block in braces, so paste all of it, in zsh or bash:
 
    ```bash
-   # A: the admin account reaches the Mac, so the address and the listener are right.
-   limactl shell --workdir / $vm curl -sS -m 5 -o /dev/null -w '%{http_code}\n' http://192.168.5.2:8765/
-   # B: the same request as `runner`.
-   limactl shell --workdir / $vm sudo -u runner -H curl -sS -m 5 -o /dev/null -w '%{http_code}\n' http://192.168.5.2:8765/
-   # C: a private address that isn't the Mac.
-   limactl shell --workdir / $vm sudo -u runner -H curl -sS -m 5 -o /dev/null -w '%{http_code}\n' http://10.255.255.1/
-   # D: the internet, by name.
-   limactl shell --workdir / $vm sudo -u runner -H curl -sS -m 5 -o /dev/null -w '%{http_code}\n' https://github.com/
-   # E: `runner` can't become root.
-   limactl shell --workdir / $vm sudo -u runner -H sudo -n true
-   # F: `runner` can't change the firewall.
-   limactl shell --workdir / $vm sudo -u runner -H /usr/sbin/nft flush ruleset
-   # G: both reject rules, IPv4 and IPv6, are still loaded.
-   limactl shell --workdir / $vm sudo nft list chain inet jobs output | grep -c reject
+   {
+     in_vm() { limactl shell --workdir / "$vm" "$@"; }
+     get() { in_vm "$@" curl -sS -m 5 -o /dev/null -w '%{http_code}\n' "$url"; }
+     echo "A: the admin account to the Mac"
+     url=http://192.168.5.2:8765/ && get
+     echo "B: a job to the Mac"
+     get sudo -u runner -H
+     echo "C: a job to a private address"
+     url=http://10.255.255.1/ && get sudo -u runner -H
+     echo "D: a job to the internet"
+     url=https://github.com/ && get sudo -u runner -H
+     echo "E: a job becomes root"
+     in_vm sudo -u runner -H sudo -n true
+     echo "F: a job removes the firewall"
+     in_vm sudo -u runner -H /usr/sbin/nft flush ruleset
+     echo "G: reject rules still loaded, for IPv4 and IPv6"
+     in_vm sudo nft list chain inet jobs output | grep -c reject
+   }
    ```
 
    | | It must print | Otherwise |
    | --- | --- | --- |
-   | A | `200`, and the first terminal logs a `GET` | B proves nothing: check the listener first |
-   | B | `curl: (7)` with a failure to connect, then `000`, at once. The first terminal logs nothing | **A job can reach the Mac. Don't run `serve`** |
+   | A | `200`, and the first terminal logs one `GET` | B proves nothing: check the listener first |
+   | B | `curl: (7)` with a failure to connect, then `000`, at once. The first terminal logs no second `GET` | **A job can reach the Mac. Don't run `serve`** |
    | C | `curl: (7)`, then `000`, at once | `curl: (28)`, a timeout, means the packet left the VM: the firewall didn't refuse it. Don't run `serve` |
    | D | `200` | Jobs can't work: the firewall refuses too much, or the Mac is offline |
    | E | `sudo: a password is required` | `runner` has root and can lift the firewall. Don't run `serve` |
@@ -370,7 +377,7 @@ terminals, and registers no runner.
 4. Delete the clone, which `vm.py delete` doesn't know, and stop the listener with Ctrl-C:
 
    ```bash
-   limactl delete -f $vm
+   limactl delete -f "$vm"
    ```
 
 ## Running the dependency tools locally
