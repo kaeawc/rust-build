@@ -5,7 +5,8 @@
 # manifests/<tool>.json); for any other version it falls back to building or binstalling.
 # actionlint-py is the PyPI wheel of actionlint (install-action doesn't ship actionlint).
 # bun: the web workflows' BUN_VERSION must match (an e2e test checks it). strip:web
-# A tool scripts/cloud-env-setup.sh downloads as a tarball has its SHA-256 in ci/tools.sha256.
+# A tool scripts/cloud-env-setup.sh or scripts/ci/repo-rules.sh downloads as a tarball has its
+# SHA-256 in ci/tools.sha256.
 # The formal checks (scripts/verify.sh, docs/verification.md) install their own: tla2tools.jar is
 # fetched and checked against ci/tools.sha256 (stay on a release: v1.8.0 is a pre-release rebuilt
 # daily, so its checksum changes), and kani-verifier is `cargo install`ed only by the steps that
@@ -34,3 +35,4 @@ bun                    1.4.5     -
 # strip:web end
 tla2tools              1.7.4     -
 kani-verifier          0.68.0    -
+repo-rules             0.1.0

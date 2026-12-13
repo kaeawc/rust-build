@@ -115,6 +115,7 @@ cargo fmt --all
 cargo deny check             # dependency policy (cargo binstall cargo-deny)
 scripts/cross-clippy.sh x86_64-pc-windows-msvc   # lint another target's cfg arms (also aarch64-apple-darwin)
 scripts/check-unsafe.sh      # unsafe only in listed boundary crates, with SAFETY lints
+scripts/ci/repo-rules.sh origin/main   # repo-rules.toml
 cd desktop && cargo test     # Rune headless view tests
 make web-test                # web: lint, types, unit tests + coverage gate, knip, build (bun)
 make web-e2e                 # web: Playwright + axe against rb serve --features web

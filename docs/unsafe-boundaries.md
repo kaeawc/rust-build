@@ -48,6 +48,7 @@ and nobody scatters `#[allow]`s or drops the workspace lints to get there.
    `cargo +nightly miri test -p <crate>`. For FFI-heavy crates, AddressSanitizer
    (`RUSTFLAGS=-Zsanitizer=address`, nightly, Linux) is the complement.
 
-6. **List it.** Add the crate to "Unsafe boundaries" in AGENTS.md in the same PR.
+6. **List it.** Add the crate to "Unsafe boundaries" in AGENTS.md, and to `allow` in the `unsafe` rule of
+   `repo-rules.toml`, in the same PR.
    `scripts/check-unsafe.sh` (CI `fmt` job) fails on `unsafe` outside listed paths and on a listed
    crate missing the boundary lints.
