@@ -93,9 +93,11 @@ mod tests {
     /// `rules.rs` and to `not_rust` in `scripts/ci/changes.sh`.
     #[test]
     fn rust_jobs_scripts_are_rust() {
+        const WORKFLOW: &str = ".github/workflows/ci.yml";
+        const TOOLCHAIN: &str = ".github/actions/toolchain/action.yml";
         let root = repo_root();
         let read = |path: &str| std::fs::read_to_string(root.join(path)).unwrap_or_else(|e| panic!("{path}: {e}"));
-        let workflow = read(".github/workflows/ci.yml");
+        let workflow = read(WORKFLOW);
         let (_, jobs) = workflow.split_once("\njobs:\n").expect("ci.yml has jobs");
         // One text per job: a job's id is the only key indented by exactly two spaces.
         let mut texts: Vec<(String, String)> = Vec::new();
@@ -120,20 +122,29 @@ mod tests {
             .filter(|p| (p.starts_with("scripts/") || p.starts_with("ci/")) && !p.contains(".test."))
             .collect();
         let mut todo: Vec<String> = texts.into_iter().map(|(_, text)| text).collect();
-        todo.push(read(".github/actions/toolchain/action.yml"));
+        todo.push(read(TOOLCHAIN));
         let mut used = std::collections::BTreeSet::new();
         while let Some(text) = todo.pop() {
             for script in &scripts {
                 let name = script.rsplit('/').next().unwrap_or(script);
                 if !used.contains(script) && names(&text, name) {
                     used.insert(script.clone());
-                    todo.push(read(script));
+                    // changes.sh names the scripts it classifies; it runs none of them.
+                    if script != "scripts/ci/changes.sh" {
+                        todo.push(read(script));
+                    }
                 }
             }
         }
         assert!(used.contains("scripts/ci/target-cap.sh"), "found through recover.sh: {used:?}");
         let skipped: Vec<&String> = used.iter().filter(|p| not_rust(p)).collect();
         assert!(skipped.is_empty(), "lint, cross or test runs these, and a change to them skips those jobs: {skipped:?}");
+
+        // This test reads them, which the `Reads` workflow would report on main.
+        used.extend([WORKFLOW, TOOLCHAIN].map(str::to_owned));
+        let (known, _) = audit_checkout(&root).unwrap_or_else(|e| panic!("{e}"));
+        let missing: Vec<&String> = used.iter().filter(|p| !known.iter().any(|r| r.input == reads::Input::Path((*p).clone()))).collect();
+        assert!(missing.is_empty(), "declare these in {}: {missing:?}", reads::DECLARED);
     }
 
     #[test]

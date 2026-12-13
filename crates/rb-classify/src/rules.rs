@@ -63,6 +63,7 @@ const NOT_RUST: &[Pat] = &[
     Pat::Prefix(".github/workflows/"),
     Pat::Prefix("scripts/"),
     Pat::Prefix("ci/vm/"),
+    Pat::Exact("ci/Dockerfile"),
     Pat::Prefix(".githooks/"),
     Pat::Exact("Makefile"),
     Pat::Exact("repo-rules.toml"),
