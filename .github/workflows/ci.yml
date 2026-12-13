@@ -46,14 +46,17 @@ jobs:
   # Formatting needs no compilation and no cache: seconds, and the fastest signal.
   fmt:
     if: contains(format(',{0},', inputs.jobs || github.event.client_payload.jobs || 'all'), ',fmt,') || (inputs.jobs || github.event.client_payload.jobs || 'all') == 'all'
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.LINUX_VM_POOL && vars.LINUX_VM_POOL == github.event.pull_request.user.login && vars.LINUX_VM_POOL == github.actor && vars.LINUX_VM_POOL == github.triggering_actor && github.event.pull_request.head.repo.full_name == github.repository && format('vm-{0}-{1}-fmt', github.run_id, github.run_attempt) || 'ubuntu-latest' }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           ref: ${{ inputs.ref || github.event.client_payload.ref }}
+      - if: runner.environment == 'self-hosted'
+        run: scripts/ci/vm-tools.sh
       - uses: ./.github/actions/toolchain
+        if: runner.environment == 'github-hosted'
         with:
           save: "true"
       - run: cargo fmt --all --check
@@ -69,7 +72,7 @@ jobs:
   # TLC on the TLA+ safety configs when a spec changed (docs/verification.md).
   scripts:
     if: contains(format(',{0},', inputs.jobs || github.event.client_payload.jobs || 'all'), ',scripts,') || (inputs.jobs || github.event.client_payload.jobs || 'all') == 'all'
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.LINUX_VM_POOL && vars.LINUX_VM_POOL == github.event.pull_request.user.login && vars.LINUX_VM_POOL == github.actor && vars.LINUX_VM_POOL == github.triggering_actor && github.event.pull_request.head.repo.full_name == github.repository && format('vm-{0}-{1}-scripts', github.run_id, github.run_attempt) || 'ubuntu-latest' }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -81,12 +84,17 @@ jobs:
         run: scripts/ci/changes.sh
         env:
           EVENT: ${{ github.event_name }}
+      - if: runner.environment == 'self-hosted'
+        run: scripts/ci/vm-tools.sh
       - id: tools
+        if: runner.environment == 'github-hosted'
         run: echo "list=$(scripts/ci/tools.sh install-action shellcheck typos zizmor)" >> "$GITHUB_OUTPUT"
       - uses: taiki-e/install-action@ddbdb3c12fbe943b2930a6348dda5ca57d70454f # v2.90.18
+        if: runner.environment == 'github-hosted'
         with:
           tool: ${{ steps.tools.outputs.list }}
       - name: actionlint (PyPI wheel, pinned in ci/tools.txt)
+        if: runner.environment == 'github-hosted'
         run: pip install --user --no-deps "actionlint-py==$(scripts/ci/tools.sh version actionlint-py)"
       - run: scripts/lint.sh --require
       # The runner image has Java; the pinned tla2tools.jar is downloaded and checksummed. The
@@ -98,12 +106,14 @@ jobs:
   # Clippy runs in check mode (metadata only, no codegen or linking) with its own cache.
   lint:
     if: contains(format(',{0},', inputs.jobs || github.event.client_payload.jobs || 'all'), ',lint,') || (inputs.jobs || github.event.client_payload.jobs || 'all') == 'all'
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.LINUX_VM_POOL && vars.LINUX_VM_POOL == github.event.pull_request.user.login && vars.LINUX_VM_POOL == github.actor && vars.LINUX_VM_POOL == github.triggering_actor && github.event.pull_request.head.repo.full_name == github.repository && format('vm-{0}-{1}-lint', github.run_id, github.run_attempt) || 'ubuntu-latest' }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # A VM of the pool comes with main's build in target/ (docs/ci.md).
+          clean: ${{ runner.environment == 'github-hosted' }}
           ref: ${{ inputs.ref || github.event.client_payload.ref }}
           fetch-depth: 2
       # Docs- or web-only PR: the steps below skip and the check stays green.
@@ -111,9 +121,11 @@ jobs:
         run: scripts/ci/changes.sh
         env:
           EVENT: ${{ github.event_name }}
-      - if: steps.changes.outputs.rust == 'true'
+      - if: runner.environment == 'self-hosted' && steps.changes.outputs.rust == 'true'
+        run: scripts/ci/vm-tools.sh
+      - if: steps.changes.outputs.rust == 'true' && runner.environment == 'github-hosted'
         uses: ./.github/actions/toolchain
-      - if: steps.changes.outputs.rust == 'true'
+      - if: steps.changes.outputs.rust == 'true' && runner.environment == 'github-hosted'
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: lint
@@ -187,18 +199,22 @@ jobs:
   # licenses, sources. Reads Cargo.lock only — no compilation.
   deny:
     if: contains(format(',{0},', inputs.jobs || github.event.client_payload.jobs || 'all'), ',deny,') || (inputs.jobs || github.event.client_payload.jobs || 'all') == 'all'
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.LINUX_VM_POOL && vars.LINUX_VM_POOL == github.event.pull_request.user.login && vars.LINUX_VM_POOL == github.actor && vars.LINUX_VM_POOL == github.triggering_actor && github.event.pull_request.head.repo.full_name == github.repository && format('vm-{0}-{1}-deny', github.run_id, github.run_attempt) || 'ubuntu-latest' }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           ref: ${{ inputs.ref || github.event.client_payload.ref }}
+      - if: runner.environment == 'self-hosted'
+        run: scripts/ci/vm-tools.sh
       - id: tools
+        if: runner.environment == 'github-hosted'
         shell: bash
         # Pinned in ci/tools.txt (one version for CI and `make tools`).
         run: echo "list=$(scripts/ci/tools.sh install-action cargo-deny cargo-shear)" >> "$GITHUB_OUTPUT"
       - uses: taiki-e/install-action@ddbdb3c12fbe943b2930a6348dda5ca57d70454f # v2.90.18
+        if: runner.environment == 'github-hosted'
         with:
           tool: ${{ steps.tools.outputs.list }}
       - run: cargo deny --locked check
@@ -212,7 +228,7 @@ jobs:
   # read at run time, so a re-run sees it).
   semver:
     if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.LINUX_VM_POOL && vars.LINUX_VM_POOL == github.event.pull_request.user.login && vars.LINUX_VM_POOL == github.actor && vars.LINUX_VM_POOL == github.triggering_actor && github.event.pull_request.head.repo.full_name == github.repository && format('vm-{0}-{1}-semver', github.run_id, github.run_attempt) || 'ubuntu-latest' }}
     timeout-minutes: 20
     permissions:
       contents: read
@@ -237,14 +253,16 @@ jobs:
             check=false
           elif [[ -n "$crates" ]]; then check=true; else check=false; fi
           echo "check=$check" >> "$GITHUB_OUTPUT"
-      - if: steps.released.outputs.check == 'true'
+      - if: runner.environment == 'self-hosted' && steps.released.outputs.check == 'true'
+        run: scripts/ci/vm-tools.sh
+      - if: steps.released.outputs.check == 'true' && runner.environment == 'github-hosted'
         uses: ./.github/actions/toolchain
       - id: tools
-        if: steps.released.outputs.check == 'true'
+        if: steps.released.outputs.check == 'true' && runner.environment == 'github-hosted'
         shell: bash
         # Pinned in ci/tools.txt (one version for CI and `make tools`).
         run: echo "list=$(scripts/ci/tools.sh install-action cargo-semver-checks)" >> "$GITHUB_OUTPUT"
-      - if: steps.released.outputs.check == 'true'
+      - if: steps.released.outputs.check == 'true' && runner.environment == 'github-hosted'
         uses: taiki-e/install-action@ddbdb3c12fbe943b2930a6348dda5ca57d70454f # v2.90.18
         with:
           tool: ${{ steps.tools.outputs.list }}
@@ -255,12 +273,14 @@ jobs:
   # Tests through nextest: one process per test, parallel across binaries, JUnit output.
   test:
     if: contains(format(',{0},', inputs.jobs || github.event.client_payload.jobs || 'all'), ',test,') || (inputs.jobs || github.event.client_payload.jobs || 'all') == 'all'
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.LINUX_VM_POOL && vars.LINUX_VM_POOL == github.event.pull_request.user.login && vars.LINUX_VM_POOL == github.actor && vars.LINUX_VM_POOL == github.triggering_actor && github.event.pull_request.head.repo.full_name == github.repository && format('vm-{0}-{1}-test', github.run_id, github.run_attempt) || 'ubuntu-latest' }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # A VM of the pool comes with main's build in target/ (docs/ci.md).
+          clean: ${{ runner.environment == 'github-hosted' }}
           ref: ${{ inputs.ref || github.event.client_payload.ref }}
           fetch-depth: 2
       # Docs- or web-only PR: the steps below skip and the check stays green.
@@ -268,19 +288,21 @@ jobs:
         run: scripts/ci/changes.sh
         env:
           EVENT: ${{ github.event_name }}
-      - if: steps.changes.outputs.rust == 'true'
+      - if: runner.environment == 'self-hosted' && steps.changes.outputs.rust == 'true'
+        run: scripts/ci/vm-tools.sh
+      - if: steps.changes.outputs.rust == 'true' && runner.environment == 'github-hosted'
         uses: ./.github/actions/toolchain
-      - if: steps.changes.outputs.rust == 'true'
+      - if: steps.changes.outputs.rust == 'true' && runner.environment == 'github-hosted'
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: test
           save-if: ${{ github.event_name == 'push' }}
       - id: tools
-        if: steps.changes.outputs.rust == 'true'
+        if: steps.changes.outputs.rust == 'true' && runner.environment == 'github-hosted'
         shell: bash
         # Pinned in ci/tools.txt (one version for CI and `make tools`).
         run: echo "list=$(scripts/ci/tools.sh install-action cargo-nextest)" >> "$GITHUB_OUTPUT"
-      - if: steps.changes.outputs.rust == 'true'
+      - if: steps.changes.outputs.rust == 'true' && runner.environment == 'github-hosted'
         uses: taiki-e/install-action@ddbdb3c12fbe943b2930a6348dda5ca57d70454f # v2.90.18
         with:
           tool: ${{ steps.tools.outputs.list }}
@@ -474,7 +496,7 @@ jobs:
   ci:
     if: always()
     needs: [fmt, scripts, lint, features, deny, semver, test, integration, coverage, build]
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.LINUX_VM_POOL && vars.LINUX_VM_POOL == github.event.pull_request.user.login && vars.LINUX_VM_POOL == github.actor && vars.LINUX_VM_POOL == github.triggering_actor && github.event.pull_request.head.repo.full_name == github.repository && format('vm-{0}-{1}-ci', github.run_id, github.run_attempt) || 'ubuntu-latest' }}
     timeout-minutes: 5
     permissions:
       contents: read

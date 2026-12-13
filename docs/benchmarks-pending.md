@@ -36,9 +36,9 @@ a row, delete its bullet.
   d411403 b99d280`). After (#142: browser from the cache, apt only for a missing library): one
   run so far, 13 s, of which 6 s is the `install-deps --dry-run` check. Measure 3 main pushes
   that hit the cache.
-- **PR wall time with the fast checks only.** C1 and C2 were measured while PRs still ran `build`, `coverage`,
-  `features`, `integration` and the browser tests.
+- **`web.yml` wall time on PRs without the browser tests.** C2 was measured while PRs still ran them.
+  C22 is `ci.yml`'s.
 - **Bazel on BuildBuddy's machines.** `bazel test --config=rbe --config=clippy //...` after editing one
   crate, and with nothing changed, next to the Cargo `test` and `lint` jobs.
-- **PR wall time with the fast checks only.** C1 and C2 were measured while PRs still ran `build`
-  and the browser tests.
+- **A whole pull request run in the VM pool.** C21 has the jobs' commands only. Push to green on the
+  pool, beside C22, needs a run with real runners.

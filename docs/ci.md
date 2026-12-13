@@ -143,7 +143,7 @@ and yamllint (actionlint already parses every workflow).
 
 ## Self-hosted runners
 
-The Hosts workflow can run its macOS or Windows tests on the repository's own machines. Set the
+For `ci.yml`'s pull request jobs, see the next section. The Hosts workflow can run its macOS or Windows tests on the repository's own machines. Set the
 repository variable `MACOS_RUNNER_POOL` or `WINDOWS_RUNNER_POOL` to the pool's labels as a JSON
 array (`["self-hosted","macOS","ARM64"]`); unset, the job uses the hosted runner. The `route`
 job (`scripts/ci/runner.sh`, tested by `runner.test.sh`) picks the runner, and uses the pool only
@@ -160,6 +160,61 @@ a warning naming the expected and the actual repository instead of quietly movin
 (found only on the bill). After a transfer or rename, update `.github/home-repository` with the
 rest of [the transfer checklist](template.md#transferring-the-repository). Each route decision
 is an annotation on the run: a notice when the pool is used or a fork PR is kept off it.
+
+## Pull requests in a VM on your Mac
+
+Off by default. `scripts/ci/vm.py` can run your own pull requests' `ci.yml` jobs in throwaway Linux
+VMs on an Apple silicon Mac, with the tools installed and main's build already in `target/`. The
+jobs' commands take about 11 s there, on a busy laptop, after an edit that rebuilds every crate
+([C21](benchmarks.md#ci-wall-time)). It needs [Lima](https://lima-vm.io), and `gh` signed in as an
+admin of the repository.
+
+```bash
+scripts/ci/vm.py bake     # build the base VM, a few minutes
+scripts/ci/vm.py serve    # serve jobs until Ctrl-C
+```
+
+`serve` keeps one clone of the base booted. It sets the repository variable `LINUX_VM_POOL` to your
+login when that clone is ready, and deletes the variable when it ends. Each `runs-on` in `ci.yml`
+that reads the variable sends a pull request there only if you opened it, from a branch of this
+repository, and you started the run. Everything else, forks and Dependabot included, uses GitHub's
+machines.
+
+For each such run, `serve`:
+
+1. checks with GitHub's API that the run is a pull request, from this repository, started by you;
+2. registers a just-in-time runner for each job that waits for one, good for one job, with a label
+   that names the run;
+3. starts them in the booted clone, and boots the next one;
+4. deletes the clone when the run ends, and the runners that got no job.
+
+While nothing runs, the base catches up with main's code and tools, at most every 10 minutes. After a
+change to `ci/vm/lima.yaml` or `ci/vm/provision.sh`, run `bake` again. Two runs go at once,
+each with 8 CPUs and 12 GiB.
+
+**What protects the Mac, and what doesn't.** This repository is public, and a fork can edit `runs-on`
+in its own pull request.
+
+- **Approval is the first barrier.** Keep "Require approval for all external contributors" on in
+  Settings → Actions, and read a fork's workflow changes before you approve a run.
+- Step 1 never registers a runner for a fork's run. But the labels can be read from public run ids,
+  so a job of an approved fork run can already be waiting for the label when your run's runner comes.
+  Only approval prevents that.
+- In the VM, a hook checks the job's event and kills the runners when it isn't yours. A workflow that
+  expects the hook can get around it, so don't count on it.
+- Code that gets that far runs beside your run's other jobs, as the same user. It can change their
+  results, so **it could turn your `ci` check green**. Main still checks everything after the merge.
+- It stays in the VM, which is deleted after the run, mounts nothing of the Mac and forwards no port.
+  Jobs have no sudo, and a firewall that only root can change refuses them private networks, the
+  Mac's `localhost` included. Names still resolve through the Mac's resolver.
+
+**What differs from GitHub's machines.** The VM is arm64, so x86_64-only code is first compiled on
+main. A pull request that changes a pinned tool or toolchain installs its own version first
+(`scripts/ci/vm-tools.sh`).
+
+**When the Mac sleeps or `serve` is killed**, the variable stays on and new runs wait for it. Either
+start `serve` again, or turn the pool off with `scripts/ci/vm.py off`, then cancel the waiting runs
+and run them again. `status` shows what is there, and `delete` removes every VM.
 
 ## Running the dependency tools locally
 
