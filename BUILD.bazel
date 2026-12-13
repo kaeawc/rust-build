@@ -28,7 +28,6 @@ filegroup(
             "SECURITY.md",
             "changelog.d/**",
             "ci/**",
-            "clippy.toml",
             "deny.toml",
             "desktop/Cargo.*",  # strip:desktop
             "docker-compose.yml",
