@@ -68,7 +68,14 @@ step_missing() {
   case "$1" in
     deny) command -v cargo-deny >/dev/null 2>&1 || echo "cargo-deny not installed: make tools" ;;
     unsafe)
-      bash -c '((BASH_VERSINFO[0] * 100 + BASH_VERSINFO[1] >= 404))' || echo "needs bash 4.4 or newer on PATH" ;;
+      if ! python3 -c 'import tomllib' 2>/dev/null; then
+        echo "needs python 3.11 or newer on PATH"
+      else
+        # Exit 2: no prebuilt binary for this machine. CI still checks it.
+        local rc=0
+        "$PREPUSH_DIR/ci/pinned-binary.sh" kaeawc/repo-rules >/dev/null 2>&1 || rc=$?
+        [[ $rc -ne 2 ]] || echo "no prebuilt repo-rules for $(uname -sm)"
+      fi ;;
     shear) command -v cargo-shear >/dev/null 2>&1 || echo "cargo-shear not installed: cargo binstall cargo-shear" ;;
     web) command -v bun >/dev/null 2>&1 || echo "bun not installed" ;; # strip:web
   esac
@@ -120,8 +127,8 @@ plan_steps() {
       rust-toolchain.toml | rustfmt.toml | clippy.toml) rust=1; desktop=1 ;;
        .cargo/* | .config/nextest.toml) rust=1 ;;
       *.rs) rust=1 ;;
-      # The unsafe-boundary list lives in AGENTS.md.
-      AGENTS.md | scripts/check-unsafe.sh) unsafe=1 ;;
+      # The unsafe-boundary list lives in repo-rules.toml.
+      repo-rules.toml | scripts/check-unsafe.sh) unsafe=1 ;;
       scripts/prepush.sh | scripts/prepush.test.sh | scripts/install-hooks.sh | .githooks/*) self=1 ;;
     esac
   done <<<"$paths"

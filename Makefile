@@ -32,7 +32,7 @@ fmt:
 deny:             ## dependency policy: duplicates, banned crates, advisories, licenses
 	cargo deny check
 
-unsafe:           ## unsafe only in the boundary crates AGENTS.md lists
+unsafe:           ## unsafe only in the boundary crates repo-rules.toml lists
 	scripts/check-unsafe.sh
 
 ci:               ## CI's commands, fastest first (coverage, integration, cross-target clippy stay in CI); `scripts/prepush.sh` alone runs only what your change affects

@@ -87,7 +87,7 @@ jobs:
           # rustfmt directly (not `cargo fmt`) so the desktop workspace's Rune git dep isn't fetched.
           checks+=(fmt-desktop 'rustfmt --check --edition 2024 desktop/src/main.rs')
           # strip:desktop end
-          # `unsafe` only in the boundary crates AGENTS.md lists (docs/unsafe-boundaries.md).
+          # `unsafe` only in the boundary crates repo-rules.toml lists, under their lints (docs/unsafe-boundaries.md).
           checks+=(unsafe scripts/check-unsafe.sh)
           # Written rules about this repository's own files (repo-rules.toml), with a pinned binary.
           checks+=(repo-rules scripts/ci/repo-rules.sh)

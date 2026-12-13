@@ -17,7 +17,7 @@ doctest = false
 # `forbid` can't be relaxed from inside the crate. So it repeats every workspace lint (a test in
 # src/lib.rs fails when one is missing) with `unsafe_code` lowered to `deny`, which lets only
 # the modules that hold `#![expect(unsafe_code, reason = "...")]` use unsafe, and adds the lints that make every
-# unsafe block carry a `// SAFETY:` comment. List the crate in AGENTS.md (`scripts/check-unsafe.sh`).
+# unsafe block carry a `// SAFETY:` comment. List the crate in repo-rules.toml (docs/unsafe-boundaries.md).
 [lints.rust]
 unsafe_code = "deny"
 unused_must_use = "deny"
