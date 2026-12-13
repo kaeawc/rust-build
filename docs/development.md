@@ -381,13 +381,15 @@ free disk before a build starts. After every gate, `target/` holds 629 MB in the
 
 Switch it on with `RB_LOW_DISK=1`. Without the variable, `scripts/low-disk.sh` switches it on by
 itself when the disk holding `target/` has less than 20 GB free (`RB_LOW_DISK_FREE_GB`) or the
-host has less than 8 GB of RAM (`RB_LOW_DISK_RAM_GB`); `RB_LOW_DISK=0` keeps it off. In the mode:
+host has less than 8 GB of RAM (`RB_LOW_DISK_RAM_GB`); `RB_LOW_DISK=0` keeps it off. In a
+container, RAM is its cgroup's memory limit when that is lower than the host's. In the mode:
 
 - `CARGO_INCREMENTAL=0` and `CARGO_PROFILE_DEV_DEBUG=0`: no `incremental/` and no debuginfo;
 - `CARGO_BUILD_JOBS`: one job per 1.5 GiB of RAM, at most the CPU count (2 on a 4 GiB VM); a
   value you set wins;
 - before building, `target/*/incremental` and the output of other target triples (what
-  `scripts/cross-clippy.sh` leaves) are deleted;
+  `scripts/cross-clippy.sh` leaves) are deleted; other directories, such as `cargo llvm-cov`'s
+  `target/llvm-cov-target`, are kept;
 - a preflight fails with "N GB free, need M" before a build instead of an ENOSPC mid-link. It
   needs 3 GB in the mode and 6 GB otherwise; set `RB_MIN_FREE_GB` to change that.
 
