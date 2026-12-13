@@ -138,7 +138,7 @@ Keep them thin: logic stays in safe crates. To add one, follow `docs/unsafe-boun
 - `crates/rb-tokens` — HS256 tokens.
 - `crates/rb-attest` — pre-push attestations: tree key, signed statement, signer allowlist, verify; the `rb-attest` binary (docs/attest.md).
 - `crates/rb-testkit` — test support (dev-dependency only): `Scratch` directories removed on drop.
-- `crates/rb-classify` — CI change classifier (`changes.sh`'s rules, kept in step by a test), per-job inputs, audit of files tests read (`ci/runtime-reads.txt`), and of an strace log of a test run (`trace.rs`, `reads.yml` on main).
+- `crates/rb-classify` — CI change classifier (the path rules of `ci/paths.txt`, shared with `changes.sh` and `prepush.sh`; a test keeps the matchers in step), per-job inputs, audit of files tests read (`ci/runtime-reads.txt`), and of an strace log of a test run (`trace.rs`, `reads.yml` on main).
 - `crates/rb-tls` — rustls (ring) server/client configs, self-signed certs, key file permissions (`keyfile`: the `cfg`-gating example).
 - `crates/rb-server` — axum router (`api.rs`), capability table (`methods.rs`) and its MCP front (`mcp.rs`), serve loop (`serve.rs`), state/probes, traffic recorder, `UserStore`.
 - `crates/rb-db` — Postgres pool + TLS (`pg.rs`, feature `postgres`), golang-migrate-compatible migrations (`migrate.rs`, files in `crates/rb-db/migrations`), `ValkeyCache` (`valkey.rs`, feature `valkey`). Features on `apps/rb`: `postgres`, `valkey`, `full`.

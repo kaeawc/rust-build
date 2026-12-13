@@ -5,7 +5,7 @@
 //! its last commit changed; a dispatch runs every harness, so a red one can be bisected.
 
 use crate::git;
-use crate::rules::{Outcome, classify, kani_crates};
+use crate::rules::{Outcome, Rules, kani_crates};
 use std::path::Path;
 
 /// The outcome for `event` (`GITHUB_EVENT_NAME`; empty when unset) on the checkout at `root`.
@@ -13,12 +13,12 @@ pub fn decide(root: &Path, event: &str) -> Result<Outcome, String> {
     if event == "pull_request" {
         // A PR checkout is the merge commit; its first parent is the base branch tip.
         let paths = git::changed(root)?;
-        return Ok(Outcome { kani: Vec::new(), ..classify(root, paths.iter().map(String::as_str)) });
+        return Ok(Outcome { kani: Vec::new(), ..Rules::load(root)?.classify(root, paths.iter().map(String::as_str)) });
     }
     let kani = match event {
         "push" => {
             let paths = if git::has_parent(root) { git::changed(root)? } else { git::tracked(root)? };
-            classify(root, paths.iter().map(String::as_str)).kani
+            Rules::load(root)?.classify(root, paths.iter().map(String::as_str)).kani
         }
         e if e.ends_with("_dispatch") => kani_crates(root),
         _ => Vec::new(),
@@ -65,6 +65,9 @@ mod tests {
         let dir = Scratch::new("classify-events");
         let root: &Path = &dir;
         run(root, &["init", "-q"]);
+        let manifest_dir = std::env::var_os("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR");
+        let rules = std::fs::read_to_string(Path::new(&manifest_dir).join("../../ci/paths.txt")).expect("read the path rules");
+        write(&root.join(crate::rules::PATHS_TXT), &rules);
         write(&root.join("crates/proved/src/lib.rs"), HARNESS);
         write(&root.join("apps/none/src/main.rs"), "fn main() {}\n");
         commit(root, "first");

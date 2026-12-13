@@ -1,7 +1,7 @@
 //! Maps a change to the CI jobs it needs and lists each job's inputs (#107).
 //!
-//! - [`rules`]: which jobs a path needs, the rules of `scripts/ci/changes.sh` (which CI still runs
-//!   as each job's first step; a test keeps the two in step).
+//! - [`rules`]: which jobs a path needs, from `ci/paths.txt` as `scripts/ci/changes.sh` reads it
+//!   (which CI still runs as each job's first step; a test keeps the two in step).
 //! - [`event`]: what a CI event runs (`EVENT=… changes.sh`).
 //! - [`inputs`]: each job's input set: the tracked paths a change to which runs it, the set a result
 //!   cache key hashes (#105).
@@ -15,21 +15,21 @@ pub mod reads;
 pub mod rules;
 pub mod trace;
 
-use rules::{Formal, formal, not_rust, release_tests};
+use rules::{Formal, Rules};
 use std::path::Path;
 
 /// Every `(job, path)`: `path` is an input of `job`. Jobs are `rust`, `tla`, `loom`,
 /// `kani:<crate>` and `release` (the e2e release-script tests); a path may be an input of several.
-pub fn inputs(root: &Path, tracked: &[String]) -> Vec<(String, String)> {
+pub fn inputs(rules: &Rules, root: &Path, tracked: &[String]) -> Vec<(String, String)> {
     let mut out = Vec::new();
     for path in tracked {
-        if !not_rust(path) {
+        if !rules.not_rust(path) {
             out.push(("rust".to_owned(), path.clone()));
         }
-        if release_tests(path) {
+        if rules.release_tests(path) {
             out.push(("release".to_owned(), path.clone()));
         }
-        let mut jobs: Vec<Formal> = formal(root, path);
+        let mut jobs: Vec<Formal> = rules.formal(root, path);
         jobs.sort();
         jobs.dedup();
         for job in jobs {
@@ -50,15 +50,16 @@ pub fn inputs(root: &Path, tracked: &[String]) -> Vec<(String, String)> {
 /// jobs run, and code built elsewhere (a skill's template, say) is not, nor would its change rerun this.
 #[expect(clippy::case_sensitive_file_extension_comparisons, reason = "a Rust source is `*.rs`, as cargo names them")]
 pub fn audit_checkout(root: &Path) -> Result<(Vec<reads::Read>, Vec<reads::Finding>), String> {
+    let rules = Rules::load(root)?;
     let tracked = git::tracked(root)?;
     let mut all = Vec::new();
-    for source in tracked.iter().filter(|p| p.ends_with(".rs") && !not_rust(p)) {
+    for source in tracked.iter().filter(|p| p.ends_with(".rs") && !rules.not_rust(p)) {
         let Ok(bytes) = std::fs::read(root.join(source)) else { continue };
         all.extend(reads::scan(source, reads::crate_of(source, &tracked), &String::from_utf8_lossy(&bytes)));
     }
     let text = std::fs::read_to_string(root.join(reads::DECLARED)).unwrap_or_default();
     all.extend(reads::declared(&text));
-    let findings = reads::audit(&all, &tracked, &reads::accepted(&text));
+    let findings = reads::audit(&rules, &all, &tracked, &reads::accepted(&text));
     Ok((all, findings))
 }
 
@@ -72,8 +73,8 @@ mod tests {
     }
 
     /// Every file a test in this repository reads from the checkout reruns the Rust jobs when it
-    /// changes. A failure names the reader and the path: make the path run the Rust jobs (in
-    /// `rules.rs` and `scripts/ci/changes.sh`), or read something else.
+    /// changes. A failure names the reader and the path: make the path run the Rust jobs (`rust` in
+    /// `ci/paths.txt`), or read something else.
     #[test]
     fn no_read_in_this_repository_can_be_skipped() {
         let (all, findings) = audit_checkout(&repo_root()).unwrap_or_else(|e| panic!("{e}"));
@@ -92,8 +93,8 @@ mod tests {
     }
 
     /// Every script that `lint`, `cross` or `test` runs on a pull request, itself or through another
-    /// script, reruns them when it changes. A failure names a script to add to `ALWAYS_RUST` in
-    /// `rules.rs` and to `not_rust` in `scripts/ci/changes.sh`.
+    /// script, reruns them when it changes. A failure names a script to give `rust` in
+    /// `ci/paths.txt`.
     #[test]
     fn rust_jobs_scripts_are_rust() {
         const WORKFLOW: &str = ".github/workflows/ci.yml";
@@ -140,7 +141,8 @@ mod tests {
             }
         }
         assert!(used.contains("scripts/ci/target-cap.sh"), "found through recover.sh: {used:?}");
-        let skipped: Vec<&String> = used.iter().filter(|p| not_rust(p)).collect();
+        let rules = rules::checkout_rules();
+        let skipped: Vec<&String> = used.iter().filter(|p| rules.not_rust(p)).collect();
         assert!(skipped.is_empty(), "lint, cross or test runs these, and a change to them skips those jobs: {skipped:?}");
 
         // This test reads them, which the `Reads` workflow would report on main.
@@ -154,7 +156,7 @@ mod tests {
     fn inputs_follow_the_rules() {
         let tracked: Vec<String> =
             ["Cargo.lock", "crates/rb-core/src/quota.rs", "docs/ci.md", "docs/verification/JobLease.cfg"].map(str::to_owned).into();
-        let got = inputs(&repo_root(), &tracked);
+        let got = inputs(&rules::checkout_rules(), &repo_root(), &tracked);
         let want = [
             ("loom", "Cargo.lock"),
             ("loom", "crates/rb-core/src/quota.rs"),
@@ -167,15 +169,18 @@ mod tests {
         assert_eq!(got, want);
     }
 
-    /// The Rust rules decide every tracked path (and a few that aren't there) as `changes.sh`
-    /// does: one bash process runs its `not_rust`, `release_tests` and `formal` functions over the list.
+    /// The Rust port decides every tracked path (and a few that aren't there) as `changes.sh` does:
+    /// one bash process runs its `load_rules`, `needs_of`, `kani_crates` and `formal` functions over
+    /// the list. The rules are the same file; this checks the two matchers and the rules that read
+    /// a file's contents.
     #[cfg(unix)]
     #[test]
     fn rules_agree_with_changes_sh_on_every_tracked_path() {
         let root = repo_root();
         let mut paths = git::tracked(&root).unwrap_or_else(|e| panic!("{e}"));
         paths.extend(
-            ["docs/new.md", "NEW.md", ".github/new.md", "LICENSE-X", "crates/x/src/a.rs", ".github/workflows/new.yml"].map(str::to_owned),
+            ["docs/new.md", "NEW.md", ".github/new.md", "LICENSE-X", "crates/x/src/a.rs", ".github/workflows/new.yml", "x/y.md", "a.rs"]
+                .map(str::to_owned),
         );
         paths.push("web/new.ts".to_owned()); // strip:web
         paths.push(".bazelnew".to_owned()); // strip:bazel
@@ -187,9 +192,9 @@ mod tests {
             text[start..end + 3].to_owned()
         };
         let program = format!(
-            "{}{}{}{}\nwhile IFS= read -r p; do\n  if not_rust \"$p\"; then r=skip; else r=rust; fi\n  if release_tests \"$p\"; then r=\"$r+release\"; fi\n  printf '%s\\t%s\\t%s\\n' \"$p\" \"$r\" \"$(formal \"$p\" | paste -sd' ' -)\"\ndone\n",
-            body("not_rust"),
-            body("release_tests"),
+            "{}{}{}{}\nload_rules\nprintf 'kani_crates\\t%s\\n' \"$(kani_crates | paste -sd' ' -)\"\nwhile IFS= read -r p; do\n  needs_of \"$p\"\n  formal \"$p\"\n  printf '%s\\t%s\\t%s\\n' \"$p\" \"$NEEDS\" \"$FORMAL\"\ndone\n",
+            body("load_rules"),
+            body("needs_of"),
             body("kani_crates"),
             body("formal"),
         );
@@ -208,25 +213,38 @@ mod tests {
         }
         let out = child.wait_with_output().expect("bash finishes");
         assert!(out.status.success(), "bash failed: {}", String::from_utf8_lossy(&out.stderr));
-        let mut diffs = Vec::new();
-        for line in String::from_utf8_lossy(&out.stdout).lines() {
-            let mut f = line.split('\t');
-            let (p, sh_rust, sh_formal) = (f.next().unwrap_or(""), f.next().unwrap_or(""), f.next().unwrap_or(""));
-            let rs_rust = format!("{}{}", if not_rust(p) { "skip" } else { "rust" }, if release_tests(p) { "+release" } else { "" });
-            let rs_formal = formal(&root, p)
-                .into_iter()
+        let show = |f: Vec<Formal>| {
+            f.into_iter()
                 .map(|f| match f {
                     Formal::Tla => "tla".to_owned(),
                     Formal::Loom => "loom".to_owned(),
                     Formal::Kani(c) => format!("kani:{c}"),
                 })
                 .collect::<Vec<_>>()
-                .join(" ");
-            if (sh_rust, sh_formal) != (rs_rust.as_str(), rs_formal.as_str()) {
-                diffs.push(format!("{p}: changes.sh {sh_rust} [{sh_formal}], rb-classify {rs_rust} [{rs_formal}]"));
+                .join(" ")
+        };
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let mut lines = stdout.lines();
+        let sh_kani = lines.next().and_then(|l| l.strip_prefix("kani_crates\t")).expect("kani_crates first");
+        let rs_kani = show(rules::kani_crates(&root).into_iter().map(Formal::Kani).collect());
+        assert_eq!(sh_kani, rs_kani, "kani_crates");
+        let rules = rules::checkout_rules();
+        let mut diffs = Vec::new();
+        let mut count = 0;
+        for line in lines {
+            count += 1;
+            let mut f = line.split('\t');
+            let (p, sh_needs, sh_formal) = (f.next().unwrap_or(""), f.next().unwrap_or(""), f.next().unwrap_or(""));
+            // As written in the file: `-` is none.
+            let sh_needs = sh_needs.split_whitespace().filter(|w| *w != "-").collect::<Vec<_>>().join(" ");
+            let sh_needs = sh_needs.as_str();
+            let rs_needs = rules.needs(p).join(" ");
+            let rs_formal = show(rules::read_formal(&root, p));
+            if (sh_needs, sh_formal) != (rs_needs.as_str(), rs_formal.as_str()) {
+                diffs.push(format!("{p}: changes.sh [{sh_needs}] [{sh_formal}], rb-classify [{rs_needs}] [{rs_formal}]"));
             }
         }
-        assert_eq!(String::from_utf8_lossy(&out.stdout).lines().count(), paths.len(), "one line per path");
+        assert_eq!(count, paths.len(), "one line per path");
         assert!(diffs.is_empty(), "the rules disagree:\n{}", diffs.join("\n"));
     }
 }
