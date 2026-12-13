@@ -22,6 +22,7 @@ crate.from_cargo(
         "//:Cargo.toml",
         "//apps/rb:Cargo.toml",
         "//crates/rb-boundary-example:Cargo.toml",  # strip:boundary-example
+        "//crates/rb-classify:Cargo.toml",
         "//crates/rb-client:Cargo.toml",
         "//crates/rb-core:Cargo.toml",
         "//crates/rb-db:Cargo.toml",

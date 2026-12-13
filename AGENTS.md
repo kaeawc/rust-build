@@ -35,7 +35,7 @@ Rust port of golang-build: API server, CLI clients, TLS tunnel, and a Rune deskt
   TLA+, loom, Kani: docs/verification.md.
 - Data-layer behavior is checked against the real server, not only the fake: write the test once
   as `*_on_test_backend`, opening its store through `test_database()` (the fake, or a throwaway
-  Postgres database when `RB_TEST_DATABASE_URL` is set); CI's `integration` matrix runs it on
+  Postgres database when `RB_TEST_DATABASE_URL` is set); CI's `integration` job runs it on
   every supported Postgres major. Passing on the fake but failing on Postgres is a bug; a check
   skipped for a gap in the fake cites the issue filed for it.
 - Doctests are disabled.
@@ -121,7 +121,7 @@ make web-test                # web: lint, types, unit tests + coverage gate, kni
 make web-e2e                 # web: Playwright + axe against rb serve --features web
 # Postgres/Valkey integration (`*_on_test_backend` use the fakes and the rest skip unless
 # RB_TEST_DATABASE_URL, RB_TEST_DATABASE_TLS_URL + RB_PG_CA, RB_TEST_VALKEY_URL are set; CI's
-# `integration` matrix sets them, once per supported Postgres major):
+# `integration` job sets them, once per supported Postgres major):
 cargo nextest run -p rb --features postgres,valkey --test e2e -E 'test(/postgres|valkey|on_test_backend/)'
 ```
 
@@ -140,6 +140,7 @@ safe crates.
 - `crates/rb-core` — clock, idgen, random, retry, circuitbreaker, ratelimit, kv, eventbus, paginator, stats, wait.
 - `crates/rb-tokens` — HS256 tokens.
 - `crates/rb-testkit` — test support (dev-dependency only): `Scratch` directories removed on drop.
+- `crates/rb-classify` — CI change classifier (`changes.sh`'s rules, kept in step by a test), per-job inputs, audit of files tests read (`ci/runtime-reads.txt`).
 - `crates/rb-tls` — rustls (ring) server/client configs, self-signed certs, key file permissions (`keyfile`: the `cfg`-gating example).
 - `crates/rb-server` — axum router (`api.rs`), capability table (`methods.rs`) and its MCP front (`mcp.rs`), serve loop (`serve.rs`), state/probes, traffic recorder, `UserStore`.
 - `crates/rb-db` — Postgres pool + TLS (`pg.rs`, feature `postgres`), golang-migrate-compatible migrations (`migrate.rs`, files in `crates/rb-db/migrations`), `ValkeyCache` (`valkey.rs`, feature `valkey`). Features on `apps/rb`: `postgres`, `valkey`, `full`.

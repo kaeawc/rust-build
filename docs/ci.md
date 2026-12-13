@@ -10,7 +10,11 @@ How CI is laid out, what a red main means and how to forward-fix it.
   success, so required checks stay green. The decision is a step, not a separate `changes` job: a
   `needs:` would put a whole job in front of `test`, the critical path. The same step gates the
   formal checks (TLC in `scripts`, loom in `test`) on their own files
-  ([verification.md](verification.md#placement)).
+  ([verification.md](verification.md#placement)). `crates/rb-classify` holds the same rules in
+  Rust (a test fails when the two disagree on any tracked path) and audits the files code reads
+  from the checkout: a test that reads a path whose change would skip the Rust jobs fails
+  (`rb-classify audit`). Reads it can't see in the source, through a variable, are declared in
+  `ci/runtime-reads.txt`.
 - **Left to main**: a pull request gets `fmt`, `scripts`, `lint`, `deny`, `semver` and `test`
   (Linux, default features). These run after the merge instead, and what they catch is fixed forward:
   - `features`: every feature combination
@@ -75,20 +79,27 @@ The `Strip` workflow strips throwaway copies of the template to fewer components
 the strip and its leftover check run, unless the PR changes the strip tool. Not part of the `ci`
 check either.
 
-`integration` starts Postgres and Valkey from a step, `scripts/ci/services.sh start`, rather than
+`lint` also lints the macOS and Windows code. Those two targets' standard libraries download while
+the cache restores and the first clippy runs (`scripts/cross-clippy.sh --prefetch`).
+
+`integration` is one job, not one per Postgres major. The tests take about a second on each major
+and the setup and build before them about 30 s, so one job builds once and runs the tests on every major in turn, also
+after one failed ([C26](benchmarks.md#ci-wall-time)). Each extra job would also have to get a runner of its own: when the account's
+runners are all busy, a run waits for its unluckiest job.
+
+It starts Postgres and Valkey from a step, `scripts/ci/services.sh start`, rather than
 as job `services:`. Job services start before the first step, even when no Rust changed. The step
-pulls and starts them in the background while the job compiles. `services.sh wait` then blocks
-until both are healthy. It fails at once on a failed pull or a container that stops or turns
-unhealthy, and after 120 s otherwise. The images and ports are unchanged; Postgres's health check
-now asks over TCP, which the image's first-start setup server doesn't listen on.
+pulls and starts them in the background while the job compiles: one Postgres per major side by
+side, major 17 on port 5417. `services.sh wait` then blocks until all are healthy. It fails at once
+on a failed pull or a container that stops or turns unhealthy, and after 120 s otherwise. Postgres's
+health check asks over TCP, which the image's first-start setup server doesn't listen on.
 
 ## Caches
 
 `Swatinem/rust-cache` saves only from main's own runs (pushes, or the schedule for scheduled
 workflows; never PRs, dispatches or the merge queue) and never on failure (no
 `cache-on-failure`): a cancelled or failed run would otherwise save a half-built entry that every
-later run restores. Each job has its own `shared-key`; matrix legs that share one (`integration`)
-build with the same `CARGO_*`/`RUST*` environment, so one entry serves them all.
+later run restores. Each job has its own `shared-key`.
 
 The entries below follow the same rule, each restored with `actions/cache/restore` and saved by an
 explicit `actions/cache/save` that runs only on a main push:
@@ -116,6 +127,14 @@ entries, CI's own included). The daily `Audit` workflow's `cache` job deletes su
 older copies of a key whose lockfile hash moved on, then fails above the budget with a table of
 groups by size (`scripts/ci/cache-budget.sh`). Over budget: drop or narrow the biggest group's
 `shared-key` sharing, or save it from fewer jobs.
+
+## Security advisories
+
+The daily `Audit` workflow checks main's lockfiles and keeps one issue open while something is wrong.
+`scripts/ci/audit.sh` runs each check and tells three results apart: clean, advisories found, and
+broken, when the check itself couldn't run. The issue says "not checked" for a broken one. A pull
+request that changes the workflow, the script or the pinned tools runs the checks too. It goes red only for a broken
+one, so an advisory published that day doesn't block it.
 
 ## Tool versions
 

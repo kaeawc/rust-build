@@ -91,7 +91,7 @@ jobs:
         run: scripts/ci/vm-tools.sh
       - id: tools
         if: runner.environment == 'github-hosted'
-        run: echo "list=$(scripts/ci/tools.sh install-action shellcheck typos zizmor)" >> "$GITHUB_OUTPUT"
+        run: echo "list=$(scripts/ci/tools.sh install-missing shellcheck typos zizmor)" >> "$GITHUB_OUTPUT"
       - uses: taiki-e/install-action@ddbdb3c12fbe943b2930a6348dda5ca57d70454f # v2.90.18
         if: runner.environment == 'github-hosted'
         with:
@@ -127,6 +127,10 @@ jobs:
         run: scripts/ci/vm-tools.sh
       - if: steps.changes.outputs.rust == 'true' && runner.environment == 'github-hosted'
         uses: ./.github/actions/toolchain
+      # Two more targets for the cross lints below. They download while the cache restores and the
+      # first clippy runs; the first cross lint waits for them.
+      - if: steps.changes.outputs.rust == 'true' && runner.environment == 'github-hosted'
+        run: scripts/cross-clippy.sh --prefetch aarch64-apple-darwin x86_64-pc-windows-msvc
       - if: steps.changes.outputs.rust == 'true' && runner.environment == 'github-hosted'
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
@@ -343,20 +347,15 @@ jobs:
   # The Postgres and Valkey backends against real servers, on every Postgres major still in
   # community support: the `*_on_test_backend` tests (which `test` runs on the fakes) on a
   # throwaway database each, PgStore's contract suite, TLS to Postgres (self-signed cert from
-  # `rb cert`, trusted through RB_PG_CA) and ValkeyCache. Add a major when it ships, drop one at
-  # its end of life.
+  # `rb cert`, trusted through RB_PG_CA) and ValkeyCache. One job for every major: the tests take
+  # about a second, and the setup and build before them about 30. Add a major to POSTGRES_MAJORS when it
+  # ships, drop one at its end of life.
   integration:
-    name: integration (postgres ${{ matrix.postgres }})
     if: github.event_name != 'pull_request' && (contains(format(',{0},', inputs.jobs || github.event.client_payload.jobs || 'all'), ',integration,') || (inputs.jobs || github.event.client_payload.jobs || 'all') == 'all')
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        postgres: ["15", "16", "17", "18"]
     env:
-      RB_TEST_DATABASE_URL: postgres://rb:rb@localhost:5432/rb?sslmode=disable
-      RB_TEST_DATABASE_TLS_URL: postgres://rb:rb@localhost:5432/rb?sslmode=require
+      POSTGRES_MAJORS: "15 16 17 18"
       RB_PG_CA: ${{ github.workspace }}/pgtls/cert.pem
       RB_TEST_VALKEY_URL: redis://localhost:6379/0
     steps:
@@ -373,9 +372,9 @@ jobs:
       # Postgres and Valkey start here, in the background, and are pulled and ready by the time the
       # build is (job services would start before the first step, even when no Rust changed).
       - if: steps.changes.outputs.rust == 'true'
-        run: scripts/ci/services.sh start "$POSTGRES_MAJOR"
-        env:
-          POSTGRES_MAJOR: ${{ matrix.postgres }}
+        run: |
+          # shellcheck disable=SC2086 # one argument per major
+          scripts/ci/services.sh start $POSTGRES_MAJORS
       - if: steps.changes.outputs.rust == 'true'
         uses: ./.github/actions/toolchain
       - if: steps.changes.outputs.rust == 'true'
@@ -392,31 +391,33 @@ jobs:
         uses: taiki-e/install-action@ddbdb3c12fbe943b2930a6348dda5ca57d70454f # v2.90.18
         with:
           tool: ${{ steps.tools.outputs.list }}
+      # Builds the `rb` binary too, for the certificate below.
       - if: steps.changes.outputs.rust == 'true'
-        run: cargo build --locked --profile ci -p rb --features postgres,valkey
+        run: cargo nextest run --no-run --locked --cargo-profile ci --profile ci -p rb --features postgres,valkey --test e2e
       - if: steps.changes.outputs.rust == 'true'
         run: scripts/ci/services.sh wait
       # Postgres starts without TLS: install a cert for `localhost` and turn ssl on (reload only).
       - name: Enable TLS on Postgres
         if: steps.changes.outputs.rust == 'true'
-        env:
-          PG: ci-postgres
         run: |
           target/ci/rb cert --hosts localhost --out pgtls
-          docker cp pgtls/. "$PG":/var/lib/postgresql/tls
-          docker exec -u root "$PG" sh -c 'chown -R postgres:postgres /var/lib/postgresql/tls && chmod 600 /var/lib/postgresql/tls/key.pem'
-          docker exec -u postgres "$PG" psql -U rb -d rb \
-            -c "ALTER SYSTEM SET ssl_cert_file = '/var/lib/postgresql/tls/cert.pem'" \
-            -c "ALTER SYSTEM SET ssl_key_file = '/var/lib/postgresql/tls/key.pem'" \
-            -c "ALTER SYSTEM SET ssl = on" \
-            -c "SELECT pg_reload_conf()"
-          for _ in $(seq 20); do
-            [ "$(docker exec -u postgres "$PG" psql -U rb -d rb -Atc 'SHOW ssl')" = on ] && exit 0
-            sleep 0.5
+          scripts/ci/services.sh tls pgtls
+      # Every major runs, also after one failed.
+      - name: Tests on each Postgres major
+        if: steps.changes.outputs.rust == 'true'
+        run: |
+          failed=()
+          for major in $POSTGRES_MAJORS; do
+            echo "== Postgres $major"
+            db="postgres://rb:rb@localhost:54$major/rb"
+            RB_TEST_DATABASE_URL="$db?sslmode=disable" RB_TEST_DATABASE_TLS_URL="$db?sslmode=require" \
+              cargo nextest run --locked --cargo-profile ci --profile ci -p rb --features postgres,valkey \
+              --test e2e -E 'test(/postgres|valkey|on_test_backend/)' || failed+=("$major")
           done
-          echo "Postgres did not turn ssl on" >&2; docker logs "$PG" | tail -20; exit 1
-      - if: steps.changes.outputs.rust == 'true'
-        run: cargo nextest run --locked --cargo-profile ci --profile ci -p rb --features postgres,valkey --test e2e -E 'test(/postgres|valkey|on_test_backend/)'
+          if ((${#failed[@]} > 0)); then
+            echo "::error title=integration::failed on Postgres ${failed[*]}"
+            exit 1
+          fi
 
   # Line coverage under nextest. llvm-cov instruments every crate, so it can't share `test`'s
   # build: its own cache key. Fails below COVERAGE_FLOOR (Makefile), a floor that only rises.
