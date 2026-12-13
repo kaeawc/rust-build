@@ -17,7 +17,7 @@
 //!
 //! A path that is a directory is read whole: a new file in it counts, so the audit also checks a
 //! file that doesn't exist yet. Reads through a variable (`root.join(dir)`) aren't found; declare
-//! them. Run-time traces (strace on main) are the planned check of what this scan misses.
+//! them. [`crate::trace`] checks what this scan misses against the reads of a real test run.
 
 use crate::rules::not_rust;
 
@@ -51,7 +51,7 @@ pub struct Finding {
 }
 
 /// `base` joined with a relative `rel`, `.` and `..` resolved; `None` if it climbs out of the root.
-fn join(base: &str, rel: &str) -> Option<String> {
+pub(crate) fn join(base: &str, rel: &str) -> Option<String> {
     let mut parts: Vec<&str> = base.split('/').filter(|p| !p.is_empty()).collect();
     for part in rel.split('/') {
         match part {
@@ -71,7 +71,7 @@ fn join(base: &str, rel: &str) -> Option<String> {
 
 /// The string literal at the start of `s` (after `&` and spaces), and the text after it. Handles
 /// `\"` and `\\`; other escapes are kept as written (paths don't use them).
-fn literal(s: &str) -> Option<(String, &str)> {
+pub(crate) fn literal(s: &str) -> Option<(String, &str)> {
     let s = s.trim_start_matches(|c: char| c == '&' || c.is_whitespace());
     let body = s.strip_prefix('"')?;
     let mut out = String::new();
@@ -206,7 +206,7 @@ pub fn accepted(text: &str) -> Vec<String> {
 }
 
 /// Whether `path` is an accepted path or under one.
-fn is_accepted(path: &str, accepted: &[String]) -> bool {
+pub(crate) fn is_accepted(path: &str, accepted: &[String]) -> bool {
     accepted.iter().any(|a| path == a.trim_end_matches('/') || path.starts_with(&format!("{}/", a.trim_end_matches('/'))))
 }
 
