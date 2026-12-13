@@ -22,7 +22,7 @@ PREPUSH_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # Steps in run order: cheapest first, so the common failure (formatting) costs seconds.
 ALL_STEPS="fmt
 fmt-desktop # strip:desktop
-script-tests unsafe lint-scripts deny shear clippy clippy-all-features doc
+script-tests unsafe repo-rules lock-rules lint-scripts deny shear clippy clippy-all-features doc
 types # strip:web
 test
 web # strip:web
@@ -31,6 +31,11 @@ desktop-clippy desktop-test # strip:desktop
 QUICK_STEPS="fmt
 fmt-desktop # strip:desktop
 clippy test"
+# Checks of CI's `static` job that run only there, each with the reason. Every other check of that
+# job is a step above (static_checks), and scripts/prepush.test.sh compares the two lists with the
+# workflow, so a check added to one side alone fails it.
+# shellcheck disable=SC2034 # read by prepush.test.sh
+CI_ONLY_STATIC="tla" # needs Java and a pinned tla2tools.jar; only when a spec changed (scripts/verify.sh)
 # The words of a step list, without the strip markers (docs/strip.md).
 steps_of() { printf '%s\n' "$1" | sed 's/#.*//' | xargs; }
 ALL_STEPS="$(steps_of "$ALL_STEPS")"
@@ -46,6 +51,8 @@ step_cmd() {
     # --all only: its findings depend on the installed tools' versions (pins: ci/tools.txt).
     lint-scripts) echo "scripts/lint.sh" ;;
     unsafe) echo "scripts/check-unsafe.sh" ;;
+    repo-rules) echo "scripts/ci/repo-rules.sh ${PREPUSH_BASE:-origin/main}" ;;
+    lock-rules) echo "scripts/ci/lock-rules.sh ${PREPUSH_BASE:-origin/main}" ;;
     deny) echo "cargo deny --locked check" ;;
     shear) echo "cargo shear" ;;
     clippy) echo "cargo clippy --locked --all-targets --profile ci -- -D warnings" ;;
@@ -65,6 +72,16 @@ step_cmd() {
   esac
 }
 
+# The names the `static` job gives the checks a step runs, or `-` for a step of another job.
+static_checks() {
+  case "$1" in
+    fmt | unsafe | repo-rules | lock-rules | deny | shear) echo "$1" ;;
+    fmt-desktop) echo "$1" ;; # strip:desktop
+    lint-scripts) echo "actionlint shellcheck typos zizmor links scripts" ;;
+    *) echo "-" ;;
+  esac
+}
+
 # Why a step can't run here (a missing optional tool), or nothing when it can.
 step_missing() {
   case "$1" in
@@ -76,6 +93,10 @@ step_missing() {
         # CI still checks it. Any other failure is the step's own to report.
         "$PREPUSH_DIR/ci/pinned-binary.sh" kaeawc/repo-rules 2>&1 | grep 'no prebuilt binary' || true
       fi ;;
+    # CI still checks them. Any other failure is the step's own to report. (The repositories are
+    # spelled out: scripts/template/init.py keeps only those it knows.)
+    repo-rules) "$PREPUSH_DIR/ci/pinned-binary.sh" kaeawc/repo-rules 2>&1 | grep 'no prebuilt binary' || true ;;
+    lock-rules) "$PREPUSH_DIR/ci/pinned-binary.sh" kaeawc/lock-rules 2>&1 | grep 'no prebuilt binary' || true ;;
     shear) command -v cargo-shear >/dev/null 2>&1 || echo "cargo-shear not installed: cargo binstall cargo-shear" ;;
     web) command -v bun >/dev/null 2>&1 || echo "bun not installed" ;; # strip:web
   esac
@@ -108,7 +129,7 @@ changed_files() {
 # path needs which check is in ci/paths.txt, which changes.sh reads (`--needs`).
 # shellcheck disable=SC2034 # stripping a component (docs/strip.md) removes its flag's only reader
 plan_steps() {
-  local mode="$1" path needs check rust=0 desktop=0 unsafe=0 deny=0 types=0 web=0 self=0 test=0 all=0 steps step out
+  local mode="$1" path needs check any=0 rust=0 desktop=0 unsafe=0 deny=0 types=0 web=0 self=0 test=0 all=0 steps step out
   # Read the answer whole first: a process substitution would drop changes.sh's exit status. If it
   # can't answer (ci/paths.txt missing or broken), check everything rather than nothing.
   if ! out=$("$PREPUSH_DIR/ci/changes.sh" --needs); then
@@ -118,6 +139,7 @@ plan_steps() {
   while IFS=$'\t' read -r path needs; do
     # No merge-base: changed_files says "*".
     [[ "$path" == "*" ]] && all=1
+    [[ -n "$path" ]] && any=1
     for check in $needs; do
       case "$check" in
         # Tests read files outside the crates too (README.md, AGENTS.md, scripts/): run them for
@@ -145,6 +167,10 @@ plan_steps() {
       script-tests) [[ "$self" == 1 ]] && echo "$step" ;;
       unsafe) [[ "$rust" == 1 || "$desktop" == 1 || "$unsafe" == 1 ]] && echo "$step" ;;
       deny) [[ "$deny" == 1 ]] && echo "$step" ;;
+      # Any file may be under a rule of repo-rules.toml; CI runs it on every change.
+      repo-rules) [[ "$any" == 1 ]] && echo "$step" ;;
+      # Cargo.lock, and the other lock files it checks against that one.
+      lock-rules) [[ "$deny" == 1 ]] && echo "$step" ;;
       # A source edit can drop a dependency's last use.
       shear) [[ "$rust" == 1 || "$deny" == 1 ]] && echo "$step" ;;
       types) [[ "$types" == 1 ]] && echo "$step" ;; # strip:web
