@@ -65,6 +65,8 @@ paths=(
   docs/fuzzing.md
   docs/timing-tests.md
   docs/unsafe-boundaries.md
+  # scripts/check-unsafe.sh needs its rule `unsafe`.
+  repo-rules.toml
   rust-toolchain.toml
   rustfmt.toml
   scripts

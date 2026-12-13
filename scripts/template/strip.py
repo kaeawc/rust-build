@@ -111,11 +111,11 @@ COMPONENTS = {
             ".github/workflows/miri.yml",
         ),
         edits=(
-            Edit("AGENTS.md", "and run its tests under Miri (`.github/workflows/miri.yml`).", "and run its tests under Miri (docs/unsafe-boundaries.md)."),
+            Edit("AGENTS.md", " and run its tests\nunder Miri (`.github/workflows/miri.yml`).", " and run its tests\nunder Miri."),
             Edit(
                 "AGENTS.md",
-                "- `crates/rb-boundary-example` — template example: a `MaybeUninit` byte ring buffer.\n",
-                "None yet: no crate may use `unsafe`.\n",
+                "To add one, follow `docs/unsafe-boundaries.md`.\n",
+                "None yet; to add one, follow `docs/unsafe-boundaries.md`.\n",
             ),
             Edit(
                 "docs/unsafe-boundaries.md",
