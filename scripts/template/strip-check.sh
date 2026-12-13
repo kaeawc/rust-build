@@ -95,7 +95,7 @@ one_at_a_time() {
   echo "== strip one at a time, $order: $(tr '\n' ' ' <<<"$all")"
   dir=$(copy)
   for comp in $all; do strip_twice "$dir" "$comp" >/dev/null; done
-  python3 "$dir/scripts/template/strip.py" --drop "$(paste -sd, <<<"$all")" --check
+  python3 "$dir/scripts/template/strip.py" --drop "$(paste -sd, - <<<"$all")" --check
 }
 
 if $test; then
