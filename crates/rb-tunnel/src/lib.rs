@@ -197,6 +197,7 @@ where
                     Ok(c) => c,
                     Err(e) => {
                         tracing::warn!(error = %e, "accept failed");
+                        #[expect(clippy::disallowed_methods, reason = "nothing signals that a file descriptor is free again")]
                         tokio::time::sleep(Duration::from_millis(50)).await;
                         continue;
                     }
@@ -249,16 +250,10 @@ mod tests {
         addr
     }
 
-    struct TokioSleeper;
-    impl rb_core::retry::Sleeper for TokioSleeper {
-        fn sleep(&self, d: Duration) -> impl Future<Output = ()> + Send {
-            tokio::time::sleep(d)
-        }
-    }
-
     /// Waits for `cond` with a deadline by the clock, and fails the test by name when it runs out.
     async fn wait_for(what: &str, mut cond: impl FnMut() -> bool) {
-        let r = rb_core::wait::until(&rb_core::clock::System, &TokioSleeper, what, rb_core::wait::Budget::TEST, || cond().then_some(()));
+        let r =
+            rb_core::wait::until(&rb_core::clock::System, &io::TokioSleeper, what, rb_core::wait::Budget::TEST, || cond().then_some(()));
         r.await.unwrap_or_else(|e| panic!("{e}"));
     }
 

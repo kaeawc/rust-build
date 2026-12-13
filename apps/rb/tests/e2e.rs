@@ -4,6 +4,7 @@
 
 use rb_client::{ClientOptions, HttpClient};
 use rb_core::paginator::Page;
+use rb_core::wait::{Budget, until};
 use rb_server::{AppState, Config, ServeOptions, User};
 use serde_json::Value;
 use std::net::SocketAddr;
@@ -769,12 +770,9 @@ impl Running {
 
     /// Waits until no connection is open on this end, so byte and stream counts are final.
     async fn settle(&self) {
-        for _ in 0..300 {
-            if self.stats.snapshot().active == 0 {
-                return;
-            }
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
+        let idle = || (self.stats.snapshot().active == 0).then_some(());
+        let settled = until(&rb_core::clock::System, &rb_client::TokioSleeper, "no open tunnel connections", Budget::TEST, idle).await;
+        settled.unwrap_or_else(|e| panic!("{e}"));
     }
 }
 

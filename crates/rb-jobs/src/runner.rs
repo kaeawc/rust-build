@@ -172,6 +172,12 @@ impl Runner {
         UNIX_EPOCH + self.clock.unix()
     }
 
+    /// Resolves when the loops should look for work again, if nothing woke them sooner.
+    #[expect(clippy::disallowed_methods, reason = "due and stuck jobs send no wakeup; tests shorten `poll_interval`")]
+    async fn next_poll(&self) {
+        tokio::time::sleep(self.cfg.poll_interval).await;
+    }
+
     async fn queue_loop(self: Arc<Self>, queue: &'static str, limit: usize, mut stop: tokio::sync::watch::Receiver<bool>) {
         let permits = Arc::new(Semaphore::new(limit.max(1)));
         let mut wake = self.store.wakeups();
@@ -213,7 +219,7 @@ impl Runner {
                 Some(done) = running.join_next_with_id(), if !running.is_empty() => {
                     inflight.remove(&task_id(&done));
                 }
-                () = tokio::time::sleep(self.cfg.poll_interval) => {}
+                () = self.next_poll() => {}
             }
         }
         let drained = tokio::time::timeout(self.cfg.shutdown_grace, async {
@@ -326,7 +332,7 @@ impl Runner {
             }
             tokio::select! {
                 _ = stop.changed() => break,
-                () = tokio::time::sleep(self.cfg.poll_interval) => {}
+                () = self.next_poll() => {}
             }
         }
     }
@@ -407,6 +413,7 @@ mod tests {
                 if c.completed == 4 {
                     return c;
                 }
+                #[expect(clippy::disallowed_methods, reason = "polls an async count, which `wait::until` can't check")]
                 tokio::time::sleep(Duration::from_millis(10)).await;
             }
         })

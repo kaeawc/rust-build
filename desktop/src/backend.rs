@@ -74,6 +74,7 @@ pub fn fetch(base: &str) -> Fetched {
             Ok(c) => c,
             Err(e) => return Fetched { health: Health::Down(e), traffic: None },
         };
+        #[expect(clippy::disallowed_methods, reason = "times a real request, for the latency on screen")]
         let start = Instant::now();
         let health = match client.get(&format!("{base}/api/info")).await {
             Ok(r) if r.status.is_success() => {

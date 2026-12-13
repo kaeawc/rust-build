@@ -44,6 +44,7 @@ pub async fn serve(listener: TcpListener, app: Router, opts: ServeOptions, shutd
                 Err(e) => {
                     // EMFILE and friends: back off instead of spinning.
                     tracing::warn!(error = %e, "accept failed");
+                    #[expect(clippy::disallowed_methods, reason = "nothing signals that a file descriptor is free again")]
                     tokio::time::sleep(Duration::from_millis(50)).await;
                     continue;
                 }
@@ -82,9 +83,10 @@ pub async fn serve(listener: TcpListener, app: Router, opts: ServeOptions, shutd
     }
 
     drop(listener);
-    tokio::select! {
-        () = graceful.shutdown() => tracing::info!("all connections drained"),
-        () = tokio::time::sleep(opts.shutdown_timeout) => tracing::warn!("shutdown timeout; dropping remaining connections"),
+    if tokio::time::timeout(opts.shutdown_timeout, graceful.shutdown()).await.is_ok() {
+        tracing::info!("all connections drained");
+    } else {
+        tracing::warn!("shutdown timeout; dropping remaining connections");
     }
     Ok(())
 }
