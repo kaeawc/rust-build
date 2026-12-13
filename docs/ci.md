@@ -80,8 +80,10 @@ explicit `actions/cache/save` that runs only on a main push:
 <!-- strip:web begin -->
 - **The Playwright browser** (web `e2e`): `~/.cache/ms-playwright`, keyed on the installed
   Playwright version. `playwright install-deps --dry-run` simulates the apt install of its whole
-  package list (libraries, fonts, xvfb) and fails if any is missing; only then does apt run, so
-  an image without them installs them rather than failing.
+  list and names what's missing. A missing library installs the whole list; missing fonts alone
+  (the runner image lacks Playwright's CJK, Thai and X fonts) don't, since e2e runs headless,
+  compares no screenshots and renders Latin text only. A test that needs those scripts, or a
+  screenshot comparison, has to install them.
 <!-- strip:web end -->
 
 Budget: 8 GB of GitHub's 10 GB per repository (past 10 GB it evicts the least recently used

@@ -137,11 +137,22 @@ jobs:
       - name: Playwright browser
         working-directory: web
         run: bunx playwright install chromium
-      # `--dry-run` simulates `install-deps` (apt-get -s over its whole list: libraries, fonts, xvfb)
-      # and exits non-zero when a package is missing; only then does apt run.
+      # `--dry-run` simulates `install-deps` (apt-get -s over its whole list) and lists what's
+      # missing. Any missing library: apt installs the whole list. Only fonts missing (the image
+      # lacks CJK, Thai and X fonts): skipped, since e2e is headless, compares no screenshots and
+      # renders Latin text only. A dry run that errors falls back to the full install.
       - name: Playwright system packages
         working-directory: web
-        run: bunx playwright install-deps --dry-run chromium || bunx playwright install-deps chromium
+        run: |
+          out=$(bunx playwright install-deps --dry-run chromium 2>&1) || true
+          echo "$out"
+          if grep -q '^All system dependencies are installed' <<<"$out"; then exit 0; fi
+          if grep -q '^Missing system dependencies' <<<"$out" &&
+            ! sed -n 's/^  //p' <<<"$out" | grep -qvE '^x?fonts-'; then
+            echo "only fonts are missing: no apt"
+            exit 0
+          fi
+          bunx playwright install-deps chromium
       - if: steps.browser.outputs.cache-hit != 'true' && github.event_name == 'push'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
