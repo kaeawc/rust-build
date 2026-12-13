@@ -314,7 +314,7 @@ terminals, and registers no runner.
 2. Boot a clone, in the second terminal. Take the base's name from `scripts/ci/vm.py status`:
 
    ```bash
-   base=ci-rust-build-base-0123456789ab
+   base=ci-REPO-base-0123456789ab  # the base name from `status`
    vm=firewall-check
    limactl clone --tty=false $base $vm
    limactl start --tty=false $vm
