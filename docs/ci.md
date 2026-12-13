@@ -38,6 +38,9 @@ How CI is laid out, what a red main means and how to forward-fix it.
    needs only Contents write (what a cloud agent session has); the same inputs (`jobs`, `ref`) are
    on each workflow's "Run workflow" button for `workflow_dispatch`. Dispatched runs get their own
    concurrency group, so they never delay or displace main's run, and they don't save caches.
+   A dispatch runs main's workflow file on the ref's tree, so at a commit older than a script or
+   action that file uses (`.github/actions/toolchain`, say), the job fails at that step. For
+   those commits, push a branch at the commit instead: its run uses the commit's own workflow file.
 3. Fix forward on a branch; its PR runs the same job.
 
 Job ids: `ci`: `fmt`, `scripts`, `lint`, `features`, `deny`, `semver`, `test`, `integration`,
@@ -66,15 +69,19 @@ The entries below follow the same rule, each restored with `actions/cache/restor
 explicit `actions/cache/save` that runs only on a main push:
 
 - **The pinned toolchain** (`.github/actions/toolchain`): the `rust-toolchain.toml` channel's
-  directory under `~/.rustup/toolchains`, keyed on that file. Every Linux workflow on the root
-  toolchain uses it; only `ci.yml`'s `fmt` job saves, so jobs don't race for one key. After the
-  restore, `rustup toolchain install` still runs: on a hit it only checks the pinned components.
-  `release.yml` installs with rustup and restores no cache, so a release never builds from a cache
-  entry; a workflow on another toolchain file (a nightly) keeps plain rustup.
+  directory under `~/.rustup/toolchains`, keyed on that file. Linux jobs on the root toolchain use
+  it (`grep -rl actions/toolchain .github/workflows` lists them); only `ci.yml`'s `fmt` job saves,
+  so jobs don't race for one key. On a hit `rustup show active-toolchain` finds the toolchain and
+  nothing is installed: the key hashes the file that names the components, so a hit has them.
+  The entry is saved as soon as the install succeeds, so a job that fails later still saves a
+  complete entry, never a half-built one. `release.yml` installs with rustup and restores no
+  cache, so a release never builds from a cache entry; a workflow on another toolchain file (a
+  nightly) keeps plain rustup.
 <!-- strip:web begin -->
 - **The Playwright browser** (web `e2e`): `~/.cache/ms-playwright`, keyed on the installed
-  Playwright version. The browser's system libraries come from apt only when `ldd` finds one
-  missing, so an image without them still installs them rather than failing.
+  Playwright version. `playwright install-deps --dry-run` simulates the apt install of its whole
+  package list (libraries, fonts, xvfb) and fails if any is missing; only then does apt run, so
+  an image without them installs them rather than failing.
 <!-- strip:web end -->
 
 Budget: 8 GB of GitHub's 10 GB per repository (past 10 GB it evicts the least recently used

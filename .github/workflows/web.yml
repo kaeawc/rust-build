@@ -126,7 +126,9 @@ jobs:
       - name: Playwright version
         id: playwright
         working-directory: web
-        run: echo "version=$(jq -r .version node_modules/playwright-core/package.json)" >> "$GITHUB_OUTPUT"
+        run: |
+          v=$(jq -er .version node_modules/playwright-core/package.json)
+          echo "version=$v" >> "$GITHUB_OUTPUT"
       - id: browser
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -135,14 +137,11 @@ jobs:
       - name: Playwright browser
         working-directory: web
         run: bunx playwright install chromium
+      # `--dry-run` simulates `install-deps` (apt-get -s over its whole list: libraries, fonts, xvfb)
+      # and exits non-zero when a package is missing; only then does apt run.
       - name: Playwright system packages
         working-directory: web
-        run: |
-          missing=$(find ~/.cache/ms-playwright -type f \( -name chrome -o -name chrome-headless-shell -o -name headless_shell \) \
-            -exec ldd {} + | grep 'not found' || true)
-          if [[ -z "$missing" ]]; then echo "the browser's libraries are present: no apt"; exit 0; fi
-          echo "$missing"
-          bunx playwright install-deps chromium
+        run: bunx playwright install-deps --dry-run chromium || bunx playwright install-deps chromium
       - if: steps.browser.outputs.cache-hit != 'true' && github.event_name == 'push'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:

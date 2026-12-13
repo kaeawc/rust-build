@@ -24,7 +24,8 @@ runs:
       with:
         path: ${{ steps.dir.outputs.path }}
         key: rust-toolchain-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}
-    # On a hit this only checks the pinned components are present; on a miss it installs them.
+    # On a hit `show` finds the toolchain and nothing installs (the key hashes rust-toolchain.toml,
+    # which names the components); on a miss rustup installs it.
     - shell: bash
       run: rustup show active-toolchain || rustup toolchain install
     - if: inputs.save == 'true' && steps.restore.outputs.cache-hit != 'true' && github.event_name == 'push'
