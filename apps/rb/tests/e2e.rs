@@ -4,6 +4,7 @@
 
 use rb_client::{ClientOptions, HttpClient};
 use rb_core::paginator::Page;
+use rb_core::wait::{Budget, until};
 use rb_server::{AppState, Config, ServeOptions, User};
 use serde_json::Value;
 use std::net::SocketAddr;
@@ -769,12 +770,9 @@ impl Running {
 
     /// Waits until no connection is open on this end, so byte and stream counts are final.
     async fn settle(&self) {
-        for _ in 0..300 {
-            if self.stats.snapshot().active == 0 {
-                return;
-            }
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
+        let idle = || (self.stats.snapshot().active == 0).then_some(());
+        let settled = until(&rb_core::clock::System, &rb_client::TokioSleeper, "no open tunnel connections", Budget::TEST, idle).await;
+        settled.unwrap_or_else(|e| panic!("{e}"));
     }
 }
 
@@ -1815,7 +1813,7 @@ fn set_version_rewrites_the_workspace_version_and_internal_pins() {
     assert_eq!(run("1.2").status.code(), Some(2), "a malformed version is refused");
 }
 
-// The release-PR flow (README "Releases"): changelog.sh, version.sh, release.sh and notes.sh,
+// The release-PR flow (README "Releases"): changelog.sh, release.sh and notes.sh,
 // run against throwaway git repositories with a local bare origin and stand-ins for cargo and gh.
 
 /// Runs `git args` in `dir` with a fixed identity; panics on failure. Returns stdout.
@@ -1874,11 +1872,6 @@ fn release_repo(name: &str, changelog: &str) -> rb_testkit::Scratch {
     git(&dir, &["add", "-A"]);
     git(&dir, &["commit", "-qm", "init"]);
     dir
-}
-
-#[cfg(unix)]
-fn mode(out: &str) -> &str {
-    out.lines().find_map(|l| l.strip_prefix("mode=")).unwrap_or_else(|| panic!("no mode in {out}"))
 }
 
 #[test]
@@ -2154,168 +2147,6 @@ fn license_is_one_choice_everywhere() {
     let (code, out, err) = release_script(&root, "license.sh", &["--brew"], &[]);
     let brew = if files.len() == 2 { "license any_of: [\"MIT\", \"Apache-2.0\"]".to_owned() } else { format!("license \"{spdx}\"") };
     assert_eq!((code, out.trim()), (Some(0), brew.as_str()), "{err}");
-}
-
-/// `release_repo` after a release PR set the version to `v` and merged (one more commit).
-#[cfg(unix)]
-fn release_repo_at(name: &str, v: &str) -> rb_testkit::Scratch {
-    let dir = release_repo(name, CHANGELOG);
-    let (code, _, err) = release_script(&dir, "set-version.sh", &[v], &[]);
-    assert_eq!(code, Some(0), "{err}");
-    git(&dir, &["commit", "-qam", &format!("Release v{v}")]);
-    dir
-}
-
-// version.sh's cases are separate tests, each on its own scratch repository, so nextest runs them
-// in parallel: one test running every case in turn was the slowest test in the suite (benchmarks
-// L5, #103).
-
-#[test]
-#[cfg(unix)]
-fn version_on_a_push_to_main_releases_only_an_untagged_new_version() {
-    let dir = release_repo("version-main", CHANGELOG);
-    let first = git(&dir, &["rev-parse", "HEAD"]);
-    let main = |before: &str| {
-        release_script(&dir, "version.sh", &[], &[("EVENT", "push"), ("REF_TYPE", "branch"), ("REF_NAME", "main"), ("BEFORE", before)])
-    };
-
-    // A push to main that didn't move the version: nothing to release.
-    let (code, out, err) = main(&first);
-    assert_eq!(code, Some(0), "{err}");
-    assert_eq!(mode(&out), "skip");
-    assert!(out.contains("\npublish=false\n"));
-
-    // A merged release PR: the version moved and has no tag.
-    let (code, _, err) = release_script(&dir, "set-version.sh", &["0.9.0"], &[]);
-    assert_eq!(code, Some(0), "{err}");
-    git(&dir, &["commit", "-qam", "Release v0.9.0"]);
-    let (_, out, _) = main(&first);
-    assert_eq!(mode(&out), "release", "{out}");
-    for line in ["version=0.9.0", "tag=v0.9.0", "label=0.9.0", "publish=true", "prerelease=false"] {
-        assert!(out.lines().any(|l| l == line), "{line} missing from {out}");
-    }
-    let (_, out, _) = main("0000000000000000000000000000000000000000");
-    assert_eq!(mode(&out), "release", "an unknown previous version counts as changed");
-
-    // Once published the tag exists: rerunning that push (or a manual bump.sh push) is a skip.
-    git(&dir, &["tag", "v0.9.0"]);
-    let (_, out, _) = main(&first);
-    assert_eq!(mode(&out), "skip", "{out}");
-}
-
-#[test]
-#[cfg(unix)]
-fn version_on_a_tag_push_releases_only_the_matching_tag() {
-    let dir = release_repo_at("version-tag", "0.9.0");
-    let tag = |name: &str| release_script(&dir, "version.sh", &[], &[("EVENT", "push"), ("REF_TYPE", "tag"), ("REF_NAME", name)]);
-    let (code, out, _) = tag("v0.9.0");
-    assert_eq!((code, mode(&out)), (Some(0), "release"));
-    let (code, _, err) = tag("v0.9.1");
-    assert_eq!(code, Some(1));
-    assert!(err.contains("does not match"), "{err}");
-    let (code, _, _) = tag("vnext");
-    assert_eq!(code, Some(1));
-}
-
-#[test]
-#[cfg(unix)]
-fn version_on_dispatch_is_a_dev_dry_run() {
-    let dir = release_repo_at("version-dispatch", "0.9.0");
-    let dispatch = || release_script(&dir, "version.sh", &[], &[("EVENT", "workflow_dispatch"), ("REF_TYPE", "branch"), ("REF_NAME", "x")]);
-
-    // Dispatch is a dry run, labeled as a dev build.
-    let (_, out, _) = dispatch();
-    assert_eq!(mode(&out), "dry-run");
-    assert!(out.lines().any(|l| l.starts_with("label=0.9.0-dev.")), "{out}");
-
-    // A prerelease version.
-    release_script(&dir, "set-version.sh", &["1.0.0-rc.1"], &[]);
-    let (_, out, _) = dispatch();
-    assert!(out.lines().any(|l| l == "prerelease=true"), "{out}");
-    // strip:desktop begin
-    // A desktop version that drifted.
-    let desktop = std::fs::read_to_string(dir.join("desktop/Cargo.toml")).expect("read desktop");
-    write(&dir.join("desktop/Cargo.toml"), &desktop.replace("1.0.0-rc.1", "1.0.0"));
-    let (code, _, err) = dispatch();
-    assert_eq!(code, Some(1));
-    assert!(err.contains("desktop/Cargo.toml version 1.0.0"), "{err}");
-    // strip:desktop end
-}
-
-/// version.sh on a pull request from `head_ref`, run in `dir` with the PR's merge commit checked out.
-#[cfg(unix)]
-fn version_on_pr(dir: &std::path::Path, head_ref: &str) -> (Option<i32>, String, String) {
-    release_script(dir, "version.sh", &[], &[("EVENT", "pull_request"), ("HEAD_REF", head_ref)])
-}
-
-/// Checks out what GitHub does for a pull request: `branch` merged into the current `main`.
-#[cfg(unix)]
-fn checkout_pr_merge(dir: &std::path::Path, branch: &str) {
-    git(dir, &["checkout", "-q", "--detach", "main"]);
-    git(dir, &["merge", "-q", "--no-ff", "-m", "merge the PR", branch]);
-}
-
-#[test]
-#[cfg(unix)]
-fn version_on_a_pr_dry_runs_the_release_pr_and_release_build_edits() {
-    // PRs: the release PR and PRs that edit the release build are dry runs; a PR that only
-    // touched Cargo.toml (a dependency bump) skips.
-    let dir = release_repo("version-pr", CHANGELOG);
-    let (_, out, _) = version_on_pr(&dir, "dependabot/cargo/x");
-    assert_eq!(mode(&out), "dry-run", "unknown changed files (no parent commit) run the build");
-
-    git(&dir, &["checkout", "-qb", "pr"]);
-    let toml = std::fs::read_to_string(dir.join("Cargo.toml")).expect("read Cargo.toml");
-    write(&dir.join("Cargo.toml"), &format!("{toml}\n# a dependency bump\n"));
-    git(&dir, &["commit", "-qam", "bump a dependency"]);
-    checkout_pr_merge(&dir, "pr");
-    let (code, out, err) = version_on_pr(&dir, "dependabot/cargo/x");
-    assert_eq!((code, mode(&out)), (Some(0), "skip"), "{out}{err}");
-    let (_, out, _) = version_on_pr(&dir, "release/v0.9.1");
-    assert_eq!(mode(&out), "dry-run", "the release PR builds everything before it merges");
-    assert!(out.lines().any(|l| l == "publish=false"), "{out}");
-
-    git(&dir, &["checkout", "-q", "pr"]);
-    write(&dir.join("scripts/release/new.sh"), "true\n");
-    git(&dir, &["add", "-A"]);
-    git(&dir, &["commit", "-qm", "edit the release build"]);
-    checkout_pr_merge(&dir, "pr");
-    let (_, out, _) = version_on_pr(&dir, "feature");
-    assert_eq!(mode(&out), "dry-run", "{out}");
-}
-
-#[test]
-#[cfg(unix)]
-fn version_on_a_pr_that_moves_a_release_file_away_is_a_dry_run() {
-    let dir = release_repo("version-pr-move", CHANGELOG);
-    write(&dir.join("scripts/release/old.sh"), "echo a release script\n");
-    git(&dir, &["add", "-A"]);
-    git(&dir, &["commit", "-qm", "a release script"]);
-    git(&dir, &["checkout", "-qb", "pr"]);
-    git(&dir, &["mv", "scripts/release/old.sh", "scripts/old.sh"]);
-    git(&dir, &["commit", "-qm", "move it away"]);
-    checkout_pr_merge(&dir, "pr");
-    let (code, out, err) = version_on_pr(&dir, "feature");
-    assert_eq!((code, mode(&out)), (Some(0), "dry-run"), "{out}{err}");
-}
-
-#[test]
-#[cfg(unix)]
-fn version_on_a_pr_ignores_release_edits_main_got_since_the_pr_opened() {
-    let dir = release_repo("version-pr-stale", CHANGELOG);
-    git(&dir, &["checkout", "-qb", "pr"]);
-    let toml = std::fs::read_to_string(dir.join("Cargo.toml")).expect("read Cargo.toml");
-    write(&dir.join("Cargo.toml"), &format!("{toml}\n# a dependency bump\n"));
-    git(&dir, &["commit", "-qam", "bump a dependency"]);
-    git(&dir, &["checkout", "-q", "main"]);
-    write(&dir.join("scripts/release/new.sh"), "true\n");
-    git(&dir, &["add", "-A"]);
-    git(&dir, &["commit", "-qm", "someone else edits the release build"]);
-    checkout_pr_merge(&dir, "pr");
-    let (code, out, err) = version_on_pr(&dir, "dependabot/cargo/x");
-    assert_eq!((code, mode(&out)), (Some(0), "skip"), "{out}{err}");
-    // The workflow must not bring the event's (possibly older) base back.
-    assert!(!repo_file(".github/workflows/release.yml").contains("pull_request.base.sha"));
 }
 
 /// A repo (`release_repo`) pushed to a local bare origin, and stand-ins for cargo and gh that

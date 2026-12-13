@@ -43,7 +43,7 @@ not_rust() {
     scripts/stub-cc.sh | scripts/verify.sh | scripts/ci/workspace-cache.sh) return 1 ;;
     # What a VM of the pool installs before a Rust job.
     scripts/ci/vm-tools.sh | scripts/cloud-env-setup.sh) return 1 ;;
-    scripts/low-disk.sh | scripts/ci/actionlint.sh) return 1 ;;
+    scripts/low-disk.sh | scripts/ci/actionlint.sh | scripts/ci/stale-base.py) return 1 ;;
     scripts/* | ci/vm/* | ci/Dockerfile | .githooks/* | Makefile) return 0 ;;
     repo-rules.toml | bacon.toml) return 0 ;;
     .github/dependabot.yml | .github/CODEOWNERS) return 0 ;;

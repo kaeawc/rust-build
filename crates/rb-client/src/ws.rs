@@ -27,6 +27,7 @@ pub async fn connect(url: &str, mut tls: rb_tls::ClientOptions) -> Result<Socket
 
 /// Sends `text` and waits for the next text/binary frame; returns it with the round-trip time.
 pub async fn round_trip(socket: &mut Socket, text: &str) -> Result<(String, Duration), Error> {
+    #[expect(clippy::disallowed_methods, reason = "times a real frame over a real socket")]
     let start = Instant::now();
     socket.send(Message::text(text)).await?;
     while let Some(msg) = socket.next().await {

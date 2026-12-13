@@ -32,6 +32,9 @@ How CI is laid out, what a red main means and how to forward-fix it.
   `scripts/ci/dispatch.sh ci integration <branch>`. For Kani that is `ci lint <branch>`, which runs
   every harness (at a commit from before 2026-12-13 it runs none).
 - **Bazel**: BuildBuddy can run tests and clippy as a second, optional check ([bazel.md](bazel.md)). <!-- strip:bazel -->
+- **Attestations**: a PR whose head the pre-push gate signed (`scripts/prepush.sh --attest`) gets an
+  `attest` job that verifies the signature. For now it only reports; no job is skipped on its account
+  ([attest.md](attest.md)).
 - **Main** is checked after the merge, and runs are **coalesced**. Every push to main joins one
   concurrency group that never cancels a running run. While a run is going, the next push waits;
   a newer push replaces the waiting one. So one run covers every merge since the last finished
@@ -50,7 +53,8 @@ How CI is laid out, what a red main means and how to forward-fix it.
   cancelled, or if a dispatch ran no job at all (a misspelled name, or `semver`, which only runs on
   pull requests); green if the rest passed or were skipped. On main it also writes the coalesced
   range to the run summary: which merges this run covers, what the previous verdict was, and, when
-  main just turned red, the commands to bisect it.
+  main just turned red, the commands to bisect it. On a pull request it says, for each failed job,
+  whether main was red the same way ([My PR is red](#my-pr-is-red-is-it-me)).
 - **Merge queue**: `ci.yml` also runs on `merge_group`, like a push to main (never cancelled,
   every job but `semver` and Kani). To turn it on in a derived repository: Settings → Rules → Rulesets → the default
   branch → "Require merge queue", and require the `ci` check.
@@ -107,8 +111,8 @@ The `Strip` workflow strips throwaway copies of the template to fewer components
 the strip and its leftover check run, unless the PR changes the strip tool. Not part of the `ci`
 check either.
 
-`cross` lints the macOS and Windows code. Those two targets' standard libraries download while
-the cache restores (`scripts/cross-clippy.sh --prefetch`).
+`cross` lints the macOS and Windows code. Its toolchain has a cache entry of its own that holds those
+two targets' standard libraries, so nothing downloads them again.
 
 `integration` is one job, not one per Postgres major. The tests take about a second on each major
 and the setup and build before them about 30 s, so one job builds once and runs the tests on every major in turn, also
@@ -122,30 +126,88 @@ side, major 17 on port 5417. `services.sh wait` then blocks until all are health
 on a failed pull or a container that stops or turns unhealthy, and after 120 s otherwise. Postgres's
 health check asks over TCP, which the image's first-start setup server doesn't listen on.
 
+## My PR is red: is it me?
+
+A pull request's run tests the PR merged with main **as main was when the run started**. If main
+was red then, the PR is red for a failure it didn't cause, and fixing main doesn't turn it green:
+"Re-run failed jobs" keeps the same merge commit, so it tests the broken base again. Merge main into
+the branch (the "Update branch" button) to get a run on the fixed base.
+
+You rarely need to work that out yourself:
+
+- **The `ci` job's summary says whose failure it is.** For each failed job it says whether main was
+  red the same way at the base the run tested (fixed since, or not yet), or whether main is green
+  there and the failure is likely the PR's. It also names that base and how many commits main has
+  moved since. "The same way" means the same job and, where both runs name failed tests (the `test`
+  job annotates each one), a test in common. Main's state at a commit is that of its first finished
+  run that included the commit.
+- **A fix on main refreshes the PRs it helps.** When CI on main goes from red to green, the
+  `ci-refresh` workflow finds the open PRs whose last run tested a base main was red at and failed
+  the same way, and updates their branches with the App's token, so CI runs again; a push with the
+  workflow's own `GITHUB_TOKEN` would start nothing. A PR from a fork, or one that doesn't merge
+  cleanly, gets a comment instead; so does every PR when the repository has no App
+  (`GH_APP_ID`, `GH_APP_PRIVATE_KEY`); that comment uses the workflow's `GITHUB_TOKEN`, and the
+  run summary says `comment failed #N` when GitHub refuses it. A PR red for its own reason is left alone, and so is
+  every PR on an ordinary green merge: refreshing all of them would multiply CI by their number.
+
+The matching is `scripts/ci/stale-base.py`, tested on saved API answers
+(`scripts/ci/stale-base.test.sh`). Limits: it compares with main's runs, so a failure in a job that
+only pull requests run (`semver`) is never attributed to main; it looks back 100 commits; and the
+App needs Workflows write to update a branch when main's new commits change a workflow, or that PR
+gets the comment.
+
+## Getting a job ready
+
+A pull request's `static`, `lint`, `cross` and `test` start with one step, the
+[ci-setup](https://github.com/kaeawc/ci-setup) action. It fetches the code, restores the pinned toolchain
+and restores the dependencies at the same time, where `actions/checkout`, the toolchain's cache and
+`Swatinem/rust-cache` took turns ([C31](benchmarks.md#ci-wall-time)).
+
+- **A docs-only pull request restores the caches too.** Whether anything Rust changed is known only once
+  the code is there, and by then they are nearly done.
+- **When ci-setup fails** (the cache service is down, or an entry is damaged), the job goes on as it did
+  before: `actions/checkout`, then `.github/actions/toolchain`. It builds the dependencies itself.
+  A dispatch at a branch or tag takes this way too, because ci-setup wants a full commit SHA.
+- **A VM of the pool** has its toolchain and build already, and only checks out the code.
+- **Updating it** is by hand, to the commit that pins the new release's binary. Dependabot would pick the
+  release's tag, which still runs the version before it.
+
+The jobs that only main runs, and the other workflows, still use `.github/actions/toolchain` and
+`Swatinem/rust-cache`.
+
 ## Caches
 
-`Swatinem/rust-cache` saves only from main's own runs (pushes, or the schedule for scheduled
-workflows; never PRs, dispatches or the merge queue) and never on failure (no
-`cache-on-failure`): a cancelled or failed run would otherwise save a half-built entry that every
-later run restores. Each job has its own `shared-key`.
+Only main's own runs save (pushes, or the schedule for scheduled workflows; never PRs, dispatches or
+the merge queue), and never on failure: a cancelled or failed run would otherwise save a half-built
+entry that every later run restores.
 
-The entries below follow the same rule, each restored with `actions/cache/restore` and saved by an
-explicit `actions/cache/save` that runs only on a main push:
+`Swatinem/rust-cache` does it in the jobs that use it, each with its own `shared-key`. The entries below are
+restored by ci-setup or `actions/cache/restore` and saved by an explicit `actions/cache/save`:
 
-- **The pinned toolchain** (`.github/actions/toolchain`): the `rust-toolchain.toml` channel's
-  directory under `~/.rustup/toolchains`, keyed on that file. Linux jobs on the root toolchain use
-  it (`grep -rl actions/toolchain .github/workflows` lists them); only `ci.yml`'s `static` job saves,
-  so jobs don't race for one key. On a hit `rustup show active-toolchain` finds the toolchain and
+- **The pinned toolchain**: the `rust-toolchain.toml` channel's directory under `~/.rustup/toolchains`,
+  keyed on that file. ci-setup and `.github/actions/toolchain` look for the same key and path, so every
+  Linux job shares one entry; only `ci.yml`'s `static` job saves it, so jobs don't race for one key. On a hit
   nothing is installed: the key hashes the file that names the components, so a hit has them.
   The entry is saved as soon as the install succeeds, so a job that fails later still saves a
   complete entry, never a half-built one. `release.yml` installs with rustup and restores no
   cache, so a release never builds from a cache entry; a workflow on another toolchain file (a
   nightly) keeps plain rustup.
-- **The workspace crates** (`lint` and `test`): rust-cache leaves them out, so each job rebuilt
-  all of them (benchmarks C6). `scripts/ci/workspace-cache.sh pack` takes the members' files
+- **The dependencies of `lint`, `cross` and `test`**: one entry per job, keyed on `rust-toolchain.toml` and
+  `Cargo.lock`. A new lockfile starts from the last one's entry. `.github/actions/save-setup` saves it, and first
+  runs `scripts/ci/workspace-cache.sh trim`, which leaves only the dependencies' artifacts in `target/`.
+  **A change to a profile, a feature or `.cargo/` that leaves `Cargo.lock` alone** doesn't change the key: every run
+  then rebuilds the dependencies it affects, until the next new lockfile
+  ([ci-setup#6](https://github.com/kaeawc/ci-setup/issues/6)). After merging one, delete the entries, and main's
+  next run saves new ones:
+
+  ```bash
+  gh cache list --key deps- --json id --jq '.[].id' | xargs -n1 gh cache delete
+  ```
+- **The workspace crates** (`lint` and `test`): the dependencies' entry leaves them out, so each job
+  rebuilt all of them (benchmarks C6). `scripts/ci/workspace-cache.sh pack` takes the members' files
   from every profile directory under `target/` (pax tar, which keeps sub-second mtimes), with the
   checkout's `git ls-files -s`; the entry is keyed on the job and commit and restored by prefix,
-  so a PR gets main's latest. `unpack` extracts it after rust-cache's restore and dates every
+  so a PR gets main's latest. `unpack` extracts it after the dependencies and dates every
   tracked file whose blob matches the entry's commit to 2000-01-01. Files that differ, edits on
   top of the checkout included, keep the checkout's time, newer than any artifact, so cargo
   rebuilds exactly what they feed. Dating everything old would let a PR's changed file look
@@ -351,14 +413,21 @@ A job must reach the internet, but nothing of the Mac or its networks. `bake` te
 the new image, as the account that runs the jobs, and prints what each check expected and got. Only an
 image that passes every check is used, and only then the last one is deleted. If a check fails, or
 you press Ctrl-C, the new image is deleted and the last one stays in use. If `bake` is killed, the last
-one stays in use too, and the next `serve` deletes what is left of the new one.
+one stays in use too, and the next `bake` or `serve` deletes what is left of the new one.
 
 `serve` does the same each time it catches up with main. `scripts/ci/vm.py check` runs the test on the
 image in use, without building one. It registers no runner.
 
-The checks are `firewall()` in `scripts/ci/vm.py`, against the rules in `ci/vm/provision.sh`. A failed A
-or D can also mean that the Mac is offline or very busy. After any other failure a job may reach the
-Mac: don't run `serve` until the cause is clear.
+The checks are `firewall()` in `scripts/ci/vm.py`, against the rules in `ci/vm/provision.sh`. If only A or
+D fails, the Mac is probably offline or very busy, and nothing else changes. After any other failure a
+job may reach the Mac:
+
+- A running `serve` ends. It turns the pool off and moves its runs to GitHub's machines, and says which
+  check failed.
+- `serve` doesn't start again until `scripts/ci/vm.py check` or a `bake` has passed. Find the cause
+  first. `status` says which check failed.
+
+`bake` starts by deleting what a killed `bake` or `serve` left, and needs 20 GB of free disk space.
 
 ## Running the dependency tools locally
 

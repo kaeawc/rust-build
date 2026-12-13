@@ -47,6 +47,7 @@ const ALWAYS_RUST: &[Pat] = &[
     Pat::Exact("scripts/cloud-env-setup.sh"),
     Pat::Exact("scripts/low-disk.sh"),
     Pat::Exact("scripts/ci/actionlint.sh"),
+    Pat::Exact("scripts/ci/stale-base.py"),
 ];
 
 /// Paths that can't affect the Rust jobs a PR runs (lint, cross, test), unless

@@ -16,6 +16,7 @@ ci/tools.txt
 scripts/ci/actionlint.sh
 scripts/ci/flaky.sh
 scripts/ci/recover.sh
+scripts/ci/stale-base.py
 scripts/ci/target-cap.sh
 scripts/ci/tools.sh
 scripts/ci/vm-tools.sh

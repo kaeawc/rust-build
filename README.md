@@ -17,6 +17,7 @@ command (`scripts/template/init.py`) and lists the settings, secrets and parts t
 | --- | --- |
 | `crates/rb-core` | Dependency-light building blocks: `Clock` (+ `Fake`), id generators, PCG random, retry with backoff + jitter, circuit breaker, token-bucket rate limiter, sharded TTL kv store, sync/async event bus, cursor pagination, latency stats, waits with a clock deadline. |
 | `crates/rb-tokens` | HS256 JWT-compatible tokens on `ring` (alg pinned, exp/nbf with leeway, clock-injected). |
+| `crates/rb-attest` | Pre-push attestations: the gate signs (tree key, checks, tools, result) with Ed25519 on `ring`, PR CI verifies against a committed signer allowlist ([docs/attest.md](docs/attest.md)). |
 | `crates/rb-tls` | rustls configs on the `ring` provider: server (optional mTLS), client (webpki roots / custom CA / insecure), self-signed dev certs. |
 | `crates/rb-server` | axum app + hyper-util serve loop: HTTP/1.1 and HTTP/2 (ALPN under TLS, h2c in plaintext), WebSockets (incl. RFC 8441 over h2), request ids, traffic stats, health/readiness probes, graceful drain. |
 | `crates/rb-db` | Storage backends behind features: Postgres (`postgres`: tokio-postgres + deadpool, TLS through rustls/ring) with golang-migrate-compatible migrations from `crates/rb-db/migrations`, and a Valkey cache (`valkey`). |
@@ -290,7 +291,8 @@ CI (`.github/workflows/ci.yml`): `static` (formatting, dependency policy, script
 floor `COVERAGE_FLOOR` in the `Makefile`, which only ever rises; `lcov.info` artifact) ·
 `integration` (one build, tested on Postgres 15–18 and Valkey 8, TLS to Postgres) · `build` (release `rb` artifact),
 each with its own
-[rust-cache](https://github.com/Swatinem/rust-cache) key saved only from `main`, `--locked`,
+cache entry saved only from `main` ([ci-setup](https://github.com/kaeawc/ci-setup) in the jobs a PR runs,
+[rust-cache](https://github.com/Swatinem/rust-cache) in the others), `--locked`,
 `CARGO_INCREMENTAL=0`, debuginfo-free `ci` profile, prebuilt tools via `taiki-e/install-action`.
 `features`, `integration`, `coverage` and `build` don't run on PRs. A PR's superseded runs are
 cancelled and docs- or web-only PRs skip the Rust steps; main's runs are
@@ -332,10 +334,12 @@ lockfiles without upgrading anything, folds the fragments and any `[Unreleased]`
 that section as its body. Merging it runs `.github/workflows/release.yml`.
 The design is in `docs/research/release-pipeline.md`.
 
-- **What runs:** the `verify` job (`scripts/release/version.sh`) picks a mode. A push to `main`
-  that changed `workspace.package.version` to a version with no tag is a **release**; any other
-  push to `main` is a **skip** (nothing else runs). "Run workflow", the release PR and PRs touching
-  the release machinery are a **dry run**; other PRs that touch `Cargo.toml` skip. A pushed `vX.Y.Z` tag is still a release, for the manual path
+- **What runs:** in the `verify` job, [release-plan](https://github.com/kaeawc/release-plan) picks a
+  mode (`scripts/release/plan.sh`, version pinned in `ci/tools.txt`). A push to `main` that raised `workspace.package.version` to a version with no tag is a **release**; any other
+  push to `main` is a **skip** (nothing else runs). "Run workflow", the release PR, any other PR
+  that raises the version and PRs touching the release machinery are a **dry run**; other PRs that
+  touch `Cargo.toml` skip. A version that went down to one with no tag, versions that
+  don't agree, or a fact it can't read, fails the job. A pushed `vX.Y.Z` tag is still a release, for the manual path
   (`scripts/release/bump.sh 0.2.0 --push` commits and tags locally); it must match the version.
 - **The tag comes last:** the release is a draft until everything is uploaded, attested and
   verified; publishing it creates `v0.2.0` at the merged commit. A failed release leaves no tag.
@@ -440,7 +444,7 @@ release, a warning on the release PR's dry run.
 - `main` can't be deleted, force-pushed, or given merge commits. Pull requests need the
   `ci` check green and squash-merge; repository admins may push directly. Tags are
   immutable.
-- Actions: only GitHub-owned actions plus `Swatinem/rust-cache` and `taiki-e/install-action`,
+- Actions: only GitHub-owned actions plus `Swatinem/rust-cache`, `taiki-e/install-action` and `kaeawc/ci-setup`,
   all pinned to commit SHAs (Dependabot updates the pins); the workflow token is read-only;
   checkout doesn't persist credentials; outside contributors' workflow runs need approval.
 - Secret scanning with push protection, Dependabot alerts and security updates, private

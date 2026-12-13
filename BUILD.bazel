@@ -42,6 +42,7 @@ filegroup(
         exclude_directories = 1,
     ) + [
         "//apps/rb:repo_files",
+        "//crates/rb-attest:repo_files",
         "//crates/rb-boundary-example:repo_files",  # strip:boundary-example
         "//crates/rb-classify:repo_files",
         "//crates/rb-client:repo_files",

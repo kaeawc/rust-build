@@ -18,7 +18,7 @@ Rust port of golang-build: API server, CLI clients, TLS tunnel, and a Rune deskt
   that changes shipped code without one, unless labeled `no-changelog`. `make release
   VERSION=X.Y.Z` folds them in and opens the release PR; merging it publishes.
 - Time goes through `rb_core::clock::Clock`, sleeps in retry through `Sleeper`: tests use fakes,
-  never real waits.
+  never real waits. Clippy checks it (`clippy.toml`).
 - Tests that need real threads, sockets or processes follow `docs/timing-tests.md`: wait on the
   event (`rb_core::wait::until`) with wall time only as a generous cap, never assert absolute
   wall time unless timing is the feature. A failure only under load: first ask whether the code
@@ -54,9 +54,7 @@ Rust port of golang-build: API server, CLI clients, TLS tunnel, and a Rune deskt
   targets): a module that parses them sets `#![deny(clippy::arithmetic_side_effects)]`
   (`rb_tunnel::target`) and uses `checked_*`/`try_from`; the `i686` workflow tests on 32 bits.
 - Line coverage has a floor (`COVERAGE_FLOOR`, `make coverage`): raise it, never lower it.
-- No `unsafe` outside the crates in "Unsafe boundaries" below; the workspace forbids it. A new
-  boundary crate follows `docs/unsafe-boundaries.md` and is listed there in the same PR
-  (`scripts/check-unsafe.sh` enforces both).
+- No `unsafe` outside the boundary crates ("Unsafe boundaries" below); the workspace forbids it.
 - Web: schedule through `Timer` (`web/src/lib/timer.ts`), never bare `setTimeout`; pages take the
   `ApiClient` interface, and tests use `test/fakes` instead of mocking libraries. After changing a
   serialized DTO, run `make types` and commit `web/src/api/gen`. Add shadcn components with
@@ -129,16 +127,16 @@ After any change: `cargo c && cargo lint && cargo t`. Before pushing: `scripts/p
 
 ## Unsafe boundaries
 
-The only paths allowed to use `unsafe`. Each must set the boundary lints (`// SAFETY:` on every
-block) and run its tests under Miri (`.github/workflows/miri.yml`). Keep them thin: logic stays in
-safe crates.
-
-- `crates/rb-boundary-example` — template example: a `MaybeUninit` byte ring buffer.
+The only crates allowed to use `unsafe` are the `allow` entries of the rule `unsafe` in
+`repo-rules.toml`. Each must set the boundary lints (`// SAFETY:` on every block) and run its tests
+under Miri (`.github/workflows/miri.yml`). `scripts/check-unsafe.sh` checks the list and the lints.
+Keep them thin: logic stays in safe crates. To add one, follow `docs/unsafe-boundaries.md`.
 
 ## Map
 
 - `crates/rb-core` — clock, idgen, random, retry, circuitbreaker, ratelimit, kv, eventbus, paginator, stats, wait.
 - `crates/rb-tokens` — HS256 tokens.
+- `crates/rb-attest` — pre-push attestations: tree key, signed statement, signer allowlist, verify; the `rb-attest` binary (docs/attest.md).
 - `crates/rb-testkit` — test support (dev-dependency only): `Scratch` directories removed on drop.
 - `crates/rb-classify` — CI change classifier (`changes.sh`'s rules, kept in step by a test), per-job inputs, audit of files tests read (`ci/runtime-reads.txt`), and of an strace log of a test run (`trace.rs`, `reads.yml` on main).
 - `crates/rb-tls` — rustls (ring) server/client configs, self-signed certs, key file permissions (`keyfile`: the `cfg`-gating example).

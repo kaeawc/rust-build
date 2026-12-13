@@ -52,6 +52,7 @@ pub(crate) async fn run(a: Args) -> anyhow::Result<()> {
         headers.push((http::header::CONTENT_TYPE, HeaderValue::from_static("application/json")));
     }
     let method = Method::from_bytes(a.method.to_uppercase().as_bytes())?;
+    #[expect(clippy::disallowed_methods, reason = "times a real request")]
     let start = Instant::now();
     let resp = client.send(method, &a.url, &headers, a.data.map(bytes::Bytes::from)).await?;
     let elapsed = start.elapsed();

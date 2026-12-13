@@ -148,7 +148,7 @@ impl AppState {
     }
 
     pub async fn probe_all(&self) -> Vec<ProbeResult> {
-        run_all(&self.0.probes, self.0.cfg.probe_timeout).await
+        run_all(&self.0.probes, self.0.cfg.probe_timeout, &*self.0.clock).await
     }
 
     /// Liveness from the store probe, cached for `health_cache_ttl`.
