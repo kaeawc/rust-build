@@ -4,18 +4,32 @@ name: Reads
 # against the reads `rb-classify audit` finds in the source and `ci/runtime-reads.txt` declares
 # (crates/rb-classify/src/trace.rs). It finds what the source scan can't see: a read through a
 # variable that a pull request could skip by changing only that path, and paths nothing declares.
-# A report in the run summary for now; it fails on a finding once main's report is clean (#107).
-# On main only, after the merge, like `hosts.yml`: `test` runs the same tests on every PR.
+# The report goes to the run summary, and a finding fails the run (#107). A main run's first
+# report was clean (224 tests, 257 paths, 0 findings), so a new finding is something a merge added.
+# On main only, after the merge, like `hosts.yml`: `test` runs the same tests on every PR. A red
+# run is fixed forward; `scripts/ci/dispatch.sh reads reads <ref>` runs it at one commit.
 on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      jobs:
+        description: "Comma-separated job ids (reads) or all"
+        required: false
+        default: all
+        type: string
+      ref:
+        description: "Branch, tag or full commit SHA to check out (default: the workflow's ref)"
+        required: false
+        type: string
+  repository_dispatch:
+    types: [reads]
 
 permissions:
   contents: read
 
 concurrency:
-  group: reads-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.ref }}
+  group: reads-${{ contains(fromJSON('["workflow_dispatch","repository_dispatch"]'), github.event_name) && github.run_id || github.ref }}
   cancel-in-progress: false
 
 env:
@@ -27,12 +41,14 @@ env:
 
 jobs:
   reads:
+    if: contains(format(',{0},', inputs.jobs || github.event.client_payload.jobs || 'all'), ',reads,') || (inputs.jobs || github.event.client_payload.jobs || 'all') == 'all'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          ref: ${{ inputs.ref || github.event.client_payload.ref }}
       - uses: ./.github/actions/toolchain
       # CI's `test` build: same profile, so this restores its entry and saves none of its own.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -60,7 +76,11 @@ jobs:
         env:
           PBT_SEED: "20261212"
           PBT_FAILURE_DIR: none
+      # Exits 1 on a finding, and on a log in which no test ran; the summary gets the report first.
       - name: report
         run: |
-          target/ci/rb-classify trace "$RUNNER_TEMP/strace.txt" --report | tee "$RUNNER_TEMP/report.txt"
+          status=0
+          target/ci/rb-classify trace "$RUNNER_TEMP/strace.txt" > "$RUNNER_TEMP/report.txt" 2>&1 || status=$?
+          cat "$RUNNER_TEMP/report.txt"
           { echo '### Run-time reads'; echo '```'; cat "$RUNNER_TEMP/report.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"

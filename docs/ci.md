@@ -14,7 +14,7 @@ How CI is laid out, what a red main means and how to forward-fix it.
   Rust (a test fails when the two disagree on any tracked path) and audits the files code reads
   from the checkout: a test that reads a path whose change would skip the Rust jobs fails
   (`rb-classify audit`). Reads it can't see in the source, through a variable, are declared in
-  `ci/runtime-reads.txt`. On main, the `Reads` workflow runs the tests under strace and reports
+  `ci/runtime-reads.txt`. On main, the `Reads` workflow runs the tests under strace and fails on
   each path a test read that the scan and the declarations miss (`rb-classify trace`).
 - **Left to main**: a pull request gets `fmt`, `scripts`, `lint`, `deny`, `semver` and `test`
   (Linux, default features). These run after the merge instead, and what they catch is fixed forward:
@@ -53,8 +53,8 @@ How CI is laid out, what a red main means and how to forward-fix it.
    scripts/ci/dispatch.sh ci test <sha>
    ```
 
-   `scripts/ci/dispatch.sh <workflow> <jobs> [ref]` runs any job of `ci`, `web`, `miri`, `hosts`, `template` or
-   `strip` alone, at any branch, tag or commit, without a push. It sends a `repository_dispatch` event, which
+   `scripts/ci/dispatch.sh <workflow> <jobs> [ref]` runs any job of `ci`, `web`, `miri`, `hosts`, `reads`,
+   `template` or `strip` alone, at any branch, tag or commit, without a push. It sends a `repository_dispatch` event, which
    needs only Contents write (what a cloud agent session has); the same inputs (`jobs`, `ref`) are
    on each workflow's "Run workflow" button for `workflow_dispatch`. Dispatched runs get their own
    concurrency group, so they never delay or displace main's run, and they don't save caches.
@@ -67,7 +67,7 @@ How CI is laid out, what a red main means and how to forward-fix it.
    before merging: `scripts/ci/dispatch.sh ci coverage <branch>`.
 
 Job ids: `ci`: `fmt`, `scripts`, `lint`, `features`, `deny`, `test`, `integration`, `coverage`,
-`build`. `web`: `web`, `e2e`. `miri`: `miri`. `hosts`: `macos`, `windows`. `template`:
+`build`. `web`: `web`, `e2e`. `miri`: `miri`. `hosts`: `macos`, `windows`. `reads`: `reads`. `template`:
 `template`. `strip`: `strip`. Several at once: `fmt,lint`; everything: `all`.
 
 The `Hosts` workflow runs the tests on macOS and Windows (CI runs them on Linux and only lints the
@@ -80,8 +80,8 @@ every repository path a test opened, stat'ed or ran that a change could skip (`s
 reader passes on a pull request and main breaks later) or that nothing declares (`undeclared`:
 safe under today's rules, but missing from the job's input set). Fix a finding by reading the
 path through `repo_file`, or by declaring it in `ci/runtime-reads.txt`; a skippable one also needs
-the path to run the Rust jobs (`rules.rs` and `changes.sh`). For now it reports and stays green;
-it fails on a finding once main's report is clean. Locally:
+the path to run the Rust jobs (`rules.rs` and `changes.sh`). A finding fails the run, which,
+like `Hosts`, is fixed forward. Locally:
 
 ```bash
 cargo nextest run --cargo-profile ci --no-run
