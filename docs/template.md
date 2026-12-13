@@ -4,6 +4,9 @@ A new project starts as a copy of this tree that still builds and passes its tes
 renamed in one command. The template has no `{{placeholders}}`: it stays a working project, and the
 `Template` workflow checks on every change that the rename still works.
 
+For a small command-line tool, use the `new-tool` skill (`.claude/skills/new-tool/SKILL.md`) in place
+of the steps below: it runs these scripts, then cuts the result down to one crate.
+
 ## 1. Create the repository
 
 "Use this template" on GitHub, or:
@@ -66,6 +69,9 @@ what still refers to them.
 - `scripts/template/check.sh` and `.github/workflows/template.yml`: they check the template
   itself and fail in a renamed tree. Keep `scripts/template/init.py` and `update.sh`,
   `.template.toml` and this file: they bring in later template changes (step 7).
+- `.claude/skills/new-tool/` and `scripts/template/new-tool-check.sh`: they make new tools from the
+  template itself.
+- `.claude/skills/dogfood/`: the template's own improvement loop.
 - `CHANGELOG.md`: keep the header, empty `## [Unreleased]`; delete the fragments in
   `changelog.d/` (keep its `README.md`).
 - `docs/research/`: the template's design notes. Delete it, or keep what you want to cite.

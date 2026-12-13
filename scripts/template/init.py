@@ -39,6 +39,9 @@ OWN = (
     "scripts/template/update.sh",
     "docs/template.md",
     ".github/workflows/template.yml",
+    ".claude/skills/dogfood/",
+    ".claude/skills/new-tool/",
+    "scripts/template/new-tool-check.sh",
     TEMPLATE_FILE,
 )
 # Text that names the template's owner on purpose and stays: links to outside evidence and the

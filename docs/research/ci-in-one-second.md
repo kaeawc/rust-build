@@ -12,6 +12,9 @@ together (coalesced), so every merge is checked within at most two runs. That's 
 argument below relies on.
 The baseline rows (C1–C9) were measured before #97 merged.
 
+> **Updated the same day:** timing one test or one crate, instead of the whole suite, shows that a
+> one-second check of changed code is possible ([U6](../benchmarks.md#one-target-at-a-time)).
+
 ## The short answer
 
 - **A GitHub-hosted job can't answer in one second.** The fastest job in a week of runs finished

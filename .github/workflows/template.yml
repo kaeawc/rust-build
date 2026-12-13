@@ -55,7 +55,7 @@ jobs:
           EVENT: ${{ github.event_name }}
         run: |
           full=true
-          if [[ "$EVENT" == pull_request ]] && ! git diff --name-only HEAD^1 HEAD | grep -qE '^(scripts/template/|\.github/workflows/template\.yml$)'; then
+          if [[ "$EVENT" == pull_request ]] && ! git diff --name-only HEAD^1 HEAD | grep -qE '^(scripts/template/|\.claude/skills/new-tool/|\.github/workflows/template\.yml$)'; then
             full=false
           fi
           echo "full=$full" >> "$GITHUB_OUTPUT"
@@ -83,3 +83,6 @@ jobs:
           CARGO_TARGET_DIR: ${{ github.workspace }}/target
           PBT_SEED: "20261212"
           PBT_FAILURE_DIR: none
+      # The new-tool skill still makes a tool that lints and passes.
+      - if: steps.scope.outputs.full == 'true'
+        run: scripts/template/new-tool-check.sh --build
