@@ -43,6 +43,9 @@ def load(path):
 
 problems = []
 rule = next(r for r in load("repo-rules.toml")["forbid"] if r["id"] == "unsafe")
+# A project made from this one can have this script with an older rule, which read only .rs files.
+if not {"**/*.rs", "**/Cargo.toml"} <= set(rule["files"]) or not re.search(rule["pattern"], 'unsafe_code = "allow"'):
+    problems.append("repo-rules.toml: `unsafe` must read `**/*.rs` and `**/Cargo.toml` and match `unsafe_code`")
 for entry in rule.get("allow", []):
     # One crate per entry: a wider glob, or part of a crate, has no one manifest to check.
     crate = re.fullmatch(r"([^*?\[\]{}\\]+)/\*\*", entry["files"])

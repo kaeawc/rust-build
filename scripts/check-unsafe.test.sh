@@ -16,7 +16,7 @@ printf '#!/bin/sh\necho "ran $*"\nexit "${FAKE_RC:-0}"\n' >repo-rules
 chmod +x scripts/ci/pinned-binary.sh repo-rules
 
 rules() {
-  printf '[[forbid]]\nid = "other"\n\n[[forbid]]\nid = "unsafe"\npattern = "unsafe \\\\{|unsafe_code"\n%s\n' "$1" >repo-rules.toml
+  printf '[[forbid]]\nid = "other"\n\n[[forbid]]\nid = "unsafe"\nfiles = ["**/*.rs", "**/Cargo.toml"]\npattern = "unsafe \\\\{|unsafe_code"\n%s\n' "$1" >repo-rules.toml
 }
 code() { printf '#![expect(unsafe_code)]\n%s\n' "$1" >crates/edge/src/lib.rs; }
 manifest() {
@@ -74,6 +74,14 @@ for files in 'crates/gone/**' 'crates/*/**' 'crates/edge/src/**' 'crates/edge/li
   rules "allow = [{ files = \"crates/edge/**\", why = \"test\" }, { files = \"$files\", why = \"test\" }]"
   expect_fail "allows \`$files\`"
 done
+
+# The rule as it was before this script relied on it: it read no manifest, or knew no opt-out.
+rules 'allow = [{ files = "crates/edge/**", why = "test" }]'
+cp repo-rules.toml whole
+awk '{ sub(/, "\*\*\/Cargo.toml"/, "") } { print }' whole >repo-rules.toml
+expect_fail "must read"
+awk '{ sub(/\|unsafe_code/, "") } { print }' whole >repo-rules.toml
+expect_fail "must read"
 
 # A failed download says that nothing was checked, and keeps its exit code.
 rules 'allow = [{ files = "crates/edge/**", why = "test" }]'
