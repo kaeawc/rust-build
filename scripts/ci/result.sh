@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # The one required check of a workflow: red if any job it needs failed or was cancelled (a skipped
 # job is fine: a dispatch that ran a subset, a PR-only job on main), or if a dispatch ran no job.
+# ci.yml has the same rule as an expression, GREEN_PR, and doesn't run this on a green pull request:
+# change both.
 # On a push to main it also reports which merges this run covers. Main CI never cancels a running run: a push while one runs
 # waits, and a newer push replaces the waiting one, so one run covers every merge since the last
 # finished run. The summary lists that range so a red main can be bisected with

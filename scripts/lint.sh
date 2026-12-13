@@ -35,7 +35,8 @@ for c in "${checks[@]}"; do
   case "$c" in
     # actionlint also runs shellcheck over every `run:` block when shellcheck is on PATH.
     actionlint) run actionlint actionlint actionlint ;;
-    shellcheck) run shellcheck shellcheck bash -c 'git ls-files -z "*.sh" | xargs -0 shellcheck' ;;
+    # A few files per process, one process per core. -x follows `source` to a file of another batch.
+    shellcheck) run shellcheck shellcheck bash -c 'git ls-files -z "*.sh" | xargs -0 -n 8 -P "$(getconf _NPROCESSORS_ONLN)" shellcheck -x' ;;
     typos) run typos typos typos ;;
     # Medium and above fail. Offline: the online audits need read access to every action's
     # repository, which a private action (e.g. kaeawc/waaagh) denies to a workflow token.

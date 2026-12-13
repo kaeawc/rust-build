@@ -41,7 +41,8 @@ How CI is laid out, what a red main means and how to forward-fix it.
   shell scripts and their tests, spelling, links, `cargo deny` and `cargo shear`. They run at the same
   time on one runner (`scripts/ci/together.sh`), each with its own output and its own error, and all
   of them finish even when one fails. They share a job because every job waits for a runner: a pull
-  request uses five (`static`, `lint`, `cross`, `test`, `ci`).
+  request uses five (`static`, `lint`, `cross`, `test`, `ci`). The processor is what they wait for, so a
+  new check costs every pull request its CPU time divided by four.
 - **`cross`** lints the macOS and Windows code and runs the loom tests. `lint` and `test` decide when a
   pull request is done, so what needs neither's build runs beside them
   ([C28](benchmarks.md#ci-wall-time)).
@@ -52,7 +53,10 @@ How CI is laid out, what a red main means and how to forward-fix it.
   pull requests); green if the rest passed or were skipped. On main it also writes the coalesced
   range to the run summary: which merges this run covers, what the previous verdict was, and, when
   main just turned red, the commands to bisect it. On a pull request it says, for each failed job,
-  whether main was red the same way ([My PR is red](#my-pr-is-red-is-it-me)).
+  whether main was red the same way ([My PR is red](#my-pr-is-red-is-it-me)). Everyone waits for this job
+  after all the others, so on a green pull request it has no checkout and runs no script
+  ([C34](benchmarks.md#ci-wall-time)): `GREEN_PR` in `ci.yml` is the rule of `scripts/ci/result.sh` as an
+  expression, and any other answer than `true` runs the script.
 - **Merge queue**: `ci.yml` also runs on `merge_group`, like a push to main (never cancelled,
   every job but `semver` and Kani). To turn it on in a derived repository: Settings → Rules → Rulesets → the default
   branch → "Require merge queue", and require the `ci` check.
@@ -209,6 +213,11 @@ restored by ci-setup or `actions/cache/restore` and saved by an explicit `action
   ```
 
   **A refused entry**, one that would write outside its paths, is replaced by one whose key ends in `-again`.
+- **The crates' sources for `static`**: `cargo deny` and `cargo shear` read every crate's manifest and
+  license, and downloading them took 4 s on an idle runner ([a run](https://github.com/kaeawc/rust-build/actions/runs/49108781729)). Its entry has cargo's registry and git checkouts, unpacked, and no
+  `target/`. The registry's index stays out: `cargo deny` reads from it which versions are yanked, and never
+  refreshes one it finds, so each run downloads it. It is keyed and saved like the
+  dependencies above, and also grows after a `partial`, with the sources of crates no longer used.
 - **The workspace crates** (`lint`, `cross` and `test`): the dependencies' entry leaves them out, so each job
   rebuilt all of them (benchmarks C6). `scripts/ci/workspace-cache.sh pack` takes the members' files
   from every profile directory under `target/` (pax tar, which keeps sub-second mtimes), with the
