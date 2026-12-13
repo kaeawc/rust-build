@@ -76,6 +76,7 @@ Green runs only; "warm" means `rust-cache` restored a full match. Analysis in
 | C7 | `build` job, while PRs still ran it (then the usual critical path): release compile of `rb` | 23.9 s of a 41.5 s job | 36 (16.2–26.4 s) | 2026-12-12 | `gha` | `logsplit.py <dir>` |
 | C8 | `e2e` job (Web), while PRs still ran it: Playwright browser install step | 23 s of a 71 s job | 41 (up to 166 s) | 2026-12-12 | `gha` | `stages.py <dir>` step table |
 | C9 | Push to main, `ci.yml` wall time (how long main's backstop takes to judge a merge, before coalescing) | 52 s | 13 (37–107 s, p90 98 s) | 2026-12-12 | `gha` | `wall.py <dir>` |
+| C10 | Pinned toolchain in the PR `test` job: `rustup` install (before) vs restore from `.github/actions/toolchain`'s cache, then `rustup show active-toolchain` (after, #103) | 8.0 s → 3.5 s | before 5 PR runs on main's code, 2026-12-12 23:07–23:27 UTC (7–11 s); after 6 runs of #142, 2026-12-12 23:49 to 2026-12-13 00:58 UTC (3–5 s) | 2026-12-13 | `gha` | `steps.py test rustup --workflow ci.yml --sha 17d5e28 eab266a d411403 b99d280 d99a80d`; `steps.py test toolchain --workflow ci.yml --sha 15a4db4 da16a38 19b7da6 78130e0 3481458 eb1bfb4` |
 
 ## CI work, locally
 
