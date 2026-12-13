@@ -94,7 +94,7 @@ fi
 
 # --no-renames: a rename is listed at its old path too. Without it, code moved to docs/ looks like a
 # change to docs/ alone, and the Rust jobs skip.
-changed() { git diff --name-only --no-renames HEAD^1 HEAD; }
+changed() { git -c core.quotePath=false diff --name-only --no-renames HEAD^1 HEAD; }
 
 if [[ "${EVENT:-}" == pull_request ]]; then
   # A PR checkout is the merge commit; its first parent is the base branch tip.
