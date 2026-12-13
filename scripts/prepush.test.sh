@@ -29,38 +29,39 @@ expect_plan() {
 
 # Prose plans nothing, or the tests when a test reads the file.
 expect_plan "" normal ""
-expect_plan "" normal docs/logo.svg
-expect_plan "" normal docs/guide.md changelog.d/x.fixed.md
-expect_plan "test" normal README.md
-expect_plan "test" normal docs/benchmarks.md
-expect_plan "test" normal .github/workflows/release.yml
-expect_plan "test" normal CONTRIBUTING.md
-expect_plan "" normal .github/workflows/web.yml # strip:web
+# repo-rules reads any file, so a change to prose still plans it.
+expect_plan "repo-rules" normal docs/logo.svg
+expect_plan "repo-rules" normal docs/guide.md changelog.d/x.fixed.md
+expect_plan "repo-rules test" normal README.md
+expect_plan "repo-rules test" normal docs/benchmarks.md
+expect_plan "repo-rules test" normal .github/workflows/release.yml
+expect_plan "repo-rules test" normal CONTRIBUTING.md
+expect_plan "repo-rules" normal .github/workflows/web.yml # strip:web
 
 # A Rust change outside the DTO crates: fmt, both clippy passes, tests; no deny, types, web.
-expect_plan "fmt unsafe shear clippy clippy-all-features doc test" normal crates/rb-tls/src/lib.rs
-expect_plan "fmt unsafe shear clippy clippy-all-features doc test" normal apps/rb/src/cmd/serve.rs
+expect_plan "fmt unsafe repo-rules shear clippy clippy-all-features doc test" normal crates/rb-tls/src/lib.rs
+expect_plan "fmt unsafe repo-rules shear clippy clippy-all-features doc test" normal apps/rb/src/cmd/serve.rs
 
 # The ts-rs DTO crates also check web/src/api/gen for drift. # strip:web
-expect_plan "fmt unsafe shear clippy clippy-all-features doc types test" normal crates/rb-server/src/api.rs # strip:web
+expect_plan "fmt unsafe repo-rules shear clippy clippy-all-features doc types test" normal crates/rb-server/src/api.rs # strip:web
 
 # Dependency changes add the dependency policy.
-expect_plan "fmt unsafe deny shear clippy clippy-all-features doc types test" normal Cargo.lock # strip:web
-expect_plan "fmt unsafe deny shear clippy clippy-all-features doc test" normal crates/rb-tls/Cargo.toml
+expect_plan "fmt unsafe repo-rules lock-rules deny shear clippy clippy-all-features doc types test" normal Cargo.lock # strip:web
+expect_plan "fmt unsafe repo-rules lock-rules deny shear clippy clippy-all-features doc test" normal crates/rb-tls/Cargo.toml
 # A DTO crate's manifest plans both deny and the ts-rs drift check. # strip:web
-expect_plan "fmt unsafe deny shear clippy clippy-all-features doc types test" normal crates/rb-server/Cargo.toml # strip:web
-expect_plan "fmt unsafe deny shear clippy clippy-all-features doc types test" normal crates/rb-core/Cargo.toml # strip:web
-expect_plan "fmt unsafe deny shear clippy clippy-all-features doc types test" normal crates/rb-tokens/Cargo.toml # strip:web
-expect_plan "deny shear test" normal deny.toml
+expect_plan "fmt unsafe repo-rules lock-rules deny shear clippy clippy-all-features doc types test" normal crates/rb-server/Cargo.toml # strip:web
+expect_plan "fmt unsafe repo-rules lock-rules deny shear clippy clippy-all-features doc types test" normal crates/rb-core/Cargo.toml # strip:web
+expect_plan "fmt unsafe repo-rules lock-rules deny shear clippy clippy-all-features doc types test" normal crates/rb-tokens/Cargo.toml # strip:web
+expect_plan "repo-rules lock-rules deny shear test" normal deny.toml
 
 # Web and desktop only run their own steps.
-expect_plan "web" normal web/src/routes/index.tsx # strip:web
-expect_plan "fmt-desktop unsafe test desktop-clippy desktop-test" normal desktop/src/view.rs # strip:desktop
+expect_plan "repo-rules web" normal web/src/routes/index.tsx # strip:web
+expect_plan "fmt-desktop unsafe repo-rules test desktop-clippy desktop-test" normal desktop/src/view.rs # strip:desktop
 
 # The unsafe-boundary list (repo-rules.toml) and its checker plan the unsafe check. No test reads
 # either, so the tests don't run.
-expect_plan "unsafe" normal repo-rules.toml
-expect_plan "unsafe" normal scripts/check-unsafe.sh
+expect_plan "unsafe repo-rules" normal repo-rules.toml
+expect_plan "unsafe repo-rules" normal scripts/check-unsafe.sh
 
 # Without a prebuilt repo-rules for the machine, the unsafe step says so and is skipped.
 intel=$(mktemp -d)
@@ -81,8 +82,8 @@ rm -rf "$broken"
 [[ "$got" == "$(echo "$ALL_STEPS" | tr '\n' ' ' | sed 's/ $//')" ]] || fail "a failing changes.sh plans [$got], not every step"
 
 # The gate tests itself when it changes.
-expect_plan "script-tests" normal scripts/prepush.sh
-expect_plan "script-tests" normal .githooks/pre-push
+expect_plan "script-tests repo-rules" normal scripts/prepush.sh
+expect_plan "script-tests repo-rules" normal .githooks/pre-push
 
 # --quick: fmt, host clippy, tests, and still only what the change affects.
 expect_plan "fmt clippy test" quick crates/rb-tls/src/lib.rs Cargo.lock
@@ -98,6 +99,20 @@ expect_plan "$QUICK_STEPS" quick "*"
 for step in $ALL_STEPS; do
   step_cmd "$step" >/dev/null || fail "no command for $step"
 done
+
+# The steps and the `static` job's checks name the same things. The names come from the workflow's
+# `checks=(NAME ...)`, `checks+=(NAME ...)` and `for check in NAMES; do` lines in that job; a check
+# only CI runs is listed in CI_ONLY_STATIC (prepush.sh) with its reason. PREPUSH_TEST_WORKFLOW
+# points the test at another copy of the workflow.
+workflow="${PREPUSH_TEST_WORKFLOW:-$here/../.github/workflows/ci.yml}"
+ci_names="$(awk '/^  static:/ { in_job = 1; next } in_job && /^  [a-z]/ { exit } in_job { print }' "$workflow" |
+  sed -n -e "s/^.*checks+\{0,1\}=(\([a-z][a-z0-9-]*\) .*/\1/p" -e 's/^ *for check in \(.*\); do.*/\1/p' | tr ' ' '\n' | sort -u)"
+[[ -n "$ci_names" ]] || fail "found no check in the static job of $workflow"
+own_names="$( { for step in $ALL_STEPS; do static_checks "$step"; done; echo "$CI_ONLY_STATIC"; } | tr ' ' '\n' | grep -v -e '^-$' -e '^$' | sort -u)"
+only_ci="$(comm -23 <(echo "$ci_names") <(echo "$own_names") | tr '\n' ' ')"
+only_us="$(comm -13 <(echo "$ci_names") <(echo "$own_names") | tr '\n' ' ')"
+[[ -z "$only_ci" ]] || fail "the static job runs [${only_ci% }], which prepush.sh doesn't: add a step (ALL_STEPS, static_checks) or list it in CI_ONLY_STATIC with a reason"
+[[ -z "$only_us" ]] || fail "prepush.sh runs [${only_us% }] as part of static, which the job doesn't: fix static_checks or CI_ONLY_STATIC"
 
 # Timing formatting.
 [[ "$(fmt_ms 0)" == "0.0s" ]] || fail "fmt_ms 0: $(fmt_ms 0)"
@@ -137,7 +152,7 @@ out="$(run_plan "one")" || fail "a skipped step failed the gate"
 grep -q '^prepush: one skipped (tool not installed)$' <<<"$out" || fail "no skip line: $out"
 
 # End to end: a change no step covers exits at once with nothing run.
-out="$(PREPUSH_CHANGED=docs/logo.svg bash "$here/prepush.sh")" || fail "nothing-to-check run failed"
+out="$(PREPUSH_CHANGED='' bash "$here/prepush.sh")" || fail "nothing-to-check run failed"
 [[ "$out" == "prepush: nothing to check (no file this gate covers changed)" ]] || fail "nothing-to-check output: $out"
 out="$(PREPUSH_CHANGED=crates/rb-core/src/lib.rs bash "$here/prepush.sh" --quick --plan | tr '\n' ' ')"
 [[ "$out" == "fmt clippy test " ]] || fail "--quick --plan: $out"
