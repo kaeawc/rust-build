@@ -13,7 +13,10 @@ How CI is laid out, what a red main means and how to forward-fix it.
   formal checks (TLC in `static`, loom in `cross`) on their own files
   ([verification.md](verification.md#placement)), and `test` runs the e2e release-script tests
   (`changelog_*`, `first_publish_*`, `publish_*`, `release_*`, `set_version_*`) only when their
-  inputs change: the release scripts, the manifests, the changelog, the e2e tests (benchmarks L18).
+  inputs change: the release scripts, the manifests, the e2e tests and their support, and the files
+  `test` runs them with (`scripts/leak-check.sh`, `scripts/ci/recover.sh`, `ci/tools.txt`) (benchmarks L18).
+  The release tests copy the scripts into a throwaway workspace, so the changelog is not an input.
+  A test takes one of those names only if it runs a release script (an e2e test checks it).
   `crates/rb-classify` holds the same rules in
   Rust (a test fails when the two disagree on any tracked path) and audits the files code reads
   from the checkout: a test that reads a path whose change would skip the Rust jobs fails

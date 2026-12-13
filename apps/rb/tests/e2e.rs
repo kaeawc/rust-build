@@ -1504,6 +1504,71 @@ fn readme_cannot_link_a_missing_section() {
     check_readme_links("[S1](docs/benchmarks.md#sizes)", &["S1".into()], &["build-loop".into()]);
 }
 
+/// The name prefixes CI's `test` job skips on a pull request that changes none of the release
+/// tests' inputs (`.github/workflows/ci.yml`, `release_tests` in scripts/ci/changes.sh).
+const RELEASE_TEST_PREFIXES: &[&str] = &["changelog_", "first_publish_", "publish_", "release_", "set_version_"];
+
+/// What a release-script test calls: the helpers that run a script under scripts/release.
+const RELEASE_HARNESS: &[&str] = &["publish_sh(", "release_sh_with_fake_cargo(", "release_script(", "script("];
+
+/// The `#[test]` functions of `source` whose name a prefix matches but whose body calls no
+/// release-script helper (directly or through a setup helper that wraps one).
+fn release_named_tests_without_harness(source: &str) -> Vec<String> {
+    // A setup helper counts when its own body reaches the harness (checked one level deep).
+    let mut bodies: Vec<(String, bool, String)> = Vec::new();
+    let (mut name, mut is_test, mut body, mut test_attr) = (None::<String>, false, String::new(), false);
+    for line in source.lines() {
+        if line == "#[test]" || line.starts_with("#[tokio::test") {
+            test_attr = true;
+        }
+        if let Some(rest) = line.strip_prefix("fn ").or_else(|| line.strip_prefix("async fn ")) {
+            name = rest.split('(').next().map(str::to_string);
+            is_test = test_attr;
+            test_attr = false;
+            body.clear();
+        }
+        if name.is_some() {
+            body.push_str(line);
+            body.push('\n');
+        }
+        if line == "}"
+            && let Some(n) = name.take()
+        {
+            bodies.push((n, is_test, std::mem::take(&mut body)));
+        }
+    }
+    let uses_harness = |text: &str| RELEASE_HARNESS.iter().any(|h| text.contains(h));
+    let wrappers: Vec<&str> = bodies.iter().filter(|(_, t, b)| !t && uses_harness(b)).map(|(n, _, _)| n.as_str()).collect();
+    bodies
+        .iter()
+        .filter(|(n, t, _)| *t && RELEASE_TEST_PREFIXES.iter().any(|p| n.starts_with(p)))
+        .filter(|(_, _, b)| !uses_harness(b) && !wrappers.iter().any(|w| b.contains(&format!("{w}("))))
+        .map(|(n, _, _)| n.clone())
+        .collect()
+}
+
+#[test]
+fn only_release_script_tests_take_a_name_the_pull_request_filter_skips() {
+    let stray = release_named_tests_without_harness(include_str!("e2e.rs"));
+    assert!(
+        stray.is_empty(),
+        "{stray:?} take a release-script test name (skipped on a PR that changes none of their inputs) but run no script under scripts/release: rename them"
+    );
+    let ci = repo_file(".github/workflows/ci.yml");
+    let filter = format!("test(/^({})/)", RELEASE_TEST_PREFIXES.join("|"));
+    assert!(ci.contains(&filter), "ci.yml's release-test filter no longer matches RELEASE_TEST_PREFIXES ({filter})");
+}
+
+#[test]
+fn a_test_named_like_a_release_test_without_the_harness_is_found() {
+    let source = "#[test]\nfn release_wire_format_is_stable() {\n    assert!(true);\n}\n#[test]\nfn publish_ok() {\n    publish_sh(a, b, c);\n}\n\
+         #[tokio::test(flavor = \"multi_thread\")]\nasync fn release_drains_connections() {\n    assert!(true);\n}\n";
+    assert_eq!(
+        release_named_tests_without_harness(source),
+        vec!["release_wire_format_is_stable".to_string(), "release_drains_connections".to_string()]
+    );
+}
+
 // scripts/release/publish.sh and set-version.sh (crates.io publishing, README "Releases →
 // crates.io"), run against a throwaway workspace and a local sparse index: no network.
 // CI's `test` job skips the tests named `changelog_`, `first_publish_`, `publish_`, `release_` and
