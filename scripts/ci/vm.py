@@ -35,7 +35,8 @@ VARIABLE = "LINUX_VM_POOL"
 MAX_RUNS = 2  # VMs running jobs at once, each 8 CPUs and 12 GiB; one more waits, booted.
 POLL_SECONDS = 2
 RUN_SECONDS = 1800  # A run still going after this has lost its runners: give its VM to another.
-TRIES = 3  # VMs for one attempt of a run, before it is left alone.
+TRIES = 3  # VMs for one attempt of a run, and failures in one VM, before it is left alone.
+BUILD_SECONDS = 1800  # For each step of building a base; the first downloads the Ubuntu image.
 REFRESH_SECONDS = 600  # At most this often, the base catches up with main while nothing runs.
 COMPILE_SLOT = ROOT / ".claude/skills/dogfood/compile-slot"
 
@@ -117,10 +118,10 @@ class GitHub:
             raise RuntimeError(f"runner for {name}: {done.stderr.strip()}")
         return json.loads(done.stdout)["encoded_jit_config"]
 
-    def forget(self, run_id=None):
-        """Remove the runners of a run, or of every run, that got no job. Asks GitHub which there are:
+    def forget(self, run_id=None, jobs=JOBS):
+        """Remove the runners of a run (or only of some jobs), or of every run, that got no job. Asks GitHub which there are:
         a registration that failed here may have worked there."""
-        ours = re.compile(rf"vm-{run_id or '[0-9]+'}-[0-9]+-[a-z]+")
+        ours = re.compile(rf"vm-{run_id or '[0-9]+'}-[0-9]+-({'|'.join(jobs)})")
         try:
             for runner in self.get("actions/runners?per_page=100")["runners"]:
                 if ours.fullmatch(runner["name"]):
@@ -187,7 +188,7 @@ class Lima:
         """Run one of ci/vm's scripts in the VM. Read whole first, so its commands can't eat it."""
         read = 'script=$(cat) && exec bash -c "$script" "$0" "$@"'
         text = (ROOT / "ci/vm" / file).read_text()
-        self.shell(name, "sudo", "-u", user, "-H", "bash", "-c", read, file, *args, input=text, **options)
+        self.shell(name, "sudo", "-u", user, "-H", "bash", "-c", read, file, *args, input=text, timeout=BUILD_SECONDS, **options)
 
     def build(self, commit, fresh):
         """A base at this commit: from the Ubuntu image, or from the last base."""
@@ -200,7 +201,7 @@ class Lima:
         try:
             if fresh or not old:
                 template = str(ROOT / "ci/vm/lima.yaml")
-                self.ctl("start", "--tty=false", "--timeout=3m", "--name", new, template, capture_output=False)
+                self.ctl("start", "--tty=false", "--timeout=3m", "--name", new, template, capture_output=False, timeout=BUILD_SECONDS)
                 self.script(new, "provision.sh", self.repo, self.login)
             else:
                 self.ctl("clone", "--tty=false", old, new)
@@ -251,6 +252,7 @@ class Served:
     def __init__(self, attempt, vm, since):
         self.attempt, self.vm, self.since = attempt, vm, since
         self.jobs = set()  # Those that got a runner.
+        self.failures = 0
 
 
 class Pool:
@@ -309,8 +311,7 @@ class Pool:
         self.github.forget(run_id)
 
     def supply(self, run):
-        """A runner for each job that waits for one. Not before: a runner that waits for its job could
-        get another job that asks for the same label."""
+        """A runner for each job that waits for one."""
         served = self.busy[run["id"]]
         jobs = [job for job in waiting(run, self.github.jobs(run)) if job not in served.jobs]
         if not jobs:
@@ -321,8 +322,15 @@ class Pool:
                 configs = list(pool.map(lambda job: self.github.runner(run, job), jobs))
             self.lima.start_jobs(served.vm, dict(zip(jobs, configs)))
         except Exception as error:
-            log(f"run {run['id']}: {error}")
+            log(f"run {run['id']}: {', '.join(jobs)}: {error}")
+            served.jobs.difference_update(jobs)
+            served.failures += 1
+            if served.jobs and served.failures < TRIES:  # Others run in this VM: try these again.
+                self.github.forget(run["id"], jobs)
+                return
             self.release(run["id"])
+            if self.tries[run["id"], served.attempt] >= TRIES:
+                log(f"run {run['id']}: given up. Cancel it and run it again")
 
     def step(self, now=0.0):
         if self.stale and self.spare:

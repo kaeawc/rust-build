@@ -59,8 +59,8 @@ class FakeGitHub:
         self.made.append(vm.label(run, job))
         return f"config-{job}"
 
-    def forget(self, run_id=None):
-        self.forgotten.append(run_id)
+    def forget(self, run_id=None, jobs=vm.JOBS):
+        self.forgotten.append(run_id if jobs == vm.JOBS else (run_id, jobs))
 
     def main(self):
         return self.head
@@ -164,6 +164,17 @@ class Serve(unittest.TestCase):
         self.github.broken = False
         self.pool.step()
         self.assertEqual(list(self.lima.started), ["vm2"])
+
+    def test_a_failure_spares_the_jobs_that_already_run(self):
+        self.github.all, self.github.waits = [a_run()], ["lint"]
+        self.pool.step()
+        self.github.waits, self.github.broken = ["test"], True
+        self.pool.step()
+        self.assertIn("vm1", self.lima.alive)
+        self.assertEqual(self.github.forgotten, [(1, ["test"])])
+        self.github.broken = False
+        self.pool.step()
+        self.assertEqual(list(self.lima.started["vm1"]), ["lint", "test"])
 
     def test_a_run_that_never_works_is_given_up(self):
         self.github.all, self.github.broken = [a_run()], True

@@ -198,9 +198,8 @@ in its own pull request.
 - **Approval is the first barrier.** Keep "Require approval for all external contributors" on in
   Settings → Actions, and read a fork's workflow changes before you approve a run.
 - Step 1 never registers a runner for a fork's run. But the labels can be read from public run ids,
-  so an approved fork run can ask for the label of one of your runs, and get its runner if it is
-  faster than your own job. Runners exist only while a job waits for them, which keeps that moment
-  short.
+  so a job of an approved fork run can already be waiting for the label when your run's runner comes.
+  Only approval prevents that.
 - In the VM, a hook checks the job's event and kills the runners when it isn't yours. A workflow that
   expects the hook can get around it, so don't count on it.
 - Code that gets that far runs beside your run's other jobs, as the same user. It can change their
