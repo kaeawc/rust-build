@@ -31,6 +31,7 @@ not_rust() {
     .github/workflows/interaction-limits.yml | .github/dependabot.yml | .github/CODEOWNERS) return 0 ;;
     .github/workflows/changelog.yml | .github/workflows/hosts.yml) return 0 ;;
     fuzz/* | .github/workflows/fuzz.yml) return 0 ;; # strip:fuzz
+    .bazel* | buildbuddy.yaml | bazel/*) return 0 ;; # strip:bazel
     scripts/template/* | .github/workflows/template.yml) return 0 ;;
     scripts/repo/*) return 0 ;;
     .github/labels.tsv | .github/home-repository) return 0 ;;

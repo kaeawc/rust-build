@@ -11,6 +11,7 @@ How CI is laid out, what a red main means and how to forward-fix it.
   `needs:` would put a whole job in front of `test`, the critical path. The same step gates the
   formal checks (TLC in `scripts`, loom in `test`, Kani in `lint`) on their own files
   ([verification.md](verification.md#placement)).
+- **Bazel**: BuildBuddy can run tests and clippy as a second, optional check ([bazel.md](bazel.md)). <!-- strip:bazel -->
 - **Main** is checked after the merge, and runs are **coalesced**. Every push to main joins one
   concurrency group that never cancels a running run. While a run is going, the next push waits;
   a newer push replaces the waiting one. So one run covers every merge since the last finished

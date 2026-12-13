@@ -22,6 +22,7 @@ later run can drop more.
 
 | Component | Removes |
 | --- | --- |
+| `bazel` | `MODULE.bazel`, `bazel/`, every `BUILD.bazel`, `.bazel*`, `buildbuddy.yaml` and [bazel.md](bazel.md). Cargo builds everything on its own. |
 | `desktop` | `desktop/` (the Rune app, its own workspace and lockfile), `desktop.yml`, the release jobs `build-desktop` and `smoke-desktop` with `package-desktop.sh` and `smoke-desktop.sh`, the desktop parts of `version.sh`, `set-version.sh`, `bump.sh`, `release.sh`, `notes.sh` and their e2e tests, the audit and Dependabot entries, the `desktop*` Makefile targets and bacon job, and the README, AGENTS.md and docs sections. |
 | `web` | `web/`, `crates/rb-web`, the `web` feature of `apps/rb` (and its place in `full`), the ts-rs `ts` features and their `cfg_attr` lines, `web.yml`, the release `web` job and `web-dist` downloads, the Docker `web` stage, the audit and Dependabot entries, the `web*`/`types`/`serve-web` Makefile targets, the CLI smoke test's UI check, and the README "Web UI" section. |
 | `tunnel` | `crates/rb-tunnel`, `rb tunnel` (`apps/rb/src/cmd/tunnel.rs` and its registration), the tunnel e2e tests, the `rb_tunnel_*` metrics families in `rb-telemetry`, the README "Tunnel" section and command row, and the `tunnel_path` and `allow_rules` fuzz targets (from `fuzz/Cargo.toml`, `fuzz.yml` and `docs/fuzzing.md`) when `fuzz` stays. |
@@ -89,7 +90,7 @@ that are left: seconds, no build. On main, and on a PR that changes `scripts/tem
 each preset also runs `cargo check`, `cargo nextest run`, `cargo deny check`, `cargo clippy` and
 `cargo doc` (all `--locked --all-features`) and `cargo shear`:
 
-- `desktop,web,tunnel,fuzz,boundary-example`: a CLI and server only
+- `bazel,desktop,web,tunnel,fuzz,boundary-example`: a CLI and server only
 - `desktop`
 - `web,tunnel`
 
