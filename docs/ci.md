@@ -133,7 +133,7 @@ groups by size (`scripts/ci/cache-budget.sh`). Over budget: drop or narrow the b
 The daily `Audit` workflow checks main's lockfiles and keeps one issue open while something is wrong.
 `scripts/ci/audit.sh` runs each check and tells three results apart: clean, advisories found, and
 broken, when the check itself couldn't run. The issue says "not checked" for a broken one. A pull
-request that changes the workflow or the script runs the checks too. It goes red only for a broken
+request that changes the workflow, the script or the pinned tools runs the checks too. It goes red only for a broken
 one, so an advisory published that day doesn't block it.
 
 ## Tool versions

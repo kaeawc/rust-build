@@ -15,6 +15,8 @@ on:
     paths:
       - .github/workflows/audit.yml
       - scripts/ci/audit.sh
+      - scripts/ci/tools.sh
+      - ci/tools.txt
 
 concurrency:
   group: audit-${{ github.event_name == 'pull_request' && github.ref || 'main' }}
@@ -75,10 +77,17 @@ jobs:
       - name: Every check ran
         if: github.event_name == 'pull_request'
         env:
-          RESULTS: ${{ toJSON(steps.*.outputs.result) }}
+          ROOT: ${{ steps.root.outputs.result }}
+          DESKTOP: ${{ steps.desktop.outputs.result }} # strip:desktop
+          WEB: ${{ steps.web.outputs.result }} # strip:web
         run: |
-          echo "$RESULTS"
-          jq -e 'length > 0 and all(. == "clean" or . == "advisories")' <<<"$RESULTS"
+          rc=0
+          # Empty: the step ended before it had a result.
+          ran() { case "$2" in clean | advisories) echo "$1: $2" ;; *) echo "::error::$1: not checked"; rc=1 ;; esac; }
+          ran root "$ROOT"
+          ran desktop "$DESKTOP" # strip:desktop
+          ran web "$WEB" # strip:web
+          exit $rc
 
   # One open issue with a fixed title, updated by each failing run and closed by the next clean one.
   report:
