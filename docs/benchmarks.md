@@ -15,7 +15,7 @@ CI machine says so in its machine column.
 | `gha` | GitHub-hosted `ubuntu-latest` runners (shared machines), as `.github/workflows/ci.yml` uses them: warm `rust-cache`, `ci` profile. |
 | `cloud-4b` | Claude Code cloud VM: 4 vCPU Intel Xeon @ 2.30 GHz, 15 GiB RAM, Linux 6.18, rustc 1.99.1 (default linker: rust-lld). A shared host, not a quiet one: load average 0.5–4.0 during these runs. GitHub API calls from it go through an HTTPS proxy. |
 | `m3max-busy` | Apple M3 Max (16 CPUs), 128 GiB RAM, macOS 26.6.2, rustc 1.99.1. A busy machine, not a quiet one: self-hosted CI runners were building on it, so compare the variants in a row with each other, not with other machines. |
-| `vm-4` | Lima VM limited to 4 vCPU and 16 GiB RAM on an Apple M3 Max laptop: Ubuntu 24.04 arm64, rustc 1.99.1, lld. Shaped like a GitHub-hosted runner, but with faster cores of another architecture. Other VMs and CI jobs shared the host. |
+| `vm-4` | Lima VM limited to 4 vCPU and 16 GiB RAM on an Apple M3 Max laptop: Ubuntu 24.04 arm64, rustc 1.99.1, lld. Shaped like a GitHub-hosted runner, but with faster cores of another architecture: the same CI-warm `test` command takes 5.10 s here (U10) and about 8.5 s on `gha` (compile plus tests, C5). Three VMs ran at once, and unrelated CI jobs shared the host. |
 
 ## Build loop
 
@@ -114,6 +114,29 @@ Throwaway prototypes in `tools/ci-spikes` (its own workspace, not built by CI): 
 | K5 | Tests that read repository files at run time, and the distinct paths they read | 17 of 119 tests; 162 paths (107 under `crates/`, 32 `apps/`, 10 `scripts/`, 7 `desktop/`, 3 `sql/`, `README.md`, `docs/benchmarks.md`, `Cargo.toml`) | 1 (a census, not a timing) | 2026-12-12 | `cloud-4b` | `OUT=<dir> tools/ci-spikes/scripts/trace-reads.sh` (strace of `T`) |
 | K6 | Share of tests a classifier selects, over main's 37 commits and 3 open PRs, median: crate graph only · crate graph, anything else outside a crate = everything · crate graph plus traced run-time reads | 3% · 95% · 82% | 40 changes (a replay, not a timing) | 2026-12-12 | `cloud-4b` | as K5, with every `<parent>..<commit>` of main and `<merge-base>..<head>` of PRs 97, 78, 84 |
 | K7 | Changes where the crate-graph-only classifier skips a test that reads a changed file at run time | 17 of 40 | 40 (a replay) | 2026-12-12 | `cloud-4b` | as K6 |
+
+## One target at a time
+
+How long one named thing takes: one crate, one test, one fast PR check. Dependencies are built and
+nothing else is. U1–U9 and U11 come from `tools/ci-spikes/scripts/one-target-bench.sh <group>`, run from a clean
+checkout of main at `6b34723`; an edit there is a real function-body change.
+
+| Row | Measure | Value | Runs (range) | Date | Machine | Command |
+| --- | --- | --- | --- | --- | --- | --- |
+| U1 | Type-check one crate after editing a function in it: `rb-core` · `rb` | 0.098 · 0.225 s | 10 each (0.091–0.144 · 0.210–0.320 s) | 2026-12-12 | `vm-4` | `one-target-bench.sh dev` |
+| U2 | Type-check the whole workspace after editing a function in `rb-core` · with nothing changed | 0.60 · 0.12 s | 10 each (0.55–0.81 · 0.12–0.80 s) | 2026-12-12 | `vm-4` | as U1 |
+| U3 | Compile and run one unit test after editing a function in its crate: `rb-core` · `rb` | 0.32 · 0.45 s | 10 each (0.24–0.63 · 0.39–0.70 s) | 2026-12-12 | `vm-4` | as U1 |
+| U4 | Compile and run one e2e test after editing: the test file · the app · `rb-core` | 0.63 · 0.67 · 1.19 s | 10 each (0.51–0.78 · 0.60–0.78 · 1.08–2.30 s) | 2026-12-12 | `vm-4` | as U1 |
+| U5 | Clippy, all targets, after editing a function: `rb-core` alone · `rb` alone · workspace after `rb-core` | 0.23 · 0.44 · 1.06 s | 10 each (0.20–0.27 · 0.41–0.54 · 0.90–6.07 s) | 2026-12-12 | `vm-4` | `one-target-bench.sh lint` |
+| U6 | A whole fast PR check, all parts at once (rustfmt on the file, `check-unsafe.sh`, clippy on the crate, all the crate's unit tests): `rb-core` changed · `rb` changed | 0.30 · 0.46 s | 10 each (0.29–0.38 · 0.43–0.50 s) | 2026-12-12 | `vm-4` | `one-target-bench.sh pr` |
+| U7 | One test under the `ci` profile as it is (incremental off): `rb-core` unit · `rb` unit · e2e after a test edit · e2e after an `rb-core` edit | 1.04 · 0.83 · 1.83 · 3.37 s | 10 each (0.76–1.28 · 0.71–0.92 · 1.67–2.05 · 3.17–4.77 s) | 2026-12-12 | `vm-4` | `one-target-bench.sh ci` |
+| U8 | As U7 with incremental on | 0.24 · 0.38 · 0.53 · 1.02 s | 10 each (0.22–0.38 · 0.36–0.38 · 0.48–0.63 · 0.97–1.89 s) | 2026-12-12 | `vm-4` | as U7 (`CARGO_PROFILE_CI_INCREMENTAL=true`) |
+| U9 | One test right after a checkout (every source file has a new mtime, contents unchanged), `ci` profile, `rb-core` unit · `rb` unit · e2e: incremental off; on | 0.75 · 2.09 · 3.33 s; 0.21 · 0.66 · 0.86 s | 10 each (0.69–0.92 · 1.92–2.93 · 3.08–3.51; 0.21–0.22 · 0.62–0.79 · 0.81–2.31 s) | 2026-12-12 | `vm-4` | `one-target-bench.sh checkout` |
+| U10 | `T` (above) with dependencies built and workspace crates not, to compare this machine with `gha` | 5.10 s | 3 (5.04–5.11 s) | 2026-12-12 | `vm-4` | as L2 |
+| U11 | Test build cache, incremental off · on: size (zstd) and time to unpack | 132 MB, 0.44 s · 291 MB, 0.85 s | 10 each (0.44–0.46 · 0.84–1.99 s) | 2026-12-12 | `vm-4` | as U7 |
+| U12 | Run one already-built test, no cargo: `rb-core` unit · e2e | 2.2 · 5.1 ms | 20 each (2.1–2.5 · 4.7–5.2 ms) | 2026-12-12 | `m3max-busy` | `hyperfine -N --warmup 1 --runs 20 '<test binary in target/debug/deps> <test path> --exact'` |
+| U15 | Build every test binary with nothing changed: `web/dist` missing (a fresh checkout) · present | 850 · 389 ms | 5 each (787–944 · 358–417 ms) | 2026-12-12 | `m3max-busy` | `hyperfine --runs 5 --warmup 1 'cargo nextest run --no-run'`, then again after `mkdir web/dist` |
+| U16 | CI's static checks on one large file: actionlint on `ci.yml` · shellcheck on `publish.sh` · rustfmt on `e2e.rs`; `cargo deny check`, whole graph | 105 · 67 · 29 ms; 651 ms | 10 · 10 · 20 · 7 (86–130 · 65–70 · 28–30 · 603–1059 ms) | 2026-12-12 | `m3max-busy` | `hyperfine --warmup 1` on `actionlint .github/workflows/ci.yml`, `shellcheck scripts/release/publish.sh`, `rustfmt --check --edition 2024 apps/rb/tests/e2e.rs` (the toolchain's own binary), `cargo deny --locked check` |
 
 ## Where an operation's time goes
 
