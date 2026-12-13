@@ -69,7 +69,7 @@ set -e
 [[ $rc == 2 ]] || no "preflight x: want exit 2, got $rc"
 
 # Prune: incremental state of every profile and other triples' output; nothing else.
-host=$(rustc -vV | sed -n 's/^host: //p')
+host=$({ cd / && rustc -vV; } | sed -n 's/^host: //p')
 t=$tmp/target
 mkdir -p "$t/debug/incremental/a" "$t/debug/.fingerprint" "$t/debug/deps" "$t/ci/incremental" \
     "$t/release/incremental" "$t/x86_64-pc-windows-msvc/debug/incremental" "$t/x86_64-pc-windows-msvc/debug/deps" \
