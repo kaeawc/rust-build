@@ -349,14 +349,21 @@ A job must reach the internet, but nothing of the Mac or its networks. `bake` te
 the new image, as the account that runs the jobs, and prints what each check expected and got. Only an
 image that passes every check is used, and only then the last one is deleted. If a check fails, or
 you press Ctrl-C, the new image is deleted and the last one stays in use. If `bake` is killed, the last
-one stays in use too, and the next `serve` deletes what is left of the new one.
+one stays in use too, and the next `bake` or `serve` deletes what is left of the new one.
 
 `serve` does the same each time it catches up with main. `scripts/ci/vm.py check` runs the test on the
 image in use, without building one. It registers no runner.
 
-The checks are `firewall()` in `scripts/ci/vm.py`, against the rules in `ci/vm/provision.sh`. A failed A
-or D can also mean that the Mac is offline or very busy. After any other failure a job may reach the
-Mac: don't run `serve` until the cause is clear.
+The checks are `firewall()` in `scripts/ci/vm.py`, against the rules in `ci/vm/provision.sh`. If only A or
+D fails, the Mac is probably offline or very busy, and nothing else changes. After any other failure a
+job may reach the Mac:
+
+- A running `serve` ends. It turns the pool off and moves its runs to GitHub's machines, and says which
+  check failed.
+- `serve` doesn't start again until `scripts/ci/vm.py check` or a `bake` has passed. Find the cause
+  first. `status` says which check failed.
+
+`bake` starts by deleting what a killed `bake` or `serve` left, and needs 20 GB of free disk space.
 
 ## Running the dependency tools locally
 
