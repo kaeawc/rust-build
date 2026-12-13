@@ -57,8 +57,9 @@ check either.
 `integration` starts Postgres and Valkey from a step, `scripts/ci/services.sh start`, rather than
 as job `services:`. Job services start before the first step, even on a docs-only PR. The step
 pulls and starts them in the background while the job compiles. `services.sh wait` then blocks
-until both are healthy. It fails at once on a failed pull or an unhealthy container, and after
-120 s otherwise. The images, ports and health checks are unchanged.
+until both are healthy. It fails at once on a failed pull or a container that stops or turns
+unhealthy, and after 120 s otherwise. The images and ports are unchanged; Postgres's health check
+now asks over TCP, which the image's first-start setup server doesn't listen on.
 
 ## Caches
 
