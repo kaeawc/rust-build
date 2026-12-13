@@ -14,7 +14,7 @@ on:
   workflow_dispatch:
     inputs:
       jobs:
-        description: "Comma-separated job ids (static,lint,features,test,integration,coverage,build) or all"
+        description: "Comma-separated job ids (static,lint,cross,features,test,integration,coverage,build) or all"
         required: false
         default: all
         type: string
@@ -49,6 +49,8 @@ jobs:
     if: contains(format(',{0},', inputs.jobs || github.event.client_payload.jobs || 'all'), ',static,') || (inputs.jobs || github.event.client_payload.jobs || 'all') == 'all'
     runs-on: ${{ vars.LINUX_VM_POOL && vars.LINUX_VM_POOL == github.event.pull_request.user.login && vars.LINUX_VM_POOL == github.actor && vars.LINUX_VM_POOL == github.triggering_actor && github.event.pull_request.head.repo.full_name == github.repository && format('vm-{0}-{1}-static', github.run_id, github.run_attempt) || 'ubuntu-latest' }}
     timeout-minutes: 5
+    outputs:
+      released: ${{ steps.released.outputs.crates }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -106,6 +108,14 @@ jobs:
           # other slow configs run nightly (properties.yml).
           if [[ "$TLA" == true ]]; then checks+=(tla 'scripts/verify.sh --require tla'); fi
           scripts/ci/together.sh "${checks[@]}"
+      # `semver` has something to check, and gets a runner, only once a crate has a release.
+      - name: Released crates
+        id: released
+        if: github.event_name == 'pull_request'
+        run: |
+          crates=$(bash scripts/release/publish.sh released)
+          echo "${crates:-none}"
+          echo "crates=$(paste -sd, - <<<"$crates")" >> "$GITHUB_OUTPUT"
 
   # Clippy runs in check mode (metadata only, no codegen or linking) with its own cache.
   lint:
@@ -129,14 +139,10 @@ jobs:
         run: scripts/ci/vm-tools.sh
       - if: steps.changes.outputs.rust == 'true' && runner.environment == 'github-hosted'
         uses: ./.github/actions/toolchain
-      # Two more targets for the cross lints below. They download while the cache restores and the
-      # first clippy runs; the first cross lint waits for them.
-      - if: steps.changes.outputs.rust == 'true' && runner.environment == 'github-hosted'
-        run: scripts/cross-clippy.sh --prefetch aarch64-apple-darwin x86_64-pc-windows-msvc
       - if: steps.changes.outputs.rust == 'true' && runner.environment == 'github-hosted'
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          shared-key: lint
+          shared-key: clippy
           save-if: ${{ github.event_name == 'push' }}
       # recover.sh: a broken-cache failure gets its narrow fix and one retry, not a cold rebuild
       # (docs/ci.md, "A broken target dir"); any other failure fails as it is.
@@ -145,12 +151,6 @@ jobs:
       # Optional features (OpenTelemetry, database backends) compile and lint too.
       - if: steps.changes.outputs.rust == 'true'
         run: scripts/ci/recover.sh cargo clippy --locked --all-targets --all-features --profile ci -- -D warnings
-      # macOS- and Windows-only code (`cfg(unix)`/`cfg(not(unix))` arms, `target_os` gates) is
-      # type-checked and linted here, on Linux: clippy stops before codegen, so no SDK or linker.
-      - if: steps.changes.outputs.rust == 'true'
-        run: scripts/cross-clippy.sh aarch64-apple-darwin --locked --all-features --profile ci
-      - if: steps.changes.outputs.rust == 'true'
-        run: scripts/cross-clippy.sh x86_64-pc-windows-msvc --locked --all-features --profile ci
       # Doctests are off, so this is what compiles the docs: broken intra-doc links fail here.
       - if: steps.changes.outputs.rust == 'true'
         run: scripts/ci/recover.sh cargo doc --locked --workspace --no-deps --all-features --profile ci
@@ -167,6 +167,50 @@ jobs:
           cargo kani setup
           # shellcheck disable=SC2086 # one argument per crate
           scripts/verify.sh --require kani $CRATES
+
+  # The code for macOS and Windows, and the loom tests: a job of their own because `lint` and `test`
+  # decide when a pull request is done, and these don't need what those two build.
+  cross:
+    if: contains(format(',{0},', inputs.jobs || github.event.client_payload.jobs || 'all'), ',cross,') || (inputs.jobs || github.event.client_payload.jobs || 'all') == 'all'
+    runs-on: ${{ vars.LINUX_VM_POOL && vars.LINUX_VM_POOL == github.event.pull_request.user.login && vars.LINUX_VM_POOL == github.actor && vars.LINUX_VM_POOL == github.triggering_actor && github.event.pull_request.head.repo.full_name == github.repository && format('vm-{0}-{1}-cross', github.run_id, github.run_attempt) || 'ubuntu-latest' }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # A VM of the pool comes with main's build in target/ (docs/ci.md).
+          clean: ${{ runner.environment == 'github-hosted' }}
+          ref: ${{ inputs.ref || github.event.client_payload.ref }}
+          fetch-depth: 2
+      # Docs- or web-only PR: the steps below skip and the check stays green.
+      - id: changes
+        run: scripts/ci/changes.sh
+        env:
+          EVENT: ${{ github.event_name }}
+      - if: runner.environment == 'self-hosted' && steps.changes.outputs.rust == 'true'
+        run: scripts/ci/vm-tools.sh
+      - if: steps.changes.outputs.rust == 'true' && runner.environment == 'github-hosted'
+        uses: ./.github/actions/toolchain
+      # Two more targets for the lints below. They download while the cache restores; the first
+      # lint waits for them.
+      - if: steps.changes.outputs.rust == 'true' && runner.environment == 'github-hosted'
+        run: scripts/cross-clippy.sh --prefetch aarch64-apple-darwin x86_64-pc-windows-msvc
+      - if: steps.changes.outputs.rust == 'true' && runner.environment == 'github-hosted'
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: cross
+          save-if: ${{ github.event_name == 'push' }}
+      # macOS- and Windows-only code (`cfg(unix)`/`cfg(not(unix))` arms, `target_os` gates) is
+      # type-checked and linted here, on Linux: clippy stops before codegen, so no SDK or linker.
+      - if: steps.changes.outputs.rust == 'true'
+        run: scripts/cross-clippy.sh aarch64-apple-darwin --locked --all-features --profile ci
+      - if: steps.changes.outputs.rust == 'true'
+        run: scripts/cross-clippy.sh x86_64-pc-windows-msvc --locked --all-features --profile ci
+      # loom model tests (docs/verification.md), when a file with loom tests changed: under
+      # --cfg loom, in their own target dir so they don't evict another build.
+      - name: loom
+        if: steps.changes.outputs.rust == 'true' && steps.changes.outputs.loom == 'true'
+        run: scripts/verify.sh --require loom
 
   # Each feature on its own, per package (cargo-hack, check mode): a feature-gated import that only
   # compiles under --all-features, or a crate that leans on a feature another crate turned on
@@ -206,11 +250,13 @@ jobs:
           RUSTFLAGS: -D warnings
 
   # crates.io semver: a PR must not break the public API of a crate that is already published
-  # (scripts/release/publish.sh api; README "Releases → crates.io"). A no-op until a crate has a
-  # release. An intended break: label the PR `breaking-change` and re-run this job (the label is
-  # read at run time, so a re-run sees it).
+  # (scripts/release/publish.sh api; README "Releases → crates.io"). An intended
+  # break: label the PR `breaking-change` and re-run this job (the label is read at run time, so a
+  # re-run sees it). It starts only once a crate has a release, which `static` looks up: until then
+  # it would hold a runner to find nothing.
   semver:
-    if: github.event_name == 'pull_request'
+    needs: static
+    if: github.event_name == 'pull_request' && needs.static.outputs.released != ''
     runs-on: ${{ vars.LINUX_VM_POOL && vars.LINUX_VM_POOL == github.event.pull_request.user.login && vars.LINUX_VM_POOL == github.actor && vars.LINUX_VM_POOL == github.triggering_actor && github.event.pull_request.head.repo.full_name == github.repository && format('vm-{0}-{1}-semver', github.run_id, github.run_attempt) || 'ubuntu-latest' }}
     timeout-minutes: 20
     permissions:
@@ -221,39 +267,34 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ inputs.ref || github.event.client_payload.ref }}
-      - name: Released crates
-        id: released
+      - name: Intended break
+        id: label
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
-          # Only reads manifests, so GitHub's preinstalled Rust does: the pinned one takes 8 s to
-          # install. A VM of the pool has only the pinned one (empty means no override).
-          RUSTUP_TOOLCHAIN: ${{ runner.environment == 'github-hosted' && 'stable' || '' }}
         run: |
           set -euo pipefail
-          crates=$(bash scripts/release/publish.sh released)
-          echo "${crates:-none}"
           labels=$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR/labels" --jq '.[].name')
           if grep -qxF breaking-change <<<"$labels"; then
             echo "::notice::labelled breaking-change: semver check skipped"
             check=false
-          elif [[ -n "$crates" ]]; then check=true; else check=false; fi
+          else check=true; fi
           echo "check=$check" >> "$GITHUB_OUTPUT"
-      - if: runner.environment == 'self-hosted' && steps.released.outputs.check == 'true'
+      - if: runner.environment == 'self-hosted' && steps.label.outputs.check == 'true'
         run: scripts/ci/vm-tools.sh
-      - if: steps.released.outputs.check == 'true' && runner.environment == 'github-hosted'
+      - if: steps.label.outputs.check == 'true' && runner.environment == 'github-hosted'
         uses: ./.github/actions/toolchain
       - id: tools
-        if: steps.released.outputs.check == 'true' && runner.environment == 'github-hosted'
+        if: steps.label.outputs.check == 'true' && runner.environment == 'github-hosted'
         shell: bash
         # Pinned in ci/tools.txt (one version for CI and `make tools`).
         run: echo "list=$(scripts/ci/tools.sh install-action cargo-semver-checks)" >> "$GITHUB_OUTPUT"
-      - if: steps.released.outputs.check == 'true' && runner.environment == 'github-hosted'
+      - if: steps.label.outputs.check == 'true' && runner.environment == 'github-hosted'
         uses: taiki-e/install-action@ddbdb3c12fbe943b2930a6348dda5ca57d70454f # v2.90.18
         with:
           tool: ${{ steps.tools.outputs.list }}
       - name: No accidental breaking change
-        if: steps.released.outputs.check == 'true'
+        if: steps.label.outputs.check == 'true'
         run: bash scripts/release/publish.sh api
 
   # Tests through nextest: one process per test, parallel across binaries, JUnit output.
@@ -302,11 +343,6 @@ jobs:
         env:
           PBT_SEED: "20261212"
           PBT_FAILURE_DIR: none
-      # loom model tests (docs/verification.md), when a file with loom tests changed: under
-      # --cfg loom, in their own target dir so they don't evict this job's build.
-      - name: loom
-        if: steps.changes.outputs.rust == 'true' && steps.changes.outputs.loom == 'true'
-        run: scripts/verify.sh --require loom
       # A test that passed only on retry: a warning on the PR and a line in the summary.
       - if: always() && steps.changes.outputs.rust == 'true'
         run: scripts/ci/flaky.sh
@@ -478,7 +514,7 @@ jobs:
   # passed or were skipped. On main it also lists the merges this run covers.
   ci:
     if: always()
-    needs: [static, lint, features, semver, test, integration, coverage, build]
+    needs: [static, lint, cross, features, semver, test, integration, coverage, build]
     runs-on: ${{ vars.LINUX_VM_POOL && vars.LINUX_VM_POOL == github.event.pull_request.user.login && vars.LINUX_VM_POOL == github.actor && vars.LINUX_VM_POOL == github.triggering_actor && github.event.pull_request.head.repo.full_name == github.repository && format('vm-{0}-{1}-ci', github.run_id, github.run_attempt) || 'ubuntu-latest' }}
     timeout-minutes: 5
     permissions:
