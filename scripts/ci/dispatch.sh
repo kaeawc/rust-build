@@ -10,6 +10,7 @@
 #               ci      static,lint,features,test,integration,coverage,build
 #               web     web,e2e
 #               miri    miri
+#               reads   reads
 #               hosts   macos,windows
 #               strip   strip
 #               template template
@@ -24,7 +25,7 @@ usage() { sed -n '/^#   scripts/,/^# Repository/p' "$0" | sed 's/^# \{0,1\}//' >
 workflow=$1 jobs=$2 ref=${3:-main}
 
 case "$workflow" in
-  ci | hosts | strip | template) ;;
+  ci | hosts | reads | strip | template) ;;
   web) ;; # strip:web
   miri) ;; # strip:boundary-example
   *) echo "unknown workflow: $workflow" >&2; usage ;;
