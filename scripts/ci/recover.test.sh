@@ -107,7 +107,7 @@ cat >"$tmp/bin/cargo" <<'STUB'
 #!/usr/bin/env bash
 echo "cargo $*" >>"$CALLS"
 # The package is `demo-core`; its crate, `demo_core`.
-[[ "$*" != "clean -p demo_core" ]]
+[[ "$*" != *"-p demo_core" ]]
 STUB
 # Fails with the stderr in $STEP_ERR while $STEP_ERR exists (removing it), then passes.
 cat >"$tmp/step" <<'STUB'
@@ -122,11 +122,12 @@ echo built
 STUB
 chmod +x "$tmp/bin/cargo" "$tmp/step"
 
+# step <stderr> [step args...]
 step() {
   printf '%s\n' "$1" >"$tmp/err"
   : >"$tmp/calls"
   PATH="$tmp/bin:$PATH" CALLS="$tmp/calls" STEP_ERR="$tmp/err" CARGO_TARGET_DIR="$tmp/target" \
-    "$here/recover.sh" "$tmp/step" 2>"$tmp/stderr"
+    "$here/recover.sh" "$tmp/step" "${@:2}" 2>"$tmp/stderr"
 }
 
 out=$(step 'error[E0460]: found possibly newer version of crate `serde` which `demo_core` depends on') ||
@@ -136,6 +137,21 @@ out=$(step 'error[E0460]: found possibly newer version of crate `serde` which `d
   no "stale-crate: want clean of serde and demo_core (as demo-core), one retry: $(cat "$tmp/calls")"
 grep -q '^recover: stale-crate: retrying once' "$tmp/stderr" || no "stale-crate: says what it did: $(cat "$tmp/stderr")"
 grep -q 'E0460' "$tmp/stderr" || no "the step's own stderr is still shown"
+
+# `cargo clean -p` cleans only `dev` unless told the step's profile (CI builds with `ci`).
+e0460='error[E0460]: found possibly newer version of crate `serde` which `demo_core` depends on'
+step "$e0460" clippy --all-targets --profile ci -- -D warnings >/dev/null || no "stale-crate --profile: want exit 0"
+[[ $(sed -n 2p "$tmp/calls") == "cargo clean --profile ci -p serde" ]] ||
+  no "stale-crate --profile: want the step's profile passed to clean: $(cat "$tmp/calls")"
+step "$e0460" nextest run --cargo-profile ci --profile nextest-ci >/dev/null || no "stale-crate nextest: want exit 0"
+[[ $(sed -n 2p "$tmp/calls") == "cargo clean --profile ci -p serde" ]] ||
+  no "stale-crate nextest: want --cargo-profile, not nextest's --profile: $(cat "$tmp/calls")"
+step "$e0460" build --release >/dev/null || no "stale-crate --release: want exit 0"
+[[ $(sed -n 2p "$tmp/calls") == "cargo clean --profile release -p serde" ]] ||
+  no "stale-crate --release: want --profile release: $(cat "$tmp/calls")"
+step "$e0460" clippy -- --profile not-cargo >/dev/null || no "stale-crate after --: want exit 0"
+[[ $(sed -n 2p "$tmp/calls") == "cargo clean -p serde" ]] ||
+  no "stale-crate after --: a flag past -- is not cargo's: $(cat "$tmp/calls")"
 
 step "thread 'rustc' panicked at compiler/rustc_incremental/src/persist/save.rs" >/dev/null || no "incremental: want exit 0"
 [[ ! -e "$tmp/target/debug/incremental" && ! -e "$tmp/target/x86_64-unknown-linux-gnu/ci/incremental" ]] ||

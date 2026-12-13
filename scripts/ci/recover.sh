@@ -95,6 +95,28 @@ dirs_named() {
 
 kb() { du -sk "$target" 2>/dev/null | cut -f1; }
 
+# The cargo profile the step builds with, or nothing for `dev`: `cargo clean -p` cleans only `dev`
+# unless given `--profile`. Stops at `--` (rustc's flags follow); in nextest `--profile` is
+# nextest's own, so there only `--cargo-profile` counts.
+step_profile() {
+  local a prev='' profile='' nextest=''
+  for a in "$@"; do
+    [[ "$a" != -- ]] || break
+    [[ "$a" != nextest ]] || nextest=1
+    case "$prev" in
+      --cargo-profile) profile=$a ;;
+      --profile) [[ -n "$nextest" ]] || profile=$a ;;
+    esac
+    case "$a" in
+      --cargo-profile=*) profile=${a#*=} ;;
+      --profile=*) [[ -n "$nextest" ]] || profile=${a#*=} ;;
+      --release | -r) profile=release ;;
+    esac
+    prev=$a
+  done
+  echo "$profile"
+}
+
 run "$@"
 status=$?
 ((status != 0)) || exit 0
@@ -121,10 +143,12 @@ case "$sig" in
     ;;
   stale-crate)
     ((${#args[@]} > 0)) || { say "stale metadata in toolchain crates only: rustup toolchain install; not retrying"; exit "$status"; }
+    profile=$(step_profile "$@")
+    clean=(cargo clean ${profile:+--profile "$profile"})
     for c in "${args[@]}"; do
-      say "cargo clean -p $c"
+      say "${clean[*]} -p $c"
       # A crate name has underscores where its package may have hyphens.
-      cargo clean -p "$c" 2>/dev/null || cargo clean -p "${c//_/-}" 2>/dev/null || say "could not clean $c"
+      "${clean[@]}" -p "$c" 2>/dev/null || "${clean[@]}" -p "${c//_/-}" 2>/dev/null || say "could not clean $c"
     done
     ;;
   incremental)
