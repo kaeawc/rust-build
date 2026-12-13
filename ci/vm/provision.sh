@@ -31,7 +31,7 @@ chown -R root:root /opt/runner
 # Jobs reach the internet, never the Mac (Lima's gateway forwards to its localhost) or its
 # networks. Names resolve through systemd-resolved, which runs as another user. IPv6 is refused
 # whole: the Mac's own address there can be a global one, which no list of private ranges has. The
-# counter shows that it was this rule that refused, not a missing route (docs/ci.md). The kernel's own
+# counter shows that it was this rule that refused, not a missing route (`vm.py check`). The kernel's own
 # packets have no account, so these rules refuse them too: nobody here finds an IPv6 neighbor.
 cat >/etc/nftables.conf <<'N'
 flush ruleset

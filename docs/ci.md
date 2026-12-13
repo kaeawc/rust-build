@@ -263,8 +263,8 @@ scripts/ci/vm.py bake     # build the base VM, a few minutes
 scripts/ci/vm.py serve    # serve jobs until Ctrl-C
 ```
 
-Before the first `serve`, and after each change to `ci/vm/provision.sh`,
-[test the firewall](#test-the-firewall-first).
+`bake` ends with [a test of the VM's firewall](#the-firewall-test). Read its output before the first
+`serve`.
 
 `serve` keeps one clone of the base booted. It sets the repository variable `LINUX_VM_POOL` to your
 login when that clone is ready, and deletes the variable when it ends. Each `runs-on` in `ci.yml`
@@ -328,75 +328,20 @@ start `serve` again, or turn the pool off with `scripts/ci/vm.py off` and move e
 the `ci` job would go on waiting, since it has `if: always()`. `status` shows what is there, and
 `delete` removes every VM.
 
-### Test the firewall first
+### The firewall test
 
-`ci/vm/provision.sh` lets the `runner` account, which runs the jobs, reach the internet but not the
-Mac or its networks. Check that in a clone of the base before you let a job run. It takes two
-terminals, and registers no runner.
+A job must reach the internet, but nothing of the Mac or its networks. `bake` tests that in a clone of
+the new image, as the account that runs the jobs, and prints what each check expected and got. Only an
+image that passes every check is used, and only then the last one is deleted. If a check fails, or
+you press Ctrl-C, the new image is deleted and the last one stays in use. If `bake` is killed, the last
+one stays in use too, and the next `serve` deletes what is left of the new one.
 
-1. Serve an empty directory on the Mac's `localhost`, in the first terminal:
+`serve` does the same each time it catches up with main. `scripts/ci/vm.py check` runs the test on the
+image in use, without building one. It registers no runner.
 
-   ```bash
-   python3 -m http.server 8765 --bind 127.0.0.1 --directory "$(mktemp -d)"
-   ```
-
-2. Boot a clone, in the second terminal. Put the base's name from `scripts/ci/vm.py status` in the
-   first line:
-
-   ```bash
-   base=ci-REPO-base-0123456789ab
-   vm=firewall-check
-   limactl clone --tty=false "$base" "$vm" && limactl start --tty=false "$vm"
-   ```
-
-3. Run the checks there. They are one block in braces, so paste all of it, in zsh or bash:
-
-   ```bash
-   {
-     in_vm() { limactl shell --workdir / "$vm" "$@"; }
-     get() { in_vm "$@" curl -sS -m 5 -o /dev/null -w '%{http_code}\n' "$url"; }
-     echo "A: the admin account to the Mac"
-     url=http://192.168.5.2:8765/ && get
-     echo "B: a job to the Mac"
-     get sudo -u runner -H
-     echo "C: a job to a private address"
-     url=http://10.255.255.1/ && get sudo -u runner -H
-     echo "D: a job to the internet"
-     url=https://github.com/ && get sudo -u runner -H
-     echo "E: a job becomes root"
-     in_vm sudo -u runner -H sudo -n true
-     echo "F: a job removes the firewall"
-     in_vm sudo -u runner -H /usr/sbin/nft flush ruleset
-     echo "G: reject rules still loaded, for IPv4 and IPv6"
-     in_vm sudo nft list chain inet jobs output | grep -c reject
-     echo "H: a job over IPv6, with a route that the admin account adds for this"
-     in_vm sudo ip -6 route add 2001:db8::/32 dev eth0
-     refused() { in_vm sudo nft list chain inet jobs output | grep ipv6; }
-     refused
-     url='http://[2001:db8::1]/' && get sudo -u runner -H
-     refused
-   }
-   ```
-
-   | | It must print | Otherwise |
-   | --- | --- | --- |
-   | A | `200`, and the first terminal logs one `GET` | B proves nothing: check the listener first |
-   | B | `curl: (7)` with a failure to connect, then `000`, at once. The first terminal logs no second `GET` | **A job can reach the Mac. Don't run `serve`** |
-   | C | `curl: (7)`, then `000`, at once | `curl: (28)`, a timeout, means the packet left the VM: the firewall didn't refuse it. Don't run `serve` |
-   | D | `200` | Jobs can't work: the firewall refuses too much, or the Mac is offline |
-   | E | `sudo: a password is required` | `runner` has root and can lift the firewall. Don't run `serve` |
-   | F | an error with `Operation not permitted` | The same |
-   | G | `2` | The rules are not loaded, or not all. Don't run `serve` |
-   | H | a line with `meta nfproto ipv6 counter packets`, then `curl: (7)` and `000`, then the same line with more packets | With the same number of packets, the rule didn't refuse the request. Don't run `serve` |
-
-   The VM has no IPv6 route out, and then curl fails with the same words as after a refusal. So H adds a
-   route to an address that nobody has, and the rule's own counter shows that it refused the request.
-
-4. Delete the clone, which `vm.py delete` doesn't know, and stop the listener with Ctrl-C:
-
-   ```bash
-   limactl delete -f "$vm"
-   ```
+The checks are `firewall()` in `scripts/ci/vm.py`, against the rules in `ci/vm/provision.sh`. A failed A
+or D can also mean that the Mac is offline or very busy. After any other failure a job may reach the
+Mac: don't run `serve` until the cause is clear.
 
 ## Running the dependency tools locally
 
