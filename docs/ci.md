@@ -10,7 +10,11 @@ How CI is laid out, what a red main means and how to forward-fix it.
   success, so required checks stay green. The decision is a step, not a separate `changes` job: a
   `needs:` would put a whole job in front of `test`, the critical path. The same step gates the
   formal checks (TLC in `scripts`, loom in `test`) on their own files
-  ([verification.md](verification.md#placement)).
+  ([verification.md](verification.md#placement)). `crates/rb-classify` holds the same rules in
+  Rust (a test fails when the two disagree on any tracked path) and audits the files code reads
+  from the checkout: a test that reads a path whose change would skip the Rust jobs fails
+  (`rb-classify audit`). Reads it can't see in the source, through a variable, are declared in
+  `ci/runtime-reads.txt`.
 - **Left to main**: a pull request gets `fmt`, `scripts`, `lint`, `deny`, `semver` and `test`
   (Linux, default features). These run after the merge instead, and what they catch is fixed forward:
   - `features`: every feature combination
