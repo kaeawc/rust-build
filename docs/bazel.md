@@ -31,6 +31,20 @@ CI is `buildbuddy.yaml`: one `bazel` check on every pull request and every commi
 starts once the repository is linked on BuildBuddy's Workflows page. It isn't part of the required
 `ci` check.
 
+## Is it faster?
+
+On a 4 vCPU machine ([Z1–Z28](benchmarks.md#cargo-and-bazel)), without BuildBuddy's machines:
+
+- **Lint: no.** Cargo is faster in every case, and by about 5 times on a new machine after an edit.
+- **Tests on a warm machine: yes**, 2.2 s against 4.8 s after editing `rb`.
+- **Tests on a new machine: it depends.** Faster when nothing changed, about the same after an
+  `rb` edit, slower after an `rb-core` edit.
+- **Release build:** about the same after an edit on a warm machine, slower from nothing.
+- **Memory and disk:** the background server holds about 630 MB, and the build state takes 3 to 7
+  times the disk.
+
+So Cargo stays the required check, and Bazel runs beside it.
+
 ## What it covers
 
 Every workspace crate with its default features: libraries, the `rb` binary, unit tests, clippy
