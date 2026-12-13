@@ -67,14 +67,17 @@ check release=false docs/ci.md README.md
 check release=true scripts/release/publish.sh
 check release=true apps/rb/src/main.rs scripts/release/set-version.sh
 check release=true .github/workflows/release.yml
-check release=true changelog.d/x.fixed.md
-check release=true CHANGELOG.md
+check release=false changelog.d/x.fixed.md
+check release=false CHANGELOG.md
 check release=true Cargo.toml
 check release=true crates/rb-core/Cargo.toml
 check release=true Cargo.lock
 check release=true apps/rb/tests/e2e.rs
 check release=true crates/rb-testkit/src/lib.rs
 check release=true .github/workflows/ci.yml
+check release=true scripts/leak-check.sh
+check release=true scripts/ci/recover.sh
+check release=true ci/tools.txt
 check release=false
 
 # What each event runs, in a throwaway repository whose only Kani crate is `proved`.

@@ -90,10 +90,10 @@ formal() {
 release_tests() {
   case "$1" in
     scripts/release/* | .github/workflows/release.yml) return 0 ;;
-    changelog.d/* | CHANGELOG.md) return 0 ;;
     Cargo.toml | */Cargo.toml | Cargo.lock | rust-toolchain.toml) return 0 ;;
     apps/rb/tests/* | crates/rb-testkit/* | .config/nextest.toml) return 0 ;;
     .github/workflows/ci.yml | scripts/ci/changes.sh) return 0 ;;
+    scripts/leak-check.sh | scripts/ci/recover.sh | ci/tools.txt) return 0 ;;
     *) return 1 ;;
   esac
 }

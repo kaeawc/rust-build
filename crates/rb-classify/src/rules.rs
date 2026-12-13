@@ -101,8 +101,6 @@ pub fn not_rust(path: &str) -> bool {
 const RELEASE_TESTS: &[Pat] = &[
     Pat::Prefix("scripts/release/"),
     Pat::Exact(".github/workflows/release.yml"),
-    Pat::Prefix("changelog.d/"),
-    Pat::Exact("CHANGELOG.md"),
     Pat::Exact("Cargo.lock"),
     Pat::Exact("rust-toolchain.toml"),
     Pat::Prefix("apps/rb/tests/"),
@@ -110,6 +108,9 @@ const RELEASE_TESTS: &[Pat] = &[
     Pat::Exact(".config/nextest.toml"),
     Pat::Exact(".github/workflows/ci.yml"),
     Pat::Exact("scripts/ci/changes.sh"),
+    Pat::Exact("scripts/ci/recover.sh"),
+    Pat::Exact("scripts/leak-check.sh"),
+    Pat::Exact("ci/tools.txt"),
 ];
 
 /// Whether a change to `path` reruns the e2e release-script tests on a pull request. Every
@@ -334,14 +335,17 @@ mod tests {
         check("release=true", &["scripts/release/publish.sh"]);
         check("release=true", &["apps/rb/src/main.rs", "scripts/release/set-version.sh"]);
         check("release=true", &[".github/workflows/release.yml"]);
-        check("release=true", &["changelog.d/x.fixed.md"]);
-        check("release=true", &["CHANGELOG.md"]);
+        check("release=false", &["changelog.d/x.fixed.md"]);
+        check("release=false", &["CHANGELOG.md"]);
         check("release=true", &["Cargo.toml"]);
         check("release=true", &["crates/rb-core/Cargo.toml"]);
         check("release=true", &["Cargo.lock"]);
         check("release=true", &["apps/rb/tests/e2e.rs"]);
         check("release=true", &["crates/rb-testkit/src/lib.rs"]);
         check("release=true", &[".github/workflows/ci.yml"]);
+        check("release=true", &["scripts/leak-check.sh"]);
+        check("release=true", &["scripts/ci/recover.sh"]);
+        check("release=true", &["ci/tools.txt"]);
         check("release=false", &[]);
     }
 
