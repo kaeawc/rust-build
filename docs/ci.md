@@ -188,7 +188,8 @@ For each such run, `serve`:
 3. starts them in the booted clone, and boots the next one;
 4. deletes the clone when the run ends, and the runners that got no job.
 
-While nothing runs, the base catches up with main, at most every 10 minutes. Two runs go at once,
+While nothing runs, the base catches up with main's code and tools, at most every 10 minutes. After a
+change to `ci/vm/lima.yaml` or `ci/vm/provision.sh`, run `bake` again. Two runs go at once,
 each with 8 CPUs and 12 GiB.
 
 **What protects the Mac, and what doesn't.** This repository is public, and a fork can edit `runs-on`
