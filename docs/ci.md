@@ -209,7 +209,8 @@ restored by ci-setup or `actions/cache/restore` and saved by an explicit `action
   ```
 - **The crates' sources for `static`**: `cargo deny` and `cargo shear` read every crate's manifest and
   license, and downloading them took 4 s. Its entry has cargo's registry and git checkouts, unpacked, and no
-  `target/`. Same key and same saving as the dependencies above.
+  `target/`. The registry's index stays out: `cargo deny` reads from it which versions are yanked, and never
+  refreshes one it finds, so each run downloads it. Same key and same saving as the dependencies above.
 - **The workspace crates** (`lint`, `cross` and `test`): the dependencies' entry leaves them out, so each job
   rebuilt all of them (benchmarks C6). `scripts/ci/workspace-cache.sh pack` takes the members' files
   from every profile directory under `target/` (pax tar, which keeps sub-second mtimes), with the

@@ -61,8 +61,9 @@ jobs:
           sha: ${{ inputs.ref || github.event.client_payload.ref }}
           fetch-depth: 2
           # What `cargo deny` and `cargo shear` read: every crate's source, unpacked. Nothing is built.
+          # Never ~/.cargo/registry/index: `cargo deny` reads there which versions are yanked and doesn't
+          # refresh it, so a cached one would hide a yank.
           deps-path: |
-            ~/.cargo/registry/index
             ~/.cargo/registry/cache
             ~/.cargo/registry/src
             ~/.cargo/git/db
