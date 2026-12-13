@@ -31,7 +31,8 @@ sums() {
   done >ci/tools.sha256
 }
 echo "repo-rules 1.2.3" >ci/tools.txt
-sums "$(sha256sum "$tmp/archive.tar.gz" | cut -d' ' -f1)"
+hash=$(if command -v sha256sum >/dev/null; then sha256sum "$tmp/archive.tar.gz"; else shasum -a 256 "$tmp/archive.tar.gz"; fi)
+sums "${hash%% *}"
 git init -q
 commit() { git -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false commit -q --allow-empty -m "$1"; }
 commit first
