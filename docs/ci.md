@@ -136,8 +136,8 @@ and restores the dependencies at the same time, where `actions/checkout`, the to
 - **Updating it** is by hand, to the commit that pins the new release's binary. Dependabot would pick the
   release's tag, which still runs the version before it.
 
-The jobs that only main runs, and the other workflows, still use `.github/actions/toolchain` and
-`Swatinem/rust-cache`.
+`Reads` starts the same way, with the `test` job's dependencies. The jobs of `ci.yml` that only main runs,
+and the other workflows, still use `.github/actions/toolchain` and `Swatinem/rust-cache`.
 
 ## Caches
 
