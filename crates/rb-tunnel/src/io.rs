@@ -2,6 +2,8 @@
 
 use crate::Stats;
 use rb_core::clock::SharedClock;
+use rb_core::retry::Sleeper;
+use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll};
@@ -13,6 +15,16 @@ pub trait Stream: AsyncRead + AsyncWrite + Send + Unpin {}
 impl<T: AsyncRead + AsyncWrite + Send + Unpin> Stream for T {}
 
 pub type BoxStream = Box<dyn Stream>;
+
+/// [`Sleeper`] on the tokio timer.
+pub(crate) struct TokioSleeper;
+
+impl Sleeper for TokioSleeper {
+    #[expect(clippy::disallowed_methods, reason = "this is the real `Sleeper` that other code is handed")]
+    fn sleep(&self, d: Duration) -> impl Future<Output = ()> + Send {
+        tokio::time::sleep(d)
+    }
+}
 
 /// Tracks the last time bytes moved, against a [`Clock`](rb_core::clock::Clock), so the idle rule is testable without
 /// waiting.
@@ -40,9 +52,9 @@ impl IdleTracker {
     }
 
     /// Resolves once nothing has moved for the whole timeout.
-    async fn expired(&self) {
+    async fn expired(&self, sleeper: &impl Sleeper) {
         while let Some(left) = self.remaining() {
-            tokio::time::sleep(left).await;
+            sleeper.sleep(left).await;
         }
     }
 }
@@ -97,7 +109,7 @@ where
             let mut a = Touching { inner: a, idle: tracker.clone() };
             tokio::select! {
                 r = tokio::io::copy_bidirectional(&mut a, &mut b) => r,
-                () = tracker.expired() => {
+                () = tracker.expired(&TokioSleeper) => {
                     tracing::debug!(?timeout, "closing idle tunnel stream");
                     stats.record_idle_close();
                     return Ok(());
@@ -133,6 +145,38 @@ mod tests {
         assert_eq!(t.remaining(), Some(Duration::from_secs(1)));
         clock.advance(Duration::from_secs(1));
         assert_eq!(t.remaining(), None);
+    }
+
+    /// Moves the clock instead of waiting; bytes move 10 s into the first sleep.
+    struct BusyOnce {
+        clock: Fake,
+        idle: IdleTracker,
+        slept: Mutex<Vec<Duration>>,
+    }
+
+    impl Sleeper for BusyOnce {
+        fn sleep(&self, d: Duration) -> impl Future<Output = ()> + Send {
+            let mut slept = rb_core::clock::lock(&self.slept);
+            let busy_for = Duration::from_secs(10);
+            if slept.is_empty() {
+                self.clock.advance(busy_for);
+                self.idle.touch();
+                self.clock.advance(d.saturating_sub(busy_for));
+            } else {
+                self.clock.advance(d);
+            }
+            slept.push(d);
+            std::future::ready(())
+        }
+    }
+
+    #[tokio::test]
+    async fn expired_sleeps_again_for_what_is_left_after_bytes_moved() {
+        let clock = Fake::default();
+        let idle = IdleTracker::new(Arc::new(clock.clone()), Duration::from_secs(30));
+        let sleeper = BusyOnce { clock, idle: idle.clone(), slept: Mutex::default() };
+        idle.expired(&sleeper).await;
+        assert_eq!(*rb_core::clock::lock(&sleeper.slept), [Duration::from_secs(30), Duration::from_secs(10)]);
     }
 
     #[tokio::test]

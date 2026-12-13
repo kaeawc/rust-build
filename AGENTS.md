@@ -18,7 +18,7 @@ Rust port of golang-build: API server, CLI clients, TLS tunnel, and a Rune deskt
   that changes shipped code without one, unless labeled `no-changelog`. `make release
   VERSION=X.Y.Z` folds them in and opens the release PR; merging it publishes.
 - Time goes through `rb_core::clock::Clock`, sleeps in retry through `Sleeper`: tests use fakes,
-  never real waits.
+  never real waits. Clippy checks it (`clippy.toml`).
 - Tests that need real threads, sockets or processes follow `docs/timing-tests.md`: wait on the
   event (`rb_core::wait::until`) with wall time only as a generous cap, never assert absolute
   wall time unless timing is the feature. A failure only under load: first ask whether the code
@@ -136,6 +136,7 @@ Keep them thin: logic stays in safe crates. To add one, follow `docs/unsafe-boun
 
 - `crates/rb-core` — clock, idgen, random, retry, circuitbreaker, ratelimit, kv, eventbus, paginator, stats, wait.
 - `crates/rb-tokens` — HS256 tokens.
+- `crates/rb-attest` — pre-push attestations: tree key, signed statement, signer allowlist, verify; the `rb-attest` binary (docs/attest.md).
 - `crates/rb-testkit` — test support (dev-dependency only): `Scratch` directories removed on drop.
 - `crates/rb-classify` — CI change classifier (`changes.sh`'s rules, kept in step by a test), per-job inputs, audit of files tests read (`ci/runtime-reads.txt`), and of an strace log of a test run (`trace.rs`, `reads.yml` on main).
 - `crates/rb-tls` — rustls (ring) server/client configs, self-signed certs, key file permissions (`keyfile`: the `cfg`-gating example).

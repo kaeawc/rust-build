@@ -18,6 +18,7 @@ pub type SharedClock = Arc<dyn Clock>;
 #[derive(Clone, Copy, Debug, Default)]
 pub struct System;
 
+#[expect(clippy::disallowed_methods, reason = "this is the real clock that other code is handed")]
 impl Clock for System {
     fn now(&self) -> Instant {
         Instant::now()
@@ -37,6 +38,7 @@ pub struct Fake {
 
 impl Fake {
     /// A fake clock whose wall time starts at `unix_secs`.
+    #[expect(clippy::disallowed_methods, reason = "std makes an `Instant` no other way; only offsets from this one are read")]
     pub fn at_unix(unix_secs: u64) -> Self {
         Fake { base: Instant::now(), base_unix: Duration::from_secs(unix_secs), offset: Arc::default() }
     }

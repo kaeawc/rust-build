@@ -6,8 +6,12 @@
 # finished run. The summary lists that range so a red main can be bisected with
 # scripts/ci/dispatch.sh.
 #
+# On a pull request it records the base the run tested and, for each failed job, says whether main
+# was red the same way at that base or is red now (stale-base.py explain, #148).
+#
 # Env: NEEDS (toJSON(needs)), EVENT, WORKFLOW (file name, e.g. ci.yml), REPO, SHA, RUN_ID,
-# GH_TOKEN; GITHUB_STEP_SUMMARY when set.
+# GH_TOKEN; BASE_SHA on a pull request; GITHUB_STEP_SUMMARY when set; STALE_BASE=off skips the
+# comparison (its tests).
 set -euo pipefail
 
 summary=${GITHUB_STEP_SUMMARY:-/dev/stdout}
@@ -61,6 +65,11 @@ if [[ "$EVENT" == push ]]; then
       echo "::error title=main is red::${WORKFLOW%.yml} red at ${SHA:0:9}; $n merge(s) since ${prev_sha:0:9} ($prev_state). Failed: $(paste -sd' ' - <<<"$failed")"
     fi
   fi
+fi
+
+if [[ "$EVENT" == pull_request && "${STALE_BASE:-on}" != off ]]; then
+  # A report, never a verdict: when it can't tell, the run's result stands.
+  python3 -I "$(dirname "$0")/stale-base.py" explain || echo "::warning title=stale-base::could not compare with main"
 fi
 
 [[ "$state" == green ]]

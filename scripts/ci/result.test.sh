@@ -6,7 +6,7 @@ here=$(dirname "$0")
 fail=0
 check() {
   local want=$1 event=$2 needs=$3 got=red
-  if NEEDS=$needs EVENT=$event WORKFLOW=ci.yml REPO=o/r SHA=0123456789ab RUN_ID=1 GITHUB_STEP_SUMMARY=/dev/null \
+  if STALE_BASE=off NEEDS=$needs EVENT=$event WORKFLOW=ci.yml REPO=o/r SHA=0123456789ab RUN_ID=1 GITHUB_STEP_SUMMARY=/dev/null \
     "$here/result.sh" >/dev/null; then got=green; fi
   if [[ "$got" != "$want" ]]; then
     echo "FAIL: $event $needs -> $got, want $want" >&2
