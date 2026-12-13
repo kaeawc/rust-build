@@ -14,7 +14,7 @@ export PATH="$HOME/.cargo/bin:$HOME/.local/bin:$PATH" CARGO_TERM_COLOR=never CAR
 checkout() {
   local dir=$1
   [[ -d "$dir/.git" ]] || git clone -q "https://github.com/$repo" "$dir"
-  git -C "$dir" fetch -q origin main
+  git -C "$dir" fetch -q origin "$commit"
   git -C "$dir" checkout -q --detach "$commit"
 }
 
@@ -23,7 +23,7 @@ for job in "${jobs[@]}"; do
   if [[ ! -d "$HOME/$job" ]]; then
     mkdir "$HOME/$job"
     # The runner writes next to its binaries, so each job gets its own copy of the small part.
-    cp -r /opt/runner/. "$HOME/$job/"
+    cp -R /opt/runner/. "$HOME/$job/"
   fi
   # `ci` only reads the other jobs' results, from a sparse checkout of its own.
   if [[ $job != ci ]]; then
