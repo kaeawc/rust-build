@@ -7,8 +7,9 @@ name: Release
 # main push that didn't move the version to an untagged one, or a PR that doesn't move it, isn't the
 # release PR and doesn't edit the release build) or dry-run. workflow_dispatch, the release PR itself
 # (branch release/*), a PR that raises the version and PRs that edit the release machinery run the
-# same build + package + smoke pipeline as a dry run: nothing is pushed, attested or published, and the artifacts are kept for 14 days. Merge the
-# release PR once its dry run passes: a broken target then fails before the tag, not after.
+# same build + package + smoke pipeline as a dry run: nothing is pushed, attested or published, and
+# the artifacts are kept for 14 days. Merge the release PR once its dry run passes: a broken target
+# then fails before the tag, not after.
 # The tag is made last, when the draft release is published, so it only exists for a published
 # release. Every publishing step is safe to rerun: "Re-run failed jobs" finishes a broken release.
 # Design: docs/research/release-pipeline.md.
