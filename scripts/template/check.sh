@@ -26,6 +26,16 @@ git init -q && commit template
 
 init() { python3 scripts/template/init.py --name acme --bin ac --repo example/acme-tools --license mit --strict ${cargo_flag[@]+"${cargo_flag[@]}"}; }
 
+# Before anything is renamed: a license choice whose file is gone fails without writing a thing.
+echo "== --license dual without LICENSE-APACHE (must fail, tree untouched)"
+git rm -q LICENSE-APACHE && commit no-apache
+if out=$(python3 scripts/template/init.py --name acme --bin ac --repo example/acme-tools --license dual --no-cargo 2>&1); then
+  echo "check: --license dual passed without LICENSE-APACHE" >&2; exit 1
+fi
+grep -q 'needs LICENSE-APACHE' <<<"$out" || { echo "check: unexpected failure: $out" >&2; exit 1; }
+[[ -z "$(git status --porcelain)" ]] || { echo "check: the failed init left changes" >&2; git status --short >&2; exit 1; }
+git reset -q --hard HEAD~1
+
 echo "== init"
 init
 commit init

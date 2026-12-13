@@ -1253,7 +1253,8 @@ fn repo_file(path: &str) -> String {
 /// (docs/development.md, "Working in several worktrees").
 fn repo_root() -> std::path::PathBuf {
     let manifest = std::env::var_os("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR");
-    std::path::Path::new(&manifest).join("../..")
+    // Absolute: Bazel sets a path relative to the test's directory, and the release tests change it.
+    std::path::absolute(&manifest).expect("an absolute manifest dir").join("../..")
 }
 
 /// Lines in Rust `source` that bake the manifest dir into a binary at compile time.
@@ -1334,6 +1335,28 @@ fn msrv_matches_the_pinned_toolchain() {
     assert_eq!(rust_version, minor, "Cargo.toml rust-version vs rust-toolchain.toml channel {channel}");
     assert_eq!(clippy_msrv, rust_version, "clippy.toml msrv vs Cargo.toml rust-version");
 }
+
+// strip:bazel begin
+/// The Bazel build (docs/bazel.md) names every crate and the toolchain a second time.
+#[test]
+fn bazel_names_every_crate_and_the_pinned_toolchain() {
+    let module = repo_file("MODULE.bazel");
+    let root = repo_file("BUILD.bazel");
+    let mut crates = vec!["apps/rb".to_string()];
+    for entry in std::fs::read_dir(repo_root().join("crates")).expect("read crates/").flatten() {
+        if entry.path().join("Cargo.toml").is_file() {
+            crates.push(format!("crates/{}", entry.file_name().to_string_lossy()));
+        }
+    }
+    for krate in crates {
+        assert!(module.contains(&format!("\"//{krate}:Cargo.toml\"")), "MODULE.bazel: no manifest for {krate}");
+        assert!(root.contains(&format!("\"//{krate}:repo_files\"")), "BUILD.bazel: no repo_files for {krate}");
+    }
+    let toolchain = repo_file("rust-toolchain.toml");
+    let channel = toolchain.lines().find(|l| l.starts_with("channel")).and_then(|l| l.split('"').nth(1)).expect("a channel");
+    assert!(module.contains(&format!("versions = [\"{channel}\"]")), "MODULE.bazel: toolchain isn't {channel}");
+}
+// strip:bazel end
 
 #[test]
 fn no_compile_time_manifest_dir_outside_build_scripts() {

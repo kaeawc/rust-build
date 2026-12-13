@@ -22,6 +22,7 @@ check rust=false .github/ISSUE_TEMPLATE/bug.yml .github/pull_request_template.md
 check rust=false fuzz/fuzz_targets/token_verify.rs fuzz/Cargo.toml .github/workflows/fuzz.yml # strip:fuzz
 check rust=false .github/workflows/hosts.yml .github/workflows/strip.yml changelog.d/x.fixed.md
 check rust=false _typos.toml .shellcheckrc
+check rust=false .bazelrc bazel/crate.bzl buildbuddy.yaml docs/bazel.md # strip:bazel
 check rust=false scripts/template/init.py scripts/template/check.sh .github/workflows/template.yml
 check rust=false scripts/repo/labels.sh .github/labels.tsv .github/home-repository
 check rust=true ci/tools.txt

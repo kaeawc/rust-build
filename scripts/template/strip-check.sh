@@ -22,7 +22,7 @@ fi
 presets=("$@")
 if [[ ${#presets[@]} -eq 0 ]]; then
   presets=(
-    "desktop,web,tunnel,fuzz,boundary-example" # a CLI and server only
+    "bazel,desktop,web,tunnel,fuzz,boundary-example" # a CLI and server only
     "desktop"
     "web,tunnel"
   )

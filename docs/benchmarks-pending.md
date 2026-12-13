@@ -38,3 +38,7 @@ a row, delete its bullet.
   that hit the cache.
 - **PR wall time with the fast checks only.** C1 and C2 were measured while PRs still ran `build`, `coverage`,
   `features`, `integration` and the browser tests.
+- **Bazel on BuildBuddy's machines.** `bazel test --config=rbe --config=clippy //...` after editing one
+  crate, and with nothing changed, next to the Cargo `test` and `lint` jobs.
+- **PR wall time with the fast checks only.** C1 and C2 were measured while PRs still ran `build`
+  and the browser tests.
