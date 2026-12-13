@@ -50,8 +50,9 @@ status() {
     echo failed
   elif [[ -f "$dir/$name.rc" ]]; then
     # A container that stopped before its first health check still reads "starting": go by state.
-    local state health
-    read -r state health < <(docker inspect -f '{{.State.Status}} {{.State.Health.Status}}' "$name" 2>/dev/null || echo missing)
+    local out state health
+    out=$(docker inspect -f '{{.State.Status}} {{.State.Health.Status}}' "$name" 2>/dev/null) || out=missing
+    read -r state health <<<"$out"
     case $state in
       running) echo "$health" ;;
       created | missing) echo "$state" ;;
