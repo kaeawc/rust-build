@@ -18,8 +18,8 @@ cd "$dir/my-tool"
 [[ -z "$(git status --porcelain)" ]] || fail "the tree isn't clean: $(git status --porcelain)"
 [[ "$(git rev-list --count HEAD)" == 1 ]] || fail "expected one commit"
 ! git grep -nE '(^|[^$])\{\{' || fail "a placeholder is left"
-! git grep -niE 'rust-build|kaeawc|\brb[-_]' || fail "a trace of the template is left"
-! git grep -nE 'uses: ' -- .github | grep -vE '@[0-9a-f]{40} # v' || fail "an action isn't pinned"
+! git grep -niE 'rust-build|kaeawc|\brb[-_]' | grep -v 'kaeawc/ci-setup[@#]\|dependency-name: kaeawc/ci-setup$' || fail "a trace of the template is left"
+! git grep -nE 'uses: ' -- .github | grep -vE '@[0-9a-f]{40} # v?[0-9]' || fail "an action isn't pinned"
 
 # The release files fit what was scaffolded, and have their pins.
 "$root/.claude/skills/new-tool/releases.py" add "$dir/my-tool" >/dev/null

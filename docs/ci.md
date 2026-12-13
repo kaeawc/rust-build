@@ -55,7 +55,7 @@ How CI is laid out, what a red main means and how to forward-fix it.
   main just turned red, the commands to bisect it. On a pull request it says, for each failed job,
   whether main was red the same way ([My PR is red](#my-pr-is-red-is-it-me)). Everyone waits for this job
   after all the others, so on a green pull request it has no checkout and runs no script
-  ([C33](benchmarks.md#ci-wall-time)): `GREEN_PR` in `ci.yml` is the rule of `scripts/ci/result.sh` as an
+  ([C34](benchmarks.md#ci-wall-time)): `GREEN_PR` in `ci.yml` is the rule of `scripts/ci/result.sh` as an
   expression, and any other answer than `true` runs the script.
 - **Merge queue**: `ci.yml` also runs on `merge_group`, like a push to main (never cancelled,
   every job but `semver` and Kani). To turn it on in a derived repository: Settings → Rules → Rulesets → the default
@@ -169,9 +169,11 @@ and restores the dependencies at the same time, where `actions/checkout`, the to
 
 - **A docs-only pull request restores the caches too.** Whether anything Rust changed is known only once
   the code is there, and by then they are nearly done.
-- **When ci-setup fails** (the cache service is down, or an entry is damaged), the job goes on as it did
-  before: `actions/checkout`, then `.github/actions/toolchain`. It builds the dependencies itself.
-  A dispatch at a branch or tag takes this way too, because ci-setup wants a full commit SHA.
+- **When a cache fails** (the cache service is down, or an entry is damaged or refused), ci-setup warns on the
+  run's page and goes on: it installs the toolchain, and the job builds the dependencies itself.
+- **When ci-setup itself fails**, because it couldn't get the code or install the toolchain, the job goes on as
+  it did before: `actions/checkout`, then `.github/actions/toolchain`. A dispatch at a branch or tag takes this
+  way too, because ci-setup wants a full commit SHA.
 - **A VM of the pool** has its toolchain and build already, and only checks out the code.
 - **Updating it** is by hand, to the commit that pins the new release's binary. Dependabot would pick the
   release's tag, which still runs the version before it.
@@ -196,21 +198,26 @@ restored by ci-setup or `actions/cache/restore` and saved by an explicit `action
   complete entry, never a half-built one. `release.yml` installs with rustup and restores no
   cache, so a release never builds from a cache entry; a workflow on another toolchain file (a
   nightly) keeps plain rustup.
-- **The dependencies of `lint`, `cross` and `test`**: one entry per job, keyed on `rust-toolchain.toml` and
-  `Cargo.lock`. A new lockfile starts from the last one's entry. `.github/actions/save-setup` saves it, and first
-  runs `scripts/ci/workspace-cache.sh trim`, which leaves only the dependencies' artifacts in `target/`.
-  **A change to a profile, a feature or `.cargo/` that leaves `Cargo.lock` alone** doesn't change the key: every run
-  then rebuilds the dependencies it affects, until the next new lockfile
-  ([ci-setup#6](https://github.com/kaeawc/ci-setup/issues/6)). After merging one, delete the entries, and main's
-  next run saves new ones:
+- **The dependencies of `lint`, `cross` and `test`**: one entry per job, keyed on `rust-toolchain.toml`,
+  `Cargo.lock`, and every `Cargo.toml` and `.cargo/config.toml`. When one of them changes, but not the toolchain, a
+  run starts from the nearest entry (a `partial`), and main's next run saves a new one. Runs after a changed profile
+  then rebuild nothing ([C33](benchmarks.md#ci-wall-time)).
+  `.github/actions/save-setup` saves it, and first runs `scripts/ci/workspace-cache.sh trim`, which leaves only the
+  dependencies' artifacts in `target/`.
+  **An entry saved after a `partial` keeps the crates built before the change**, so it grows until the toolchain
+  changes ([ci-setup#17](https://github.com/kaeawc/ci-setup/issues/17)). To start over, delete the entries, and
+  main's next run saves new ones:
 
   ```bash
   gh cache list --key deps- --json id --jq '.[].id' | xargs -n1 gh cache delete
   ```
+
+  **A refused entry**, one that would write outside its paths, is replaced by one whose key ends in `-again`.
 - **The crates' sources for `static`**: `cargo deny` and `cargo shear` read every crate's manifest and
-  license, and downloading them took 4 s. Its entry has cargo's registry and git checkouts, unpacked, and no
+  license, and downloading them took 4 s on an idle runner ([a run](https://github.com/kaeawc/rust-build/actions/runs/49108781729)). Its entry has cargo's registry and git checkouts, unpacked, and no
   `target/`. The registry's index stays out: `cargo deny` reads from it which versions are yanked, and never
-  refreshes one it finds, so each run downloads it. Same key and same saving as the dependencies above.
+  refreshes one it finds, so each run downloads it. It is keyed and saved like the
+  dependencies above, and also grows after a `partial`, with the sources of crates no longer used.
 - **The workspace crates** (`lint`, `cross` and `test`): the dependencies' entry leaves them out, so each job
   rebuilt all of them (benchmarks C6). `scripts/ci/workspace-cache.sh pack` takes the members' files
   from every profile directory under `target/` (pax tar, which keeps sub-second mtimes), with the
