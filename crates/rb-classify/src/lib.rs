@@ -71,8 +71,7 @@ mod tests {
     fn no_read_in_this_repository_can_be_skipped() {
         let (all, findings) = audit_checkout(&repo_root()).unwrap_or_else(|e| panic!("{e}"));
         let has = |path: &str| all.iter().any(|r| r.input == reads::Input::Path(path.to_owned()));
-        assert!(has("docs/benchmarks.md") && has("ci/tools.txt"), "the scan found e2e's repo_file reads: {all:?}");
-        assert!(has(".github/workflows/web.yml"), "the scan expanded the BUN_VERSION loop: {all:?}"); // strip:web
+        assert!(has("docs/benchmarks.md") && has("AGENTS.md"), "the scan found e2e's repo_file reads: {all:?}");
         let shown: Vec<String> = findings.iter().map(|f| format!("{}:{} reads {}", f.read.source, f.read.line, f.path)).collect();
         assert!(shown.is_empty(), "a change to these skips the job that runs their reader:\n{}", shown.join("\n"));
     }
