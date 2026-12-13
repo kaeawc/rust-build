@@ -11,7 +11,7 @@ mkdir "$tmp/bin"
 cat >"$tmp/bin/cargo" <<'EOF'
 #!/usr/bin/env bash
 [[ "$1" == metadata ]] || exit 1
-echo '{"packages":[{"name":"rb-core","targets":[{"name":"rb_core"}]},{"name":"rb","targets":[{"name":"rb"},{"name":"e2e"}]}]}'
+echo '{"packages":[{"name":"demo-core","targets":[{"name":"demo_core"}]},{"name":"demo","targets":[{"name":"demo"},{"name":"e2e"}]}]}'
 EOF
 chmod +x "$tmp/bin/cargo"
 export PATH="$tmp/bin:$PATH"
@@ -38,22 +38,22 @@ git commit -qm one
 
 # Members' artifacts in target/ci and target/<triple>/ci; a dependency's next to them.
 for p in target/ci target/x86_64-pc-windows-msvc/ci; do
-  mkdir -p "$p/.fingerprint/rb-core-$h" "$p/.fingerprint/rb-$h" "$p/.fingerprint/rand-$h" \
-    "$p/build/rb-core-$h" "$p/deps"
-  touch "$p/.fingerprint/rb-core-$h/lib-rb_core" "$p/.fingerprint/rand-$h/lib-rand" \
-    "$p/deps/librb_core-$h.rlib" "$p/deps/librb_core-$h.rmeta" "$p/deps/rb_core-$h.d" \
-    "$p/deps/rb-$h" "$p/deps/e2e-$h" "$p/deps/librand-$h.rlib" "$p/deps/rb_corefoo-$h"
+  mkdir -p "$p/.fingerprint/demo-core-$h" "$p/.fingerprint/demo-$h" "$p/.fingerprint/rand-$h" \
+    "$p/build/demo-core-$h" "$p/deps"
+  touch "$p/.fingerprint/demo-core-$h/lib-demo_core" "$p/.fingerprint/rand-$h/lib-rand" \
+    "$p/deps/libdemo_core-$h.rlib" "$p/deps/libdemo_core-$h.rmeta" "$p/deps/demo_core-$h.d" \
+    "$p/deps/demo-$h" "$p/deps/e2e-$h" "$p/deps/librand-$h.rlib" "$p/deps/demo_corex-$h"
 done
-touch -d '2026-01-02 03:04:05.678' "target/ci/deps/librb_core-$h.rlib"
+touch -d '2026-01-02 03:04:05.678' "target/ci/deps/libdemo_core-$h.rlib"
 
 # pack: members only, both profile directories; no artifacts at all fails.
 ws pack "$tmp/entry" >/dev/null || fail "pack"
 list=$(tar -tf "$tmp/entry/ws.tar")
-for f in ci/deps/librb_core-$h.rlib ci/deps/rb_core-$h.d ci/deps/rb-$h ci/deps/e2e-$h \
-  ci/.fingerprint/rb-core-$h/lib-rb_core ci/build/rb-core-$h/ x86_64-pc-windows-msvc/ci/deps/rb-$h; do
+for f in ci/deps/libdemo_core-$h.rlib ci/deps/demo_core-$h.d ci/deps/demo-$h ci/deps/e2e-$h \
+  ci/.fingerprint/demo-core-$h/lib-demo_core ci/build/demo-core-$h/ x86_64-pc-windows-msvc/ci/deps/demo-$h; do
   grep -qxF "./$f" <<<"$list" || fail "pack left out $f"
 done
-grep -qE 'rand|rb_corefoo' <<<"$list" && fail "pack took a dependency's artifacts: $list"
+grep -qE 'rand|demo_corex' <<<"$list" && fail "pack took a dependency's artifacts: $list"
 [[ -s "$tmp/entry/files" ]] || fail "pack wrote no file list"
 empty=$tmp/empty
 mkdir -p "$empty/target"
@@ -72,8 +72,8 @@ echo c2 >src/c.rs
 rm -rf target
 git ls-files -z | xargs -0 touch
 out=$(ws unpack "$tmp/entry") || fail "unpack: $out"
-[[ -f "target/ci/deps/librb_core-$h.rlib" ]] || fail "unpack extracted nothing"
-[[ $(stat -c %y "target/ci/deps/librb_core-$h.rlib") == *05.678* ]] || fail "sub-second mtime lost"
+[[ -f "target/ci/deps/libdemo_core-$h.rlib" ]] || fail "unpack extracted nothing"
+[[ $(stat -c %y "target/ci/deps/libdemo_core-$h.rlib") == *05.678* ]] || fail "sub-second mtime lost"
 [[ $(mtime src/a.rs) -eq 946684800 && $(mtime Cargo.toml) -eq 946684800 ]] || fail "unchanged files not dated old"
 for f in src/b.rs src/c.rs src/d.rs; do
   [[ $(mtime "$f") -gt 946684800 ]] || fail "$f was dated old though it changed"
