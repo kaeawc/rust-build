@@ -75,6 +75,8 @@ Green runs only; "warm" means `rust-cache` restored a full match. Analysis in
 | C7 | PR `build` job (the usual critical path): release compile of `rb` | 23.9 s of a 41.5 s job | 36 (16.2–26.4 s) | 2026-12-12 | `gha` | `logsplit.py <dir>` |
 | C8 | PR `e2e` job (Web): Playwright browser install step | 23 s of a 71 s job | 41 (up to 166 s) | 2026-12-12 | `gha` | `stages.py <dir>` step table |
 | C9 | Push to main, `ci.yml` wall time (how long main's backstop takes to judge a merge, before coalescing) | 52 s | 13 (37–107 s, p90 98 s) | 2026-12-12 | `gha` | `wall.py <dir>` |
+| C10 | Pinned toolchain in the PR `test` job: `rustup` install (before) vs restore from `.github/actions/toolchain`'s cache plus the `rustup` check (after, #103) | 8.0 s → 3 s | before 11 main pushes (8–10 s); after 3 PR runs (3–4 s); every hosted Linux job with the step: 4 s median, 39 jobs (2–36 s) | 2026-12-13 | `gha` | `steps.py test rustup --workflow ci.yml --branch main --last 12`; `steps.py test toolchain --sha 15a4db4bc1047d499f6beb6cbe8ecaed860cc189 da16a38ed28e0b8fb236d3e0f1f5aaf159394ca5 19b7da678189c892496e06b11be61d7ba9e3697e` |
+| C11 | Web `e2e`: Playwright browser and its system packages, before vs after the browser cache with apt only for a missing library (#103) | 22 s → 5 s | before 14 runs (18–27 s); after 3 PR runs (4–5 s) | 2026-12-13 | `gha` | `steps.py e2e Playwright --workflow web.yml --last 15`; `steps.py e2e Playwright,cache/restore,cache/save --sha 15a4db4bc1047d499f6beb6cbe8ecaed860cc189 da16a38ed28e0b8fb236d3e0f1f5aaf159394ca5 96abd6cc66e484e6790aa0f84dfb248352780063` |
 
 ## CI work, locally
 
