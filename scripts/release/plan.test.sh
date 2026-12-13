@@ -15,9 +15,9 @@ printf '#!/bin/sh\n[ "$*" = kaeawc/release-plan ] && echo "%s/release-plan"\n' "
 cat >"$tmp/release-plan" <<'FAKE'
 #!/bin/sh
 echo "$*" >>"$FAKE/calls"
-if [ "$1" = check ]; then exit "${FAKE_CHECK:-0}"; fi
+if [ "$1" = check ]; then [ "${FAKE_CHECK:-0}" = 0 ] || echo "release-plan: no" >&2; exit "${FAKE_CHECK:-0}"; fi
 [ "${FAKE_RC:-0}" = 0 ] || { echo "release-plan: can't decide" >&2; exit "$FAKE_RC"; }
-printf 'mode=%s\nwhy=because\nversion=1.2.0\ntag=v1.2.0\nprerelease=false\n' "$FAKE_MODE"
+printf 'mode=%s\nwhy=because\nversion=%s\ntag=v1.2.0\nprerelease=false\n' "$FAKE_MODE" "${FAKE_VERSION:-1.2.0}"
 FAKE
 chmod +x "$tmp/release-plan" "$tmp/repo/scripts/ci/pinned-binary.sh"
 export FAKE=$tmp FAKE_MODE=skip
@@ -61,8 +61,16 @@ refused() {
   if out=$(run "$@"); then fail "$*: passed"; fi
   [[ -z "$out" ]] || fail "$*: printed $out"
 }
+# The run's page shows why, and the advice only when the versions disagree.
+says() { grep -qF -- "$1" "$tmp/err" || fail "no $1 in: $(cat "$tmp/err")"; }
 refused EVENT=workflow_dispatch FAKE_RC=2
+says "::error::release-plan: can't decide"
 refused EVENT=workflow_dispatch FAKE_CHECK=1
+says "set-version.sh"
+refused EVENT=workflow_dispatch FAKE_CHECK=2
+says "::error::release-plan: no"
+! grep -q set-version.sh "$tmp/err" || fail "a missing manifest isn't fixed by set-version.sh"
+refused EVENT=push REF_TYPE=tag REF_NAME=v1.2.0+b FAKE_MODE=release FAKE_VERSION=1.2.0+b
 refused EVENT=schedule REF_TYPE=branch
 refused EVENT=push REF_TYPE=branch # no BEFORE
 refused EVENT=push REF_TYPE=tag    # no REF_NAME

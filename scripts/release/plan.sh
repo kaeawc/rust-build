@@ -9,15 +9,27 @@
 # Fails, with no mode, when release-plan can't decide: it never guesses a missing fact.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-plan=$(scripts/ci/pinned-binary.sh kaeawc/release-plan)
+plan=$(scripts/ci/pinned-binary.sh kaeawc/release-plan) || {
+  echo "::error::plan.sh: couldn't get release-plan; if the download failed, rerun the job" >&2
+  exit 1
+}
+err=$(mktemp)
+trap 'rm -f "$err"' EXIT
+# ask ARG...: release-plan, with the reason for a failure on the run's page too.
+ask() {
+  local rc=0
+  "$plan" "$@" 2>"$err" || rc=$?
+  if ((rc)); then sed 's/^/::error::/' "$err" >&2; else cat "$err" >&2; fi
+  return "$rc"
+}
 
 # The internal pins, and the manifests below, have the workspace version.
 manifests=()
 manifests+=(desktop/Cargo.toml) # strip:desktop
-"$plan" check ${manifests[@]+"${manifests[@]}"} >&2 || {
-  echo "::error::can't release: run scripts/release/set-version.sh to make the versions agree" >&2
-  exit 1
-}
+rc=0
+ask check ${manifests[@]+"${manifests[@]}"} >&2 || rc=$?
+((rc != 1)) || echo "::error::can't release: run scripts/release/set-version.sh to make the versions agree" >&2
+((rc == 0)) || exit "$rc"
 
 case "${EVENT:-}/${REF_TYPE:-}" in
   push/tag) event=(tag "$REF_NAME") ;;
@@ -35,10 +47,14 @@ case "${EVENT:-}/${REF_TYPE:-}" in
   workflow_dispatch/*) event=(manual) ;;
   *) echo "::error::plan.sh: no rule for EVENT=${EVENT:-} REF_TYPE=${REF_TYPE:-}" >&2; exit 2 ;;
 esac
-decision=$("$plan" "${event[@]}")
+decision=$(ask "${event[@]}")
 
 field() { sed -n "s/^$1=//p" <<<"$decision"; }
 version=$(field version)
+if [[ "$version" == *+* ]]; then
+  echo "::error::can't release $version: an image tag can't hold a +" >&2
+  exit 2
+fi
 sha=$(git rev-parse HEAD)
 if [[ "$(field mode)" == release ]]; then
   publish=true label=$version retention=7
