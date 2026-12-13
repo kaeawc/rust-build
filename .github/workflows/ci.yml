@@ -367,7 +367,7 @@ jobs:
       - name: Enable TLS on Postgres
         if: steps.changes.outputs.rust == 'true'
         env:
-          PG: rb-postgres
+          PG: ci-postgres
         run: |
           target/ci/rb cert --hosts localhost --out pgtls
           docker cp pgtls/. "$PG":/var/lib/postgresql/tls

@@ -8,12 +8,12 @@
 #   scripts/ci/services.sh wait                     until both are healthy
 #
 # Same images, credentials, ports and health checks as the `services:` block this replaced.
-# Containers: rb-postgres, rb-valkey. `wait` fails as soon as a `docker run` fails, or after
+# Containers: ci-postgres, ci-valkey. `wait` fails as soon as a `docker run` fails, or after
 # SERVICES_WAIT seconds (default 120) naming the containers that aren't healthy.
 set -euo pipefail
 
-dir=${RUNNER_TEMP:-${TMPDIR:-/tmp}}/rb-services
-names=(rb-postgres rb-valkey)
+dir=${RUNNER_TEMP:-${TMPDIR:-/tmp}}/ci-services
+names=(ci-postgres ci-valkey)
 
 # One container: `docker run` (which pulls first), its output and exit code kept for `wait`.
 launch() {
@@ -30,11 +30,11 @@ start() {
   rm -rf "$dir"
   mkdir -p "$dir"
   # Backgrounded with every stream redirected, so the step ends now and the runs carry on.
-  launch rb-postgres -p 5432:5432 \
+  launch ci-postgres -p 5432:5432 \
     -e POSTGRES_USER=rb -e POSTGRES_PASSWORD=rb -e POSTGRES_DB=rb \
     --health-cmd "pg_isready -U rb" --health-interval 2s --health-timeout 5s --health-retries 30 \
     "postgres:$major" </dev/null >/dev/null 2>&1 &
-  launch rb-valkey -p 6379:6379 \
+  launch ci-valkey -p 6379:6379 \
     --health-cmd "valkey-cli ping" --health-interval 2s --health-timeout 5s --health-retries 30 \
     valkey/valkey:8 </dev/null >/dev/null 2>&1 &
   echo "services.sh: starting postgres:$major and valkey/valkey:8"
