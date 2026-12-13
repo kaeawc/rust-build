@@ -75,7 +75,9 @@ projects.
 ## 3. Release ready tools
 
 First run `.claude/skills/new-tool/releases.py check`, and name every tool whose release files differ in your last
-message. Don't change them there: merging a change to `release.yml` can release a version.
+message. Don't change them there: merging a change to `release.yml` can release a version. Then run
+`.claude/skills/new-tool/releases.py table`, and name every repository that pins a tool older than its latest
+release, or at a commit.
 
 The owner wants a tool released without being asked once it is ready and has proven its value
 (`.claude/skills/new-tool/release/RELEASING.md`). For each tool whose main has commits that its latest
