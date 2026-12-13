@@ -258,6 +258,9 @@ scripts/ci/vm.py bake     # build the base VM, a few minutes
 scripts/ci/vm.py serve    # serve jobs until Ctrl-C
 ```
 
+Before the first `serve`, and after each change to `ci/vm/provision.sh`,
+[test the firewall](#test-the-firewall-first).
+
 `serve` keeps one clone of the base booted. It sets the repository variable `LINUX_VM_POOL` to your
 login when that clone is ready, and deletes the variable when it ends. Each `runs-on` in `ci.yml`
 that reads the variable sends a pull request there only if you opened it, from a branch of this
@@ -274,7 +277,25 @@ For each such run, `serve`:
 
 While nothing runs, the base catches up with main's code and tools, at most every 10 minutes. After a
 change to `ci/vm/lima.yaml` or `ci/vm/provision.sh`, run `bake` again. Two runs go at once,
-each with 8 CPUs and 12 GiB.
+each with 8 CPUs and 12 GiB, and the run that has waited longest goes next.
+
+**When the queue is long**, GitHub's machines are faster. `serve` estimates the wait for a VM from
+how long the last runs took here, and compares it with the 55 s a pull request takes on GitHub's
+machines ([C22](benchmarks.md#ci-wall-time)):
+
+- If the next new run would wait longer, it sets the variable to `(paused)`. That is nobody's login,
+  so new runs use GitHub's machines. It turns the pool on again after at least 55 s, once nothing
+  waits and a VM is free.
+- A run that already waits asks for a VM by name, and the variable can't change that. If it would
+  wait longer than 55 s, `serve` cancels it and runs it again on GitHub's machines. The same goes for
+  a run that got no runner in three VMs or didn't end in 30 minutes, and for every run that is left
+  when `serve` ends. If the branch has a newer commit by then, the old run is only cancelled.
+
+Ctrl-C, or closing the terminal, ends `serve`. It then takes 10 to about 90 s to turn the pool off and
+move the runs. If GitHub doesn't answer, it says what is left and exits with 1: go on as for a killed
+`serve`, below. After closing the terminal you don't see that, so check with `scripts/ci/vm.py status`.
+
+`vm.py off` is final: a running `serve` finishes what waits and doesn't turn the pool on again.
 
 **What protects the Mac, and what doesn't.** This repository is public, and a fork can edit `runs-on`
 in its own pull request.
@@ -297,8 +318,72 @@ main. A pull request that changes a pinned tool or toolchain installs its own ve
 (`scripts/ci/vm-tools.sh`).
 
 **When the Mac sleeps or `serve` is killed**, the variable stays on and new runs wait for it. Either
-start `serve` again, or turn the pool off with `scripts/ci/vm.py off`, then cancel the waiting runs
-and run them again. `status` shows what is there, and `delete` removes every VM.
+start `serve` again, or turn the pool off with `scripts/ci/vm.py off` and move each waiting run:
+`gh run cancel --force <run id>`, then `gh run rerun <run id>` once it has ended. Without `--force`,
+the `ci` job would go on waiting, since it has `if: always()`. `status` shows what is there, and
+`delete` removes every VM.
+
+### Test the firewall first
+
+`ci/vm/provision.sh` lets the `runner` account, which runs the jobs, reach the internet but not the
+Mac or its networks. Check that in a clone of the base before you let a job run. It takes two
+terminals, and registers no runner.
+
+1. Serve an empty directory on the Mac's `localhost`, in the first terminal:
+
+   ```bash
+   python3 -m http.server 8765 --bind 127.0.0.1 --directory "$(mktemp -d)"
+   ```
+
+2. Boot a clone, in the second terminal. Put the base's name from `scripts/ci/vm.py status` in the
+   first line:
+
+   ```bash
+   base=ci-REPO-base-0123456789ab
+   vm=firewall-check
+   limactl clone --tty=false "$base" "$vm" && limactl start --tty=false "$vm"
+   ```
+
+3. Run the checks there. They are one block in braces, so paste all of it, in zsh or bash:
+
+   ```bash
+   {
+     in_vm() { limactl shell --workdir / "$vm" "$@"; }
+     get() { in_vm "$@" curl -sS -m 5 -o /dev/null -w '%{http_code}\n' "$url"; }
+     echo "A: the admin account to the Mac"
+     url=http://192.168.5.2:8765/ && get
+     echo "B: a job to the Mac"
+     get sudo -u runner -H
+     echo "C: a job to a private address"
+     url=http://10.255.255.1/ && get sudo -u runner -H
+     echo "D: a job to the internet"
+     url=https://github.com/ && get sudo -u runner -H
+     echo "E: a job becomes root"
+     in_vm sudo -u runner -H sudo -n true
+     echo "F: a job removes the firewall"
+     in_vm sudo -u runner -H /usr/sbin/nft flush ruleset
+     echo "G: reject rules still loaded, for IPv4 and IPv6"
+     in_vm sudo nft list chain inet jobs output | grep -c reject
+   }
+   ```
+
+   | | It must print | Otherwise |
+   | --- | --- | --- |
+   | A | `200`, and the first terminal logs one `GET` | B proves nothing: check the listener first |
+   | B | `curl: (7)` with a failure to connect, then `000`, at once. The first terminal logs no second `GET` | **A job can reach the Mac. Don't run `serve`** |
+   | C | `curl: (7)`, then `000`, at once | `curl: (28)`, a timeout, means the packet left the VM: the firewall didn't refuse it. Don't run `serve` |
+   | D | `200` | Jobs can't work: the firewall refuses too much, or the Mac is offline |
+   | E | `sudo: a password is required` | `runner` has root and can lift the firewall. Don't run `serve` |
+   | F | an error with `Operation not permitted` | The same |
+   | G | `2` | The rules are not loaded, or not all. Don't run `serve` |
+
+   This doesn't try IPv6, where a VM without a route fails in the same way as a refusal.
+
+4. Delete the clone, which `vm.py delete` doesn't know, and stop the listener with Ctrl-C:
+
+   ```bash
+   limactl delete -f "$vm"
+   ```
 
 ## Running the dependency tools locally
 
