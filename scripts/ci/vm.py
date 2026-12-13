@@ -30,7 +30,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW = ".github/workflows/ci.yml"
 # ci.yml's jobs that run on pull requests; each has its directory in the base (ci/vm/warm.sh).
-JOBS = ("fmt", "scripts", "lint", "deny", "semver", "test", "ci")
+JOBS = ("static", "lint", "semver", "test", "ci")
 VARIABLE = "LINUX_VM_POOL"
 MAX_RUNS = 2  # VMs running jobs at once, each 8 CPUs and 12 GiB; one more waits, booted.
 POLL_SECONDS = 2

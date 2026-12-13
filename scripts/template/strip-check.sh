@@ -80,7 +80,7 @@ preset() {
       run cargo clippy --locked --all-targets --all-features -- -D warnings
       # Intra-doc links into a dropped crate (CI's `lint` job builds the docs the same way).
       run env RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --no-deps --all-features
-      # Dependencies the strip left unused (CI's `deny` job runs it too).
+      # Dependencies the strip left unused (CI's `static` job runs it too).
       if command -v cargo-shear >/dev/null; then run cargo shear; fi
       if [[ -f scripts/ci/links.py ]]; then run python3 -I scripts/ci/links.py; fi
     fi

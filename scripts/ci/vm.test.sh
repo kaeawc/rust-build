@@ -39,7 +39,7 @@ class FakeGitHub:
 
     def __init__(self):
         self.all, self.hosted, self.made, self.forgotten, self.head = [], set(), [], [], "a" * 40
-        self.broken, self.waits = False, ["fmt", "lint", "test"]
+        self.broken, self.waits = False, ["static", "lint", "test"]
 
     def runs(self):
         return copy.deepcopy(self.all)
@@ -115,7 +115,7 @@ class Serve(unittest.TestCase):
         self.github.all = [a_run()]
         self.pool.step()
         self.assertEqual(list(self.lima.started), ["vm1"])
-        self.assertEqual(list(self.lima.started["vm1"]), ["fmt", "lint", "test"])
+        self.assertEqual(list(self.lima.started["vm1"]), ["static", "lint", "test"])
         self.assertEqual(self.lima.alive, {"vm1", "vm2"})
         self.pool.step()
         self.assertEqual(len(self.github.made), 3)
