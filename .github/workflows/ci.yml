@@ -60,7 +60,13 @@ jobs:
         with:
           sha: ${{ inputs.ref || github.event.client_payload.ref }}
           fetch-depth: 2
-          skip: deps
+          # What `cargo deny` and `cargo shear` read: every crate's source, unpacked. Nothing is built.
+          deps-path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/registry/src
+            ~/.cargo/git/db
+            ~/.cargo/git/checkouts
       # In a VM of the pool, or when ci-setup failed: the code alone.
       - if: runner.environment != 'github-hosted' || steps.setup.outcome == 'failure'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -124,6 +130,13 @@ jobs:
           # other slow configs run nightly (properties.yml).
           if [[ "$TLA" == true ]]; then checks+=(tla 'scripts/verify.sh --require tla'); fi
           scripts/ci/together.sh "${checks[@]}"
+      # Saved from main's pushes only, after the checks downloaded what was missing (docs/ci.md "Caches").
+      - if: runner.environment == 'github-hosted' && github.event_name == 'push'
+        uses: ./.github/actions/save-setup
+        with:
+          deps: ${{ steps.setup.outputs.deps }}
+          deps-key: ${{ steps.setup.outputs.deps-key }}
+          deps-path: ${{ steps.setup.outputs.deps-path }}
       # `semver` has something to check, and gets a runner, only once a crate has a release.
       - name: Released crates
         id: released
@@ -672,12 +685,20 @@ jobs:
       contents: read
       actions: read
       checks: read # the `failed test` annotations of main's runs
+    env:
+      # A green pull request has nothing to report, and everyone waits for this job: it ends without a
+      # checkout. The same rule as result.sh, which judges every other run. Anything but `true` goes there.
+      GREEN_PR: ${{ github.event_name == 'pull_request' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - if: env.GREEN_PR == 'true'
+        run: echo "ci is green, every job passed or was skipped" | tee -a "$GITHUB_STEP_SUMMARY"
+      - if: env.GREEN_PR != 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           sparse-checkout: scripts/ci
-      - run: scripts/ci/result.sh
+      - if: env.GREEN_PR != 'true'
+        run: scripts/ci/result.sh
         env:
           NEEDS: ${{ toJSON(needs) }}
           EVENT: ${{ github.event_name }}
