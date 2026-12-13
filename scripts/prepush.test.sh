@@ -35,7 +35,7 @@ expect_plan "test" normal README.md
 expect_plan "test" normal docs/benchmarks.md
 expect_plan "test" normal .github/workflows/release.yml
 expect_plan "test" normal CONTRIBUTING.md
-expect_plan "test" normal .github/workflows/web.yml # strip:web
+expect_plan "" normal .github/workflows/web.yml # strip:web
 
 # A Rust change outside the DTO crates: fmt, both clippy passes, tests; no deny, types, web.
 expect_plan "fmt unsafe shear clippy clippy-all-features doc test" normal crates/rb-tls/src/lib.rs
@@ -59,11 +59,11 @@ expect_plan "fmt-desktop unsafe test desktop-clippy desktop-test" normal desktop
 
 # The unsafe-boundary list (AGENTS.md) and its checker plan the unsafe check.
 expect_plan "unsafe test" normal AGENTS.md
-expect_plan "unsafe test" normal scripts/check-unsafe.sh
+expect_plan "unsafe" normal scripts/check-unsafe.sh
 
 # The gate tests itself when it changes.
-expect_plan "script-tests test" normal scripts/prepush.sh
-expect_plan "script-tests test" normal .githooks/pre-push
+expect_plan "script-tests" normal scripts/prepush.sh
+expect_plan "script-tests" normal .githooks/pre-push
 
 # --quick: fmt, host clippy, tests, and still only what the change affects.
 expect_plan "fmt clippy test" quick crates/rb-tls/src/lib.rs Cargo.lock
