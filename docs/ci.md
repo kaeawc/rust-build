@@ -9,14 +9,14 @@ How CI is laid out, what a red main means and how to forward-fix it.
   (`scripts/ci/changes.sh`); a docs- or web-only PR skips the steps, and the job still reports
   success, so required checks stay green. The decision is a step, not a separate `changes` job: a
   `needs:` would put a whole job in front of `test`, the critical path. The same step gates the
-  formal checks (TLC in `scripts`, loom in `test`) on their own files
+  formal checks (TLC in `static`, loom in `test`) on their own files
   ([verification.md](verification.md#placement)). `crates/rb-classify` holds the same rules in
   Rust (a test fails when the two disagree on any tracked path) and audits the files code reads
   from the checkout: a test that reads a path whose change would skip the Rust jobs fails
   (`rb-classify audit`). Reads it can't see in the source, through a variable, are declared in
   `ci/runtime-reads.txt`. On main, the `Reads` workflow runs the tests under strace and reports
   each path a test read that the scan and the declarations miss (`rb-classify trace`).
-- **Left to main**: a pull request gets `fmt`, `scripts`, `lint`, `deny`, `semver` and `test`
+- **Left to main**: a pull request gets `static`, `lint`, `semver` and `test`
   (Linux, default features). These run after the merge instead, and what they catch is fixed forward:
   - `features`: every feature combination
   - `integration`: every supported Postgres major, and Valkey
@@ -34,6 +34,11 @@ How CI is laid out, what a red main means and how to forward-fix it.
   concurrency group that never cancels a running run. While a run is going, the next push waits;
   a newer push replaces the waiting one. So one run covers every merge since the last finished
   run, CI never falls behind, and no run is wasted on a commit that's already been superseded.
+- **`static`** is every check that builds nothing: formatting, `unsafe`, the written rules, workflows,
+  shell scripts and their tests, spelling, links, `cargo deny` and `cargo shear`. They run at the same
+  time on one runner (`scripts/ci/together.sh`), each with its own output and its own error, and all
+  of them finish even when one fails. They share a job because every job waits for a runner: a pull
+  request uses five (`static`, `lint`, `test`, `semver`, `ci`).
 - **The `ci` job** of `ci.yml` is the one check to require. It is red if any job failed or was
   cancelled, or if a dispatch ran no job at all (a misspelled name, or `semver`, which only runs on
   pull requests); green if the rest passed or were skipped. On main it also writes the coalesced
@@ -66,9 +71,9 @@ How CI is laid out, what a red main means and how to forward-fix it.
 3. Fix forward on a branch. If the failed job is one that pull requests skip, run it on the branch
    before merging: `scripts/ci/dispatch.sh ci coverage <branch>`.
 
-Job ids: `ci`: `fmt`, `scripts`, `lint`, `features`, `deny`, `test`, `integration`, `coverage`,
+Job ids: `ci`: `static`, `lint`, `features`, `test`, `integration`, `coverage`,
 `build`. `web`: `web`, `e2e`. `miri`: `miri`. `hosts`: `macos`, `windows`. `template`:
-`template`. `strip`: `strip`. Several at once: `fmt,lint`; everything: `all`.
+`template`. `strip`: `strip`. Several at once: `static,lint`; everything: `all`.
 
 The `Hosts` workflow runs the tests on macOS and Windows (CI runs them on Linux and only lints the
 other hosts' `cfg` arms). It isn't part of the `ci` check: a host-only failure is fixed forward.
@@ -122,7 +127,7 @@ explicit `actions/cache/save` that runs only on a main push:
 
 - **The pinned toolchain** (`.github/actions/toolchain`): the `rust-toolchain.toml` channel's
   directory under `~/.rustup/toolchains`, keyed on that file. Linux jobs on the root toolchain use
-  it (`grep -rl actions/toolchain .github/workflows` lists them); only `ci.yml`'s `fmt` job saves,
+  it (`grep -rl actions/toolchain .github/workflows` lists them); only `ci.yml`'s `static` job saves,
   so jobs don't race for one key. On a hit `rustup show active-toolchain` finds the toolchain and
   nothing is installed: the key hashes the file that names the components, so a hit has them.
   The entry is saved as soon as the install succeeds, so a job that fails later still saves a
@@ -240,7 +245,7 @@ with a SHA-256 check, its version in `ci/tools.txt`.
 
 ## Non-Rust lint
 
-`scripts/lint.sh` (`make lint-scripts`, CI job `scripts`): actionlint (with shellcheck over every
+`scripts/lint.sh` (`make lint-scripts`, CI job `static`): actionlint (with shellcheck over every
 `run:` block), shellcheck over `*.sh`, typos in US English (`_typos.toml`), zizmor at medium and
 above (offline: the online audits can't read private action repositories), relative links in every
 tracked `*.md` (`scripts/ci/links.py`: the file exists and the `#anchor` is a heading there; no

@@ -14,7 +14,7 @@ on:
   workflow_dispatch:
     inputs:
       jobs:
-        description: "Comma-separated job ids (fmt,scripts,lint,features,deny,test,integration,coverage,build) or all"
+        description: "Comma-separated job ids (static,lint,features,test,integration,coverage,build) or all"
         required: false
         default: all
         type: string
@@ -43,39 +43,11 @@ env:
   RUSTUP_MAX_RETRIES: 10
 
 jobs:
-  # Formatting needs no compilation and no cache: seconds, and the fastest signal.
-  fmt:
-    if: contains(format(',{0},', inputs.jobs || github.event.client_payload.jobs || 'all'), ',fmt,') || (inputs.jobs || github.event.client_payload.jobs || 'all') == 'all'
-    runs-on: ${{ vars.LINUX_VM_POOL && vars.LINUX_VM_POOL == github.event.pull_request.user.login && vars.LINUX_VM_POOL == github.actor && vars.LINUX_VM_POOL == github.triggering_actor && github.event.pull_request.head.repo.full_name == github.repository && format('vm-{0}-{1}-fmt', github.run_id, github.run_attempt) || 'ubuntu-latest' }}
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          ref: ${{ inputs.ref || github.event.client_payload.ref }}
-          fetch-depth: 2
-      - if: runner.environment == 'self-hosted'
-        run: scripts/ci/vm-tools.sh
-      - uses: ./.github/actions/toolchain
-        if: runner.environment == 'github-hosted'
-        with:
-          save: "true"
-      - run: cargo fmt --all --check
-      # strip:desktop begin
-      # rustfmt directly (not `cargo fmt`) so the desktop workspace's Rune git dep isn't fetched.
-      - run: rustfmt --check --edition 2024 desktop/src/main.rs
-      # strip:desktop end
-      # `unsafe` only in the boundary crates AGENTS.md lists (docs/unsafe-boundaries.md).
-      - run: scripts/check-unsafe.sh
-      # Written rules about this repository's own files (repo-rules.toml), with a pinned binary.
-      - run: scripts/ci/repo-rules.sh
-
-  # Workflows (actionlint + shellcheck over run: blocks), shell scripts, spelling, workflow
-  # security (zizmor) and the scripts' own tests: no Rust build, seconds (scripts/lint.sh). Also
-  # TLC on the TLA+ safety configs when a spec changed (docs/verification.md).
-  scripts:
-    if: contains(format(',{0},', inputs.jobs || github.event.client_payload.jobs || 'all'), ',scripts,') || (inputs.jobs || github.event.client_payload.jobs || 'all') == 'all'
-    runs-on: ${{ vars.LINUX_VM_POOL && vars.LINUX_VM_POOL == github.event.pull_request.user.login && vars.LINUX_VM_POOL == github.actor && vars.LINUX_VM_POOL == github.triggering_actor && github.event.pull_request.head.repo.full_name == github.repository && format('vm-{0}-{1}-scripts', github.run_id, github.run_attempt) || 'ubuntu-latest' }}
+  # Everything that builds nothing, at the same time on one runner (scripts/ci/together.sh): seconds.
+  # One job, because each job of a pull request waits for a runner of its own.
+  static:
+    if: contains(format(',{0},', inputs.jobs || github.event.client_payload.jobs || 'all'), ',static,') || (inputs.jobs || github.event.client_payload.jobs || 'all') == 'all'
+    runs-on: ${{ vars.LINUX_VM_POOL && vars.LINUX_VM_POOL == github.event.pull_request.user.login && vars.LINUX_VM_POOL == github.actor && vars.LINUX_VM_POOL == github.triggering_actor && github.event.pull_request.head.repo.full_name == github.repository && format('vm-{0}-{1}-static', github.run_id, github.run_attempt) || 'ubuntu-latest' }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -89,21 +61,49 @@ jobs:
           EVENT: ${{ github.event_name }}
       - if: runner.environment == 'self-hosted'
         run: scripts/ci/vm-tools.sh
+      - uses: ./.github/actions/toolchain
+        if: runner.environment == 'github-hosted'
+        with:
+          save: "true"
       - id: tools
         if: runner.environment == 'github-hosted'
-        run: echo "list=$(scripts/ci/tools.sh install-missing shellcheck typos zizmor)" >> "$GITHUB_OUTPUT"
+        shell: bash
+        # Pinned in ci/tools.txt (one version for CI and `make tools`).
+        run: echo "list=$(scripts/ci/tools.sh install-missing shellcheck typos zizmor cargo-deny cargo-shear)" >> "$GITHUB_OUTPUT"
       - uses: taiki-e/install-action@ddbdb3c12fbe943b2930a6348dda5ca57d70454f # v2.90.18
         if: runner.environment == 'github-hosted'
         with:
           tool: ${{ steps.tools.outputs.list }}
       - if: runner.environment == 'github-hosted'
         run: scripts/ci/actionlint.sh
-      - run: scripts/lint.sh --require
-      # The runner image has Java; the pinned tla2tools.jar is downloaded and checksummed. The
-      # liveness and other slow configs run nightly (properties.yml).
-      - name: TLA+ safety
-        if: steps.changes.outputs.tla == 'true'
-        run: scripts/verify.sh --require tla
+      - name: Checks
+        env:
+          TLA: ${{ steps.changes.outputs.tla }}
+        run: |
+          checks=(fmt 'cargo fmt --all --check')
+          # strip:desktop begin
+          # rustfmt directly (not `cargo fmt`) so the desktop workspace's Rune git dep isn't fetched.
+          checks+=(fmt-desktop 'rustfmt --check --edition 2024 desktop/src/main.rs')
+          # strip:desktop end
+          # `unsafe` only in the boundary crates AGENTS.md lists (docs/unsafe-boundaries.md).
+          checks+=(unsafe scripts/check-unsafe.sh)
+          # Written rules about this repository's own files (repo-rules.toml), with a pinned binary.
+          checks+=(repo-rules scripts/ci/repo-rules.sh)
+          # Workflows, shell scripts and their tests, spelling, workflow security, Markdown links.
+          for check in actionlint shellcheck typos zizmor links scripts; do
+            checks+=("$check" "scripts/lint.sh --require $check")
+          done
+          # Dependency policy (deny.toml): one version per crate, no aws-lc/OpenSSL, RustSec
+          # advisories, licenses, sources. Reads Cargo.lock only.
+          checks+=(deny 'cargo deny --locked check')
+          # Unused dependencies, from the manifests and sources. A false positive goes in
+          # [package.metadata.cargo-shear] ignored = [...], with a reason.
+          checks+=(shear 'cargo shear')
+          # TLC on the TLA+ safety configs when a spec changed (docs/verification.md). The runner
+          # image has Java; the pinned tla2tools.jar is downloaded and checksummed. The liveness and
+          # other slow configs run nightly (properties.yml).
+          if [[ "$TLA" == true ]]; then checks+=(tla 'scripts/verify.sh --require tla'); fi
+          scripts/ci/together.sh "${checks[@]}"
 
   # Clippy runs in check mode (metadata only, no codegen or linking) with its own cache.
   lint:
@@ -213,39 +213,6 @@ jobs:
         env:
           RUSTFLAGS: -D warnings
 
-  # Dependency policy (deny.toml): one version per crate, no aws-lc/OpenSSL, RustSec advisories,
-  # licenses, sources. Reads Cargo.lock only — no compilation.
-  deny:
-    if: contains(format(',{0},', inputs.jobs || github.event.client_payload.jobs || 'all'), ',deny,') || (inputs.jobs || github.event.client_payload.jobs || 'all') == 'all'
-    runs-on: ${{ vars.LINUX_VM_POOL && vars.LINUX_VM_POOL == github.event.pull_request.user.login && vars.LINUX_VM_POOL == github.actor && vars.LINUX_VM_POOL == github.triggering_actor && github.event.pull_request.head.repo.full_name == github.repository && format('vm-{0}-{1}-deny', github.run_id, github.run_attempt) || 'ubuntu-latest' }}
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          ref: ${{ inputs.ref || github.event.client_payload.ref }}
-      - if: runner.environment == 'self-hosted'
-        run: scripts/ci/vm-tools.sh
-      - id: tools
-        if: runner.environment == 'github-hosted'
-        shell: bash
-        # Pinned in ci/tools.txt (one version for CI and `make tools`).
-        run: echo "list=$(scripts/ci/tools.sh install-action cargo-deny cargo-shear)" >> "$GITHUB_OUTPUT"
-      - uses: taiki-e/install-action@ddbdb3c12fbe943b2930a6348dda5ca57d70454f # v2.90.18
-        if: runner.environment == 'github-hosted'
-        with:
-          tool: ${{ steps.tools.outputs.list }}
-      # These two read manifests and compile nothing, so GitHub's preinstalled Rust does: the pinned
-      # one takes 8 s to install. A VM of the pool has only the pinned one (empty means no override).
-      - run: cargo deny --locked check
-        env:
-          RUSTUP_TOOLCHAIN: ${{ runner.environment == 'github-hosted' && 'stable' || '' }}
-      # Unused dependencies, from the manifests and sources, without a build. A false positive
-      # goes in [package.metadata.cargo-shear] ignored = [...], with a reason.
-      - run: cargo shear
-        env:
-          RUSTUP_TOOLCHAIN: ${{ runner.environment == 'github-hosted' && 'stable' || '' }}
-
   # crates.io semver: a PR must not break the public API of a crate that is already published
   # (scripts/release/publish.sh api; README "Releases → crates.io"). A no-op until a crate has a
   # release. An intended break: label the PR `breaking-change` and re-run this job (the label is
@@ -267,7 +234,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
-          RUSTUP_TOOLCHAIN: ${{ runner.environment == 'github-hosted' && 'stable' || '' }} # as in `deny`
+          # Only reads manifests, so GitHub's preinstalled Rust does: the pinned one takes 8 s to
+          # install. A VM of the pool has only the pinned one (empty means no override).
+          RUSTUP_TOOLCHAIN: ${{ runner.environment == 'github-hosted' && 'stable' || '' }}
         run: |
           set -euo pipefail
           crates=$(bash scripts/release/publish.sh released)
@@ -559,7 +528,7 @@ jobs:
   # passed or were skipped. On main it also lists the merges this run covers.
   ci:
     if: always()
-    needs: [fmt, scripts, lint, features, deny, semver, test, integration, coverage, build]
+    needs: [static, lint, features, semver, test, integration, coverage, build]
     runs-on: ${{ vars.LINUX_VM_POOL && vars.LINUX_VM_POOL == github.event.pull_request.user.login && vars.LINUX_VM_POOL == github.actor && vars.LINUX_VM_POOL == github.triggering_actor && github.event.pull_request.head.repo.full_name == github.repository && format('vm-{0}-{1}-ci', github.run_id, github.run_attempt) || 'ubuntu-latest' }}
     timeout-minutes: 5
     permissions:

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Tests for scripts/prepush.sh: which steps a change plans, the timing lines, and the runner's
 # stop-at-first-failure and rerun output. No cargo, no network: steps are stubbed.
-# Run: bash scripts/prepush.test.sh (scripts/lint.sh runs it, so CI's `scripts` job does).
+# Run: bash scripts/prepush.test.sh (scripts/lint.sh runs it, so CI's `static` job does).
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=scripts/prepush.sh
