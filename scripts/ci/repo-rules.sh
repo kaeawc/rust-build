@@ -7,17 +7,16 @@
 # The default suits CI (fetch-depth: 2): a pull request's merge commit against main, or a push
 # against the commit before it. Locally, pass `origin/main`.
 #
-# A download that fails after its retries is a warning and exit 0: GitHub being slow must not block
-# every merge while the checks these rules will replace still run. Once those are deleted, make it
-# an error. A wrong SHA-256, a broken rule and a rule that can't be checked always fail.
+# Nothing else checks most of these rules, so a download that fails after its retries fails the job,
+# like a wrong SHA-256, a broken rule and a rule that can't be checked. Rerun it.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
 bin=$(scripts/ci/pinned-binary.sh kaeawc/repo-rules) || {
   rc=$?
   [[ $rc == 3 ]] || exit "$rc"
-  echo "::warning title=repo-rules didn't run::could not download it; its rules were not checked"
-  exit 0
+  echo "::error title=repo-rules didn't run::could not download it, so no rule was checked: rerun this job"
+  exit 1
 }
 
 base=${1:-HEAD^1}

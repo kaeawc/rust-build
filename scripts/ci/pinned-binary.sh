@@ -18,6 +18,8 @@ case "$(uname -s) $(uname -m)" in
   *) echo "$name: no prebuilt binary for $(uname -sm)" >&2; exit 2 ;;
 esac
 
+sum() { if command -v sha256sum >/dev/null; then sha256sum "$@"; else shasum -a 256 "$@"; fi; }
+
 version=$(scripts/ci/tools.sh version "$name")
 archive="$name-$target-v$version.tar.gz"
 want=$(awk -v n="$archive" '$2 == n { print $1 }' ci/tools.sha256)
@@ -32,7 +34,7 @@ if [[ ! -x "$bin" ]]; then
   curl --proto '=https' --tlsv1.2 -fsSL --retry 3 --retry-max-time 60 --connect-timeout 5 --max-time 20 -o "$tmp/$archive" \
     "https://github.com/$repo/releases/download/v$version/$archive" >&2 ||
     { echo "$name: could not download $archive" >&2; exit 3; }
-  got=$(sha256sum "$tmp/$archive" | cut -d' ' -f1)
+  got=$(sum "$tmp/$archive" | cut -d' ' -f1)
   [[ "$got" == "$want" ]] || { echo "$archive: SHA-256 $got, expected $want" >&2; exit 1; }
   tar -xzf "$tmp/$archive" -C "$tmp" "$name"
   mv "$tmp/$name" "$bin"
