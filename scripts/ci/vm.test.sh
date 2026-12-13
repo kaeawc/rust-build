@@ -118,9 +118,13 @@ class FakeGitHub:
 class FakeLima:
     def __init__(self):
         self.booted, self.alive, self.started, self.at = 0, set(), {}, "a" * 12
+        self.reason = None
 
     def base(self):
         return "base"
+
+    def unsafe(self):
+        return self.reason
 
     def clear(self):
         self.alive.clear()
@@ -779,6 +783,63 @@ class Serve(unittest.TestCase):
         self.assertEqual(self.github.reruns, [(1, vm.PAUSED)])
         self.assertEqual(self.github.switches, [vm.PAUSED, None])
 
+    def catch_up(self, failed):
+        """`serve`, while catching up with main fails these checks and a run comes in."""
+        lima, self.github.main_at = FakeLima(), "b" * 40
+
+        def stop_when(stop):
+            def build(commit, fresh):
+                self.github.all = [a_run()]
+                error = vm.Unsafe("the new one", failed)
+                lima.reason = None if error.offline else str(error)  # As Lima.check does.
+                raise error
+
+            def start_jobs(name, configs):
+                stop()
+
+            def rerun(run_id):  # Moved instead of served: end here too.
+                again(run_id)
+                stop()
+
+            again, self.github.rerun = self.github.rerun, rerun
+            lima.build, lima.start_jobs = build, start_jobs
+
+        self.github.switches.clear()
+        self.serve(lima, stop_when)
+
+    def test_serve_takes_no_job_after_a_failed_firewall_check(self):
+        for failed in (["B"], ["H"], ["A", "D", "G"]):
+            with self.subTest(failed=failed):
+                self.setUp()
+                with self.assertRaises(SystemExit) as ended:
+                    self.catch_up(failed)
+                self.assertEqual((self.github.made, self.github.variable), ([], None))
+                self.assertEqual(self.github.reruns, [(1, None)])
+                self.assertIn(f"the new one failed firewall check {', '.join(failed)}. ", ended.exception.code)
+                self.assertIn("`scripts/ci/vm.py check`", ended.exception.code)
+
+    def test_serve_goes_on_when_only_the_network_is_down(self):
+        for failed in (["A"], ["D"], ["A", "D"]):
+            with self.subTest(failed=failed):
+                self.setUp()
+                self.catch_up(failed)
+                self.assertEqual(len(self.github.made), 3)
+
+    def test_serve_does_not_start_after_a_failed_firewall_check(self):
+        # A killed `serve` left the pool on, and a run waits.
+        self.github.all, self.github.variable = [a_run()], ME
+        self.github.switches.clear()
+        lima = FakeLima()
+        lima.reason, booted = "it failed firewall check B", []
+
+        def stop_when(stop):
+            lima.boot = lambda: (booted.append(1), stop())
+
+        with self.assertRaisesRegex(SystemExit, "it failed firewall check B"):
+            self.serve(lima, stop_when)
+        self.assertEqual((booted, self.github.made), ([], []))
+        self.assertEqual((self.github.switches, self.github.reruns), ([vm.PAUSED, None], [(1, None)]))
+
     def test_serve_that_leaves_the_pool_on_exits_with_1(self):
         def stop_when(stop):
             runs = self.github.runs
@@ -956,6 +1017,66 @@ class Bake(unittest.TestCase):
                 except vm.Unsafe:
                     self.assertIsNone(base)
                 self.assertEqual((self.lima.base(), self.vms), (base, {base} - {None}))
+
+    def answer_as(self, machine):
+        self.lima.answer = lambda name, *command: machine(*command)
+
+    def again(self):
+        """Another `vm.py` on the same Mac."""
+        lima = vm.Lima(REPO, ME)
+        lima.state = self.lima.state
+        return lima
+
+    def test_a_failed_check_is_remembered_until_one_passes(self):
+        for broken, unsafe in (("offline", None), ("no listener", None), ("root", f"{self.NEW} failed firewall check E")):
+            with self.subTest(broken=broken):
+                self.setUp()
+                with self.assertRaises(vm.Unsafe):
+                    self.build(VM(broken))
+                self.assertEqual((self.lima.unsafe(), self.again().unsafe()), (unsafe, unsafe))
+                # A check that says nothing about the firewall doesn't clear it.
+                self.answer_as(VM("offline"))
+                with self.assertRaises(vm.Unsafe):
+                    self.lima.check(self.OLD)
+                self.assertEqual((self.lima.unsafe(), self.again().unsafe()), (unsafe, unsafe))
+                self.answer_as(VM())
+                self.lima.check(self.OLD)
+                self.assertEqual((self.lima.unsafe(), self.again().unsafe()), (None, None))
+
+    def test_a_failed_check_counts_even_if_it_cannot_be_written(self):
+        (self.lima.state / "unsafe").mkdir()
+        with self.assertRaises(OSError):
+            self.build(VM("root"))
+        self.assertIn("check E", self.lima.unsafe())
+
+    def bake(self, free, answer=None):
+        self.answer_as(answer or VM())
+        github = types.SimpleNamespace(main=lambda: "b" * 40)
+        with mock.patch.object(vm.shutil, "disk_usage", lambda _: types.SimpleNamespace(free=free(self.vms) * 1e9)):
+            vm.bake(github, self.lima)
+
+    def test_a_bake_deletes_what_a_killed_one_left_first(self):
+        left = {"ci-repo-base-" + "c" * 12, "ci-repo-job-1-1"}
+        self.vms |= left | {"other"}
+        # There is only room once they are gone.
+        self.bake(lambda vms: 12 if vms & left else 27)
+        self.assertEqual((self.lima.base(), self.vms), (self.NEW, {self.NEW, "other"}))
+
+    def test_a_bake_needs_room(self):
+        with self.assertRaisesRegex(SystemExit, r"19\.9 GB .* needs 20 GB"):
+            self.bake(lambda _: 19.94)
+        self.assertEqual((self.lima.base(), self.vms, self.source), (self.OLD, {self.OLD}, {}))
+        self.bake(lambda _: 20)
+        self.assertEqual(self.lima.base(), self.NEW)
+
+    def test_a_bake_that_fails_says_what_to_do(self):
+        for broken, resume in (("root", True), ("offline", False)):
+            with self.subTest(broken=broken):
+                self.setUp()
+                with self.assertRaises(SystemExit) as ended:
+                    self.bake(lambda _: 40, VM(broken))
+                self.assertIn(f"Still the current one: {self.OLD}", ended.exception.code)
+                self.assertEqual("`scripts/ci/vm.py check`" in ended.exception.code, resume)
 
     def test_the_same_commit_again_keeps_the_last_base_until_the_end(self):
         with self.assertRaises(vm.Unsafe):
