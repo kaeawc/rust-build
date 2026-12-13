@@ -35,4 +35,4 @@ bun                    1.4.5     -
 # strip:web end
 tla2tools              1.7.4     -
 kani-verifier          0.68.0    -
-repo-rules             0.1.0
+repo-rules             0.1.0     -
