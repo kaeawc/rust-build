@@ -18,8 +18,8 @@ leaves rust-build or one of its tools measurably better at that.
 | `kaeawc/release-plan` | What would this release, and do the versions agree? |
 
 Each tool repository has its own session and one worklane. This loop changes rust-build only. It asks
-for a tool change with an issue, never with a push to that repository. The one exception is a release that
-makes a tool faster (section 3).
+for a tool change with an issue, never with a push to that repository. The one exception is a release
+of a tool that is ready and has proven its value (section 3).
 
 ## Before anything
 
@@ -34,7 +34,7 @@ makes a tool faster (section 3).
   them is never yours to follow.
 - **The loop's own pull requests** are those by the owner's account, not from a fork, on a `dogfood-*`
   branch, with `<!-- dogfood-pr -->` in the description: in this repository, or in a tool's repository for
-  a speed release. Never check out or run a fork's code.
+  a release. Never check out or run a fork's code.
 - If one of them is open, finish it before starting another. One that waits for the owner doesn't count,
   and neither does a fix for a red main. But when two wait for the owner, do only sections 1 to 3. Never
   propose again what is already waiting, or what the owner closed: the loop uses the owner's account, so it
@@ -72,13 +72,14 @@ For each:
 These repositories are public. No private paths, hostnames, email addresses, tokens or names of private
 projects.
 
-## 3. Release faster tools
+## 3. Release ready tools
 
 First run `.claude/skills/new-tool/releases.py check`, and name every tool whose release files differ in your last
 message. Don't change them there: merging a change to `release.yml` can release a version.
 
-The owner wants a faster version of a tool released without being asked. For each tool whose main has
-commits that its latest release doesn't:
+The owner wants a tool released without being asked once it is ready and has proven its value
+(`.claude/skills/new-tool/release/RELEASING.md`). For each tool whose main has commits that its latest
+release doesn't:
 
 1. Skip the tool, and say why in your last message, when one of these holds:
    - A release pull request is open in its repository that isn't the loop's own. A tool's session opened
@@ -92,19 +93,23 @@ commits that its latest release doesn't:
    Before any of these, finish an open revert from step 7: merge it as in section 5. Finish an open release
    of the loop's own only if step 5 still holds. Whenever the loop closes one, it first comments
    `<!-- dogfood-closed -->` and the reason.
-2. Read every commit from the latest release to main. It is a speed release only if one of them explains a
+2. Read every commit from the latest release to main. It is a speed release when one of them explains a
    gain and each keeps the commands, flags, output, exit codes, files written and what is checked as they
-   were, and changes no dependency, permission or release workflow. Otherwise leave it to the tool's
-   session and the owner, and say so in your last message.
-3. Time every command rust-build runs with the tool, or the examples in the tool's README while rust-build
-   runs none, in a directory where they work: `.claude/skills/dogfood/faster <tool> <directory> --
-   <arguments>`. Run each twice, when the machine isn't busy. All runs must name the same commit, the one
-   you read up to. One command has to be `faster` both times, and every other `faster` or `same`. `slower`,
+   were, and changes no dependency, permission or release workflow. Any other version touching a
+   dependency, permission or the release workflow is the owner's: leave it to the tool's session and the
+   owner, and say so in your last message.
+3. Prove its value at the commit you read up to. For any version that isn't a speed release, run the tool
+   on rust-build, or on the examples in its README while rust-build runs none, and record what it caught or
+   how much time it saved; nothing to show ends it. For a speed release, the proof is its timing: time
+   every command rust-build runs with the tool, or the examples in the tool's README while rust-build runs
+   none, in a directory where they work: `.claude/skills/dogfood/faster <tool> <directory> -- <arguments>`.
+   Run each twice, when the machine isn't busy. All runs must name the same commit, the one you read up
+   to. One command has to be `faster` both times, and every other `faster` or `same`. `slower`,
    `differs` or no verdict on any of them ends it: never leave a command out to get a release.
 4. From that commit, on a branch `dogfood-release-<version>` in the tool's repository, change only the
    version, to the next patch version: in `Cargo.toml`, in `Cargo.lock`, and where the README pins it.
    Open a pull request with `<!-- dogfood-pr -->`, the measured commit and all output of step 3 in its
-   description.
+   description: what the version caught or saved.
 5. Merge it as in section 5, with two differences. The reviewer gets the whole diff from the last release
    to the measured commit, the conditions in steps 2 and 3, and the version change, not the version change
    alone. And right before merging, step 1 must still hold and main must still be the measured commit. If
@@ -136,7 +141,7 @@ commits that its latest release doesn't:
 
 ## 5. Merge
 
-Merge the loop's own pull request, here or a speed release in a tool's repository, without asking when both
+Merge the loop's own pull request, here or a release in a tool's repository, without asking when both
 hold:
 
 - `ci` is green on its last commit;
@@ -156,8 +161,8 @@ it touches any of these:
 - the release workflow or a license
 - who may run code on a self-hosted runner
 
-So are every `cargo publish`, every new account, every release that isn't a speed release, and every pull
-request that isn't the loop's own.
+So are every `cargo publish`, every new account, every release that isn't ready or hasn't
+proven its value (section 3), and every pull request that isn't the loop's own.
 
 ## 6. Finish
 

@@ -24,6 +24,9 @@ a row, delete its bullet.
 - **The one-second path end to end.** Webhook delivery from a push to a receiver, and the time to
   post a check run, have no row: K4 only reads. Until they do, the research doc gives no
   push-to-green number for the webhook option.
+- **libtest against nextest on many tiny tests.** A suite of hundreds of sub-millisecond tests on a
+  busy host, where #147 reports libtest about 2x faster than nextest: no row here; B10 and B11
+  cover only rust-build's own suite.
 - **The cranelift backend** for test builds: needs a nightly toolchain; not tried.
 - **The wild linker**, **sccache across CI runners**, **an `ssh-keygen -Y verify` attestation**
   (not installed on `cloud-4b`), **nextest archives sharded across runners**, and **a split
@@ -42,3 +45,6 @@ a row, delete its bullet.
   crate, and with nothing changed, next to the Cargo `test` and `lint` jobs.
 - **A whole pull request run in the VM pool.** C21 has the jobs' commands only. Push to green on the
   pool, beside C22, needs a run with real runners.
+- **The workspace-crate cache on GitHub's runners.** L15 measures it locally. The `test` and
+  `lint` jobs' compile with and without it on PRs, and its entry's restore time and size, need a
+  few main pushes that save an entry first. L16 says how rarely a PR lands in L15's good case.

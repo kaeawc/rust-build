@@ -122,6 +122,34 @@ retry ever be configured, `scripts/ci/flaky.sh` lists every test that passed onl
 warning on the PR and in the job summary. A heavy test joins a nextest test group (`.config/nextest.toml`)
 with a reason; a slow test gets an override with a reason, never a global timeout bump.
 
+### Which test runner
+
+Use `cargo t` (nextest) in the inner loop as well as in CI. On this suite it is the faster runner,
+quiet or loaded: 5.6 s against 6.7 s for `cargo test --workspace` on a quiet 4-CPU VM
+([B10](benchmarks.md#build-loop)), 17.8 s against 19.5 s under a CPU and fork burner
+([B11](benchmarks.md#build-loop)). libtest spends less CPU (no process per test), but it runs one
+binary after another, so each binary's few multi-second socket and process tests wait in line.
+nextest at 2× cores threads was faster still (5.2 s and 14.7 s), since many tests wait on sockets
+and child processes; `--test-threads 8` is yours to pass, not a default, until other hosts are
+measured.
+
+A workspace of hundreds of sub-millisecond tests can turn this around, since there the process per
+test dominates (reported in #147, not measured here: [pending](benchmarks-pending.md)). Re-run
+B10's command before switching runners, here or in a repository made from this template.
+
+`cargo test` stays the tool for what needs one process: `make props`, the first pass of
+`make stress`, and the scheduled `properties` and `i686` workflows. Two things to know when you
+read its results:
+
+- **A test that fails under `cargo test` and passes under nextest** usually shares process-wide
+  state with another test in its binary: a `static`, an environment variable, the current
+  directory. nextest's process per test hides that, and pull requests run only nextest, so the
+  first sign is often a scheduled libtest run after the merge. Treat it as a bug in the test or
+  the code, not as a flake.
+- **A SLOW report on a loaded host** is often process start and scheduling, not the test. Re-run
+  the test alone (`cargo nextest run -E 'test(=<name>)'`) before adding a timeout override or a
+  test group.
+
 
 ## Property and model tests
 
