@@ -19,7 +19,7 @@ How CI is laid out, what a red main means and how to forward-fix it.
   - `build`: the release binary
   - Kani, for the crates the last commit changed
   - the macOS and Windows tests (`hosts.yml`)
-  - the browser tests (`e2e` in `web.yml`)
+  - the browser tests (`e2e` in `web.yml`) <!-- strip:web -->
 
   A change aimed at one of these can ask for it before merging:
   `scripts/ci/dispatch.sh ci integration <branch>`.
