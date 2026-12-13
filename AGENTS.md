@@ -9,7 +9,7 @@ Rust port of golang-build: API server, CLI clients, TLS tunnel, and a Rune deskt
 - New dependencies go in root `[workspace.dependencies]` with `default-features = false` and only
   the features used; crates reference them with `{ workspace = true }`. Never add a crate that
   pulls `aws-lc-rs`/`aws-lc-sys` — TLS stays on `ring` (`cargo tree -i aws-lc-rs` must fail).
-- One version of every crate (`deny.toml`, CI `deny` job). If a bump would duplicate a crate a
+- One version of every crate (`deny.toml`, CI `static` job). If a bump would duplicate a crate a
   framework also uses (`tokio-tungstenite` under axum), match the framework's version, bump both
   together, and add a Dependabot `ignore`. A `skip` in `deny.toml` only for duplicates we can't
   control, with a reason.

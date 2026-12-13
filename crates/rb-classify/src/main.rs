@@ -133,6 +133,8 @@ mod tests {
     }
 
     /// `trace` exits 1 on a finding unless `--report`, and refuses a log in which no test ran.
+    /// Not on Windows: strace logs hold Unix paths, and this one names the real checkout.
+    #[cfg(not(windows))]
     #[test]
     fn trace_reports_a_logs_findings() {
         let scratch = rb_testkit::Scratch::new("classify-trace");

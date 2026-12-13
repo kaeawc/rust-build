@@ -45,7 +45,7 @@ class FakeGitHub:
 
     def __init__(self):
         self.all, self.hosted, self.made, self.forgotten, self.main_at = [], set(), [], [], "a" * 40
-        self.broken, self.waits = False, ["fmt", "lint", "test"]
+        self.broken, self.waits = False, ["static", "lint", "test"]
         self.running = []  # Jobs that a runner of ours has started.
         self.heads, self.cancels, self.reruns = {"topic": "c" * 40}, [], []
         self.variable, self.switches = None, []
@@ -173,7 +173,7 @@ class Serve(unittest.TestCase):
         self.github.all = [a_run()]
         self.pool.step()
         self.assertEqual(list(self.lima.started), ["vm1"])
-        self.assertEqual(list(self.lima.started["vm1"]), ["fmt", "lint", "test"])
+        self.assertEqual(list(self.lima.started["vm1"]), ["static", "lint", "test"])
         self.assertEqual(self.lima.alive, {"vm1", "vm2"})
         self.pool.step()
         self.assertEqual(len(self.github.made), 3)
@@ -492,7 +492,7 @@ class Serve(unittest.TestCase):
     def test_the_end_of_serve_moves_a_run_whose_jobs_all_run(self):
         self.github.all = [a_run()]
         self.pool.step()
-        self.github.waits, self.github.running = [], ["fmt", "lint", "test"]
+        self.github.waits, self.github.running = [], ["static", "lint", "test"]
         self.assertTrue(self.close())
         self.assertEqual(self.github.reruns, [(1, None)])
 

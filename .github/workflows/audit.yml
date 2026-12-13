@@ -3,7 +3,7 @@ name: Audit
 # Advisories published after a push: a daily check of main's lockfiles, so a new RustSec or npm
 # advisory shows up as an issue within a day instead of failing some unrelated PR. Covers:
 # - the root workspace (Cargo.lock)
-# - desktop/ (its own Cargo.lock, which the `deny` job doesn't check) # strip:desktop
+# - desktop/ (its own Cargo.lock, which `ci.yml` doesn't check) # strip:desktop
 # - web/ (web/bun.lock) # strip:web
 # The `cache` job also keeps the Actions cache in budget (docs/ci.md "Caches").
 # A pull request that changes the audit runs its checks, and fails only if one can't run.
