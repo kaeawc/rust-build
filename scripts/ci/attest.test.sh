@@ -32,9 +32,14 @@ done
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/rb-test-attest-ci.XXXXXX")"
 trap 'rm -rf "$tmp"' EXIT
 export GITHUB_STEP_SUMMARY="$tmp/summary" ATTEST_DIR="$tmp" REPO=o/r HEAD_REF=feature/x
-(
+# Git in a scratch repository: no host config, a fixed identity. A function, so each subshell
+# sets it the same way (exporting in several subshells trips shellcheck's SC2030/SC2031).
+scratch_git_env() {
   export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid \
     GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid
+}
+(
+  scratch_git_env
   cd "$tmp" && git init -q repo && cd repo
   echo a >a.rs && git add a.rs && git commit -q -m base
   echo b >a.rs && git commit -q -am head
@@ -47,8 +52,7 @@ export BASE_SHA HEAD_SHA
 moved() {
   local from="$1" to="$2" out
   (
-    export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid \
-      GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid
+    scratch_git_env
     git checkout -q --detach "$HEAD_SHA" && mkdir -p "$(dirname "$from")" "$(dirname "$to")"
     seq 40 >"$from" && git add -A && git commit -q -m before && git mv "$from" "$to" && git commit -q -m after
   ) || fail "scratch commits for $from"

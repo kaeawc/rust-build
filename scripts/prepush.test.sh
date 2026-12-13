@@ -155,12 +155,18 @@ TIMINGS=$'12 fmt\n40 clippy\n'
 [[ "$(ran_steps)" == "fmt,clippy" ]] || fail "ran_steps: $(ran_steps)"
 TIMINGS=""
 [[ -z "$(ran_steps)" ]] || fail "ran_steps of nothing: $(ran_steps)"
+# Git in a scratch repository: no host config, a fixed identity. A function, so each subshell
+# sets it the same way (exporting in several subshells trips shellcheck's SC2030/SC2031).
+scratch_git_env() {
+  export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid \
+    GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid
+}
 attest_repo="$(mktemp -d "${TMPDIR:-/tmp}/rb-test-attest.XXXXXX")"
 trap 'rm -rf "$attest_repo"' EXIT
 out="$(
   set -e
-  export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid \
-    GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid RB_ATTEST_KEY="$attest_repo/key"
+  scratch_git_env
+  export RB_ATTEST_KEY="$attest_repo/key"
   cd "$attest_repo"
   git init -q
   echo key >key
@@ -187,8 +193,7 @@ grep -q 'needs a signing key' <<<"$out" || fail "no missing-key message: $out"
 # tests), and a non-ASCII name as it is.
 out="$(
   set -e
-  export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid \
-    GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid
+  scratch_git_env
   cd "$attest_repo"
   mkdir docs sql
   seq 40 >sql/committed.sql
