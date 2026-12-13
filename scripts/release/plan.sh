@@ -15,7 +15,7 @@ plan=$(scripts/ci/pinned-binary.sh kaeawc/release-plan)
 manifests=()
 manifests+=(desktop/Cargo.toml) # strip:desktop
 "$plan" check ${manifests[@]+"${manifests[@]}"} >&2 || {
-  echo "::error::can't release: run scripts/release/set-plan.sh to make the versions agree" >&2
+  echo "::error::can't release: run scripts/release/set-version.sh to make the versions agree" >&2
   exit 1
 }
 
