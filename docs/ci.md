@@ -151,32 +151,39 @@ groups by size (`scripts/ci/cache-budget.sh`). Over budget: drop or narrow the b
 
 ## Verdict cache
 
-A pull request's `lint` and `test` report green without running when main already passed them on
-the same inputs (#105). Each looks up its key as the step after `changes.sh`
-(`scripts/ci/verdict.sh lookup`), and on a hit its other steps skip, as for a docs-only change.
-Re-runs, rebases and reverts that bring the Rust inputs back to a state main checked hit too.
+A pull request's `lint` and `test` report green without running when main's own CI already
+passed them on the same key (#105). Each looks its key up as the step after `changes.sh`
+(`scripts/ci/verdict.sh lookup`); on a hit its other steps skip, as for a docs-only change.
+
+**How often that happens: almost never, with today's key.** The lookup matters only when
+`changes.sh` says the Rust jobs run, which means the pull request changed the Rust input set, so
+its key can't match the main commit it merges into. It matches only an older main commit with the
+same Rust inputs: in practice, a revert of main's newest Rust change. A replay of this
+repository's history in PR #184's review found no hit. Hits need a narrower key, one per crate or
+per test (the rest of #107).
 
 - **Key:** SHA-256 over the job id, the runner (environment, OS, arch, image and its version), and
-  `(mode, blob id, path)` from `git ls-tree -r` of every tracked path a change to which runs the
-  Rust jobs (`changes.sh --rust-inputs`). That input set is `rb-classify inputs rust`; a test keeps
-  the two equal, and the read audit above keeps the set sound. A new file in the set, a changed
-  mode or a new runner image is a new key. `scripts/ci/verdict.sh text <job>` prints what is hashed.
-- **Store:** git refs on this repository, `refs/ci/verdicts/pass/<key>` and
-  `refs/ci/verdicts/poison/<key>`, each pointing at the commit whose run wrote it. Clones and
-  checkouts don't fetch them; `git ls-remote origin 'refs/ci/verdicts/*'` lists them.
-- **Rules** (`crates/rb-classify/src/verdict.rs`, a tear model test, and a test that drives the
-  script through them):
-  - Only a pass is served.
-  - Only executed runs record: a job whose steps a hit skipped records nothing.
-  - Only the trusted writer records: the `verdicts` job, on a push to main. It is the one job with
-    `contents: write`; a pull request only reads.
-  - A failure on a key that has a pass poisons it, so it is never served again (the pass may have
-    been a flake), until someone looks: `TOKEN=… scripts/ci/verdict.sh clear <key>` deletes both refs.
-- **Limits:** main never reads the cache, so it still runs everything from scratch; the merge
-  queue and dispatches don't read it either. A pull request in the VM pool has another runner, so
-  its keys don't match main's. A store that can't be read is a miss: the job runs. The key covers
-  only what the audit covers: a test that reads an undeclared file a change can skip is what
-  `rb-classify audit` and the `Reads` workflow exist to catch.
+  the tree: `(mode, blob id, path)` from `git ls-tree -r` of every tracked path a change to which
+  runs the Rust jobs (`changes.sh --rust-inputs`). That set is `rb-classify inputs rust`; a test
+  keeps the two equal, and the read audit above keeps the set sound. `verdict.sh text <job>` prints
+  what is hashed.
+- **Record:** main's CI itself. On a push to main the step writes the key into the job's
+  annotations (`verdict key`). Nothing else is written: no ref, no cache entry, and no job holds a
+  token that can write to the repository.
+- **Lookup:** fetch main's last 50 first-parent commits, and for each with the pull request's tree,
+  read main's push runs of `ci.yml` at that commit from the Actions API (`actions: read`,
+  `checks: read`). Every attempt of the job that carries the same key annotation counts (so it ran,
+  on the same runner image): a pass and no failure is a hit (`rb_classify::verdict::serves`).
+- **Why it can't be forged:** a pull request's run can write refs or cache entries (a same-repository
+  branch can ask for `contents: write`), but not commits on main, push-event runs on main, or
+  annotations on main's jobs. A pass on a branch off main never counts.
+- **Poisoning:** a failure on the same key at any of those commits, a re-run's earlier attempt
+  included, means the pass may have been a flake: no hit while that commit is within the 50.
+- **Limits:** main, the merge queue and dispatches never read the cache, so main still runs
+  everything from scratch. A pull request in the VM pool has another runner, so its keys don't
+  match main's. Anything that can't be read is a miss: the job runs. The key covers only what the
+  audit covers: an undeclared read a change can skip is what `rb-classify audit` and the `Reads`
+  workflow exist to catch.
 
 ## A broken target dir
 

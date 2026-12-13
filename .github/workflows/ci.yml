@@ -110,9 +110,11 @@ jobs:
     if: contains(format(',{0},', inputs.jobs || github.event.client_payload.jobs || 'all'), ',lint,') || (inputs.jobs || github.event.client_payload.jobs || 'all') == 'all'
     runs-on: ${{ vars.LINUX_VM_POOL && vars.LINUX_VM_POOL == github.event.pull_request.user.login && vars.LINUX_VM_POOL == github.actor && vars.LINUX_VM_POOL == github.triggering_actor && github.event.pull_request.head.repo.full_name == github.repository && format('vm-{0}-{1}-lint', github.run_id, github.run_attempt) || 'ubuntu-latest' }}
     timeout-minutes: 20
-    outputs:
-      key: ${{ steps.verdict.outputs.key }}
-      run: ${{ steps.verdict.outputs.run }}
+    # The verdict step reads main's runs of this workflow and their annotations.
+    permissions:
+      contents: read
+      actions: read
+      checks: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -126,13 +128,14 @@ jobs:
         run: scripts/ci/changes.sh
         env:
           EVENT: ${{ github.event_name }}
-      # A pull request whose lint inputs match a pass main recorded skips the steps below, still
-      # green (scripts/ci/verdict.sh, docs/ci.md "Verdict cache"). `key` is what main records.
+      # A pull request whose lint key main's own CI passed skips the steps below, still green;
+      # on main the step annotates the key (scripts/ci/verdict.sh, docs/ci.md "Verdict cache").
       - id: verdict
         run: scripts/ci/verdict.sh lookup lint
         env:
           EVENT: ${{ github.event_name }}
           RUST: ${{ steps.changes.outputs.rust }}
+          TOKEN: ${{ github.token }}
       - if: runner.environment == 'self-hosted' && steps.verdict.outputs.run == 'true'
         run: scripts/ci/vm-tools.sh
       - if: steps.verdict.outputs.run == 'true' && runner.environment == 'github-hosted'
@@ -269,9 +272,11 @@ jobs:
     if: contains(format(',{0},', inputs.jobs || github.event.client_payload.jobs || 'all'), ',test,') || (inputs.jobs || github.event.client_payload.jobs || 'all') == 'all'
     runs-on: ${{ vars.LINUX_VM_POOL && vars.LINUX_VM_POOL == github.event.pull_request.user.login && vars.LINUX_VM_POOL == github.actor && vars.LINUX_VM_POOL == github.triggering_actor && github.event.pull_request.head.repo.full_name == github.repository && format('vm-{0}-{1}-test', github.run_id, github.run_attempt) || 'ubuntu-latest' }}
     timeout-minutes: 20
-    outputs:
-      key: ${{ steps.verdict.outputs.key }}
-      run: ${{ steps.verdict.outputs.run }}
+    # The verdict step reads main's runs of this workflow and their annotations.
+    permissions:
+      contents: read
+      actions: read
+      checks: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -285,13 +290,14 @@ jobs:
         run: scripts/ci/changes.sh
         env:
           EVENT: ${{ github.event_name }}
-      # A pull request whose test inputs match a pass main recorded skips the steps below, still
-      # green (scripts/ci/verdict.sh, docs/ci.md "Verdict cache"). `key` is what main records.
+      # A pull request whose test key main's own CI passed skips the steps below, still green;
+      # on main the step annotates the key (scripts/ci/verdict.sh, docs/ci.md "Verdict cache").
       - id: verdict
         run: scripts/ci/verdict.sh lookup test
         env:
           EVENT: ${{ github.event_name }}
           RUST: ${{ steps.changes.outputs.rust }}
+          TOKEN: ${{ github.token }}
       - if: runner.environment == 'self-hosted' && steps.verdict.outputs.run == 'true'
         run: scripts/ci/vm-tools.sh
       - if: steps.verdict.outputs.run == 'true' && runner.environment == 'github-hosted'
@@ -491,38 +497,6 @@ jobs:
         with:
           name: rb-linux-x86_64
           path: target/release/rb
-
-  # Main records lint's and test's verdicts by input key, for pull requests to read: a pass, or a
-  # failure that poisons the key's pass (scripts/ci/verdict.sh, docs/ci.md "Verdict cache"). Only
-  # this job, on a push to main, holds a token that can write them.
-  verdicts:
-    if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [lint, test]
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          sparse-checkout: scripts/ci
-      - name: Record
-        env:
-          EVENT: ${{ github.event_name }}
-          REF: ${{ github.ref }}
-          SHA: ${{ github.sha }}
-          TOKEN: ${{ github.token }}
-          LINT_KEY: ${{ needs.lint.outputs.key }}
-          LINT_RUN: ${{ needs.lint.outputs.run }}
-          LINT_RESULT: ${{ needs.lint.result }}
-          TEST_KEY: ${{ needs.test.outputs.key }}
-          TEST_RUN: ${{ needs.test.outputs.run }}
-          TEST_RESULT: ${{ needs.test.result }}
-        run: |
-          # A job that failed before its key step has no key: nothing to record.
-          [[ -z "$LINT_KEY" ]] || RUN=$LINT_RUN scripts/ci/verdict.sh record "$LINT_KEY" "$LINT_RESULT"
-          [[ -z "$TEST_KEY" ]] || RUN=$TEST_RUN scripts/ci/verdict.sh record "$TEST_KEY" "$TEST_RESULT"
 
   # The one check to require: red if any job above failed or was cancelled, green if the rest
   # passed or were skipped. On main it also lists the merges this run covers.

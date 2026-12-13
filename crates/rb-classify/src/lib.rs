@@ -8,8 +8,8 @@
 //! - [`reads`]: files code reads from the checkout, and the audit that fails when a change to one
 //!   could skip the job that runs its reader.
 //! - [`trace`]: the files tests really read, from an strace log of a run, checked against those.
-//! - [`verdict`]: the verdict cache's rules (`scripts/ci/verdict.sh`): a pull request skips a job
-//!   main passed on the same inputs.
+//! - [`verdict`]: the verdict cache's rule (`scripts/ci/verdict.sh`): a pull request skips a job
+//!   main's own CI passed on the same key.
 
 pub mod event;
 pub mod git;
