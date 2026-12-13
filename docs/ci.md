@@ -14,7 +14,8 @@ How CI is laid out, what a red main means and how to forward-fix it.
   Rust (a test fails when the two disagree on any tracked path) and audits the files code reads
   from the checkout: a test that reads a path whose change would skip the Rust jobs fails
   (`rb-classify audit`). Reads it can't see in the source, through a variable, are declared in
-  `ci/runtime-reads.txt`.
+  `ci/runtime-reads.txt`. On main, the `Reads` workflow runs the tests under strace and reports
+  each path a test read that the scan and the declarations miss (`rb-classify trace`).
 - **Left to main**: a pull request gets `static`, `lint`, `semver` and `test`
   (Linux, default features). These run after the merge instead, and what they catch is fixed forward:
   - `features`: every feature combination
@@ -78,6 +79,21 @@ The `Hosts` workflow runs the tests on macOS and Windows (CI runs them on Linux 
 other hosts' `cfg` arms). It isn't part of the `ci` check: a host-only failure is fixed forward.
 The `Template` workflow checks that `scripts/template/init.py` still renames the whole tree
 ([docs/template.md](template.md)); also outside `ci`, also fixed forward.
+
+The `Reads` workflow runs the tests under strace after each merge and writes to its run summary
+every repository path a test opened, stat'ed or ran that a change could skip (`skippable`: the
+reader passes on a pull request and main breaks later) or that nothing declares (`undeclared`:
+safe under today's rules, but missing from the job's input set). Fix a finding by reading the
+path through `repo_file`, or by declaring it in `ci/runtime-reads.txt`; a skippable one also needs
+the path to run the Rust jobs (`rules.rs` and `changes.sh`). For now it reports and stays green;
+it fails on a finding once main's report is clean. Locally:
+
+```bash
+cargo nextest run --cargo-profile ci --no-run
+strace -f -qq -y -e signal=none -s 400 -e "trace=$(cargo run -q -p rb-classify -- trace --syscalls)" \
+  -o target/strace.txt cargo nextest run --cargo-profile ci
+cargo run -q -p rb-classify -- trace target/strace.txt --report
+```
 
 The `Strip` workflow strips throwaway copies of the template to fewer components
 ([strip.md](strip.md)): on main, every preset builds, tests and passes `cargo deny`; on a PR, only
