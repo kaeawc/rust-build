@@ -110,6 +110,9 @@ jobs:
     if: contains(format(',{0},', inputs.jobs || github.event.client_payload.jobs || 'all'), ',lint,') || (inputs.jobs || github.event.client_payload.jobs || 'all') == 'all'
     runs-on: ${{ vars.LINUX_VM_POOL && vars.LINUX_VM_POOL == github.event.pull_request.user.login && vars.LINUX_VM_POOL == github.actor && vars.LINUX_VM_POOL == github.triggering_actor && github.event.pull_request.head.repo.full_name == github.repository && format('vm-{0}-{1}-lint', github.run_id, github.run_attempt) || 'ubuntu-latest' }}
     timeout-minutes: 20
+    outputs:
+      key: ${{ steps.verdict.outputs.key }}
+      run: ${{ steps.verdict.outputs.run }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -123,34 +126,41 @@ jobs:
         run: scripts/ci/changes.sh
         env:
           EVENT: ${{ github.event_name }}
-      - if: runner.environment == 'self-hosted' && steps.changes.outputs.rust == 'true'
+      # A pull request whose lint inputs match a pass main recorded skips the steps below, still
+      # green (scripts/ci/verdict.sh, docs/ci.md "Verdict cache"). `key` is what main records.
+      - id: verdict
+        run: scripts/ci/verdict.sh lookup lint
+        env:
+          EVENT: ${{ github.event_name }}
+          RUST: ${{ steps.changes.outputs.rust }}
+      - if: runner.environment == 'self-hosted' && steps.verdict.outputs.run == 'true'
         run: scripts/ci/vm-tools.sh
-      - if: steps.changes.outputs.rust == 'true' && runner.environment == 'github-hosted'
+      - if: steps.verdict.outputs.run == 'true' && runner.environment == 'github-hosted'
         uses: ./.github/actions/toolchain
       # Two more targets for the cross lints below. They download while the cache restores and the
       # first clippy runs; the first cross lint waits for them.
-      - if: steps.changes.outputs.rust == 'true' && runner.environment == 'github-hosted'
+      - if: steps.verdict.outputs.run == 'true' && runner.environment == 'github-hosted'
         run: scripts/cross-clippy.sh --prefetch aarch64-apple-darwin x86_64-pc-windows-msvc
-      - if: steps.changes.outputs.rust == 'true' && runner.environment == 'github-hosted'
+      - if: steps.verdict.outputs.run == 'true' && runner.environment == 'github-hosted'
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: lint
           save-if: ${{ github.event_name == 'push' }}
       # recover.sh: a broken-cache failure gets its narrow fix and one retry, not a cold rebuild
       # (docs/ci.md, "A broken target dir"); any other failure fails as it is.
-      - if: steps.changes.outputs.rust == 'true'
+      - if: steps.verdict.outputs.run == 'true'
         run: scripts/ci/recover.sh cargo clippy --locked --all-targets --profile ci -- -D warnings
       # Optional features (OpenTelemetry, database backends) compile and lint too.
-      - if: steps.changes.outputs.rust == 'true'
+      - if: steps.verdict.outputs.run == 'true'
         run: scripts/ci/recover.sh cargo clippy --locked --all-targets --all-features --profile ci -- -D warnings
       # macOS- and Windows-only code (`cfg(unix)`/`cfg(not(unix))` arms, `target_os` gates) is
       # type-checked and linted here, on Linux: clippy stops before codegen, so no SDK or linker.
-      - if: steps.changes.outputs.rust == 'true'
+      - if: steps.verdict.outputs.run == 'true'
         run: scripts/cross-clippy.sh aarch64-apple-darwin --locked --all-features --profile ci
-      - if: steps.changes.outputs.rust == 'true'
+      - if: steps.verdict.outputs.run == 'true'
         run: scripts/cross-clippy.sh x86_64-pc-windows-msvc --locked --all-features --profile ci
       # Doctests are off, so this is what compiles the docs: broken intra-doc links fail here.
-      - if: steps.changes.outputs.rust == 'true'
+      - if: steps.verdict.outputs.run == 'true'
         run: scripts/ci/recover.sh cargo doc --locked --workspace --no-deps --all-features --profile ci
         env:
           RUSTDOCFLAGS: -D warnings
@@ -290,6 +300,9 @@ jobs:
     if: contains(format(',{0},', inputs.jobs || github.event.client_payload.jobs || 'all'), ',test,') || (inputs.jobs || github.event.client_payload.jobs || 'all') == 'all'
     runs-on: ${{ vars.LINUX_VM_POOL && vars.LINUX_VM_POOL == github.event.pull_request.user.login && vars.LINUX_VM_POOL == github.actor && vars.LINUX_VM_POOL == github.triggering_actor && github.event.pull_request.head.repo.full_name == github.repository && format('vm-{0}-{1}-test', github.run_id, github.run_attempt) || 'ubuntu-latest' }}
     timeout-minutes: 20
+    outputs:
+      key: ${{ steps.verdict.outputs.key }}
+      run: ${{ steps.verdict.outputs.run }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -303,21 +316,28 @@ jobs:
         run: scripts/ci/changes.sh
         env:
           EVENT: ${{ github.event_name }}
-      - if: runner.environment == 'self-hosted' && steps.changes.outputs.rust == 'true'
+      # A pull request whose test inputs match a pass main recorded skips the steps below, still
+      # green (scripts/ci/verdict.sh, docs/ci.md "Verdict cache"). `key` is what main records.
+      - id: verdict
+        run: scripts/ci/verdict.sh lookup test
+        env:
+          EVENT: ${{ github.event_name }}
+          RUST: ${{ steps.changes.outputs.rust }}
+      - if: runner.environment == 'self-hosted' && steps.verdict.outputs.run == 'true'
         run: scripts/ci/vm-tools.sh
-      - if: steps.changes.outputs.rust == 'true' && runner.environment == 'github-hosted'
+      - if: steps.verdict.outputs.run == 'true' && runner.environment == 'github-hosted'
         uses: ./.github/actions/toolchain
-      - if: steps.changes.outputs.rust == 'true' && runner.environment == 'github-hosted'
+      - if: steps.verdict.outputs.run == 'true' && runner.environment == 'github-hosted'
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: test
           save-if: ${{ github.event_name == 'push' }}
       - id: tools
-        if: steps.changes.outputs.rust == 'true' && runner.environment == 'github-hosted'
+        if: steps.verdict.outputs.run == 'true' && runner.environment == 'github-hosted'
         shell: bash
         # Pinned in ci/tools.txt (one version for CI and `make tools`).
         run: echo "list=$(scripts/ci/tools.sh install-action cargo-nextest)" >> "$GITHUB_OUTPUT"
-      - if: steps.changes.outputs.rust == 'true' && runner.environment == 'github-hosted'
+      - if: steps.verdict.outputs.run == 'true' && runner.environment == 'github-hosted'
         uses: taiki-e/install-action@ddbdb3c12fbe943b2930a6348dda5ca57d70454f # v2.90.18
         with:
           tool: ${{ steps.tools.outputs.list }}
@@ -326,7 +346,7 @@ jobs:
       # Under scripts/leak-check.sh: the run fails if it leaves an `rb-test-*` directory
       # (rb_testkit::Scratch removes each on drop, panics included) or a process in its session
       # (one a test orphaned, which nextest's leak-timeout can't see once it lets go of the output).
-      - if: steps.changes.outputs.rust == 'true'
+      - if: steps.verdict.outputs.run == 'true'
         run: scripts/leak-check.sh scripts/ci/recover.sh cargo nextest run --locked --cargo-profile ci --profile ci
         env:
           PBT_SEED: "20261212"
@@ -334,13 +354,13 @@ jobs:
       # loom model tests (docs/verification.md), when a file with loom tests changed: under
       # --cfg loom, in their own target dir so they don't evict this job's build.
       - name: loom
-        if: steps.changes.outputs.rust == 'true' && steps.changes.outputs.loom == 'true'
+        if: steps.verdict.outputs.run == 'true' && steps.changes.outputs.loom == 'true'
         run: scripts/verify.sh --require loom
       # A test that passed only on retry: a warning on the PR and a line in the summary.
-      - if: always() && steps.changes.outputs.rust == 'true'
+      - if: always() && steps.verdict.outputs.run == 'true'
         run: scripts/ci/flaky.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always() && steps.changes.outputs.rust == 'true'
+        if: always() && steps.verdict.outputs.run == 'true'
         with:
           name: junit
           path: target/nextest/ci/junit.xml
@@ -502,6 +522,38 @@ jobs:
         with:
           name: rb-linux-x86_64
           path: target/release/rb
+
+  # Main records lint's and test's verdicts by input key, for pull requests to read: a pass, or a
+  # failure that poisons the key's pass (scripts/ci/verdict.sh, docs/ci.md "Verdict cache"). Only
+  # this job, on a push to main, holds a token that can write them.
+  verdicts:
+    if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [lint, test]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/ci
+      - name: Record
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          SHA: ${{ github.sha }}
+          TOKEN: ${{ github.token }}
+          LINT_KEY: ${{ needs.lint.outputs.key }}
+          LINT_RUN: ${{ needs.lint.outputs.run }}
+          LINT_RESULT: ${{ needs.lint.result }}
+          TEST_KEY: ${{ needs.test.outputs.key }}
+          TEST_RUN: ${{ needs.test.outputs.run }}
+          TEST_RESULT: ${{ needs.test.result }}
+        run: |
+          # A job that failed before its key step has no key: nothing to record.
+          [[ -z "$LINT_KEY" ]] || RUN=$LINT_RUN scripts/ci/verdict.sh record "$LINT_KEY" "$LINT_RESULT"
+          [[ -z "$TEST_KEY" ]] || RUN=$TEST_RUN scripts/ci/verdict.sh record "$TEST_KEY" "$TEST_RESULT"
 
   # The one check to require: red if any job above failed or was cancelled, green if the rest
   # passed or were skipped. On main it also lists the merges this run covers.
