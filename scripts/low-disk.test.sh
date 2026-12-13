@@ -54,6 +54,32 @@ jobs() { ld RB_LOW_DISK=1 "$@" env | sed -n 's/^export CARGO_BUILD_JOBS=//p'; }
 [[ $(jobs RB_LOW_DISK_MEM_KB=$((64 * gib))) == 4 ]] || no "64 GiB on 4 CPUs: 4 jobs"
 [[ $(jobs CARGO_BUILD_JOBS=3) == 3 ]] || no "CARGO_BUILD_JOBS=3 wins"
 
+# RAM in a container: the cgroup's memory limit when it is under the host's (Linux only).
+if [[ -r /proc/meminfo ]]; then
+    cg=$tmp/cgroup
+    mkdir -p "$cg/agent" "$cg/memory/agent"
+    # ram SELF-FILE: the GB of RAM status reports for a process in that cgroup.
+    ram() {
+        env -u RB_LOW_DISK -u RB_LOW_DISK_MEM_KB RB_LOW_DISK_FREE_KB=$((100 * gib)) RB_LOW_DISK_NPROC=4 \
+            RB_LOW_DISK_CGROUP_ROOT="$cg" RB_LOW_DISK_CGROUP_SELF="$1" CARGO_TARGET_DIR="$tmp/target" \
+            "$here/low-disk.sh" status | sed -n 's/^RAM: \([0-9.]*\) GB.*/\1/p'
+    }
+    host_ram=$(ram "$tmp/no-such-file")
+    printf '0::/agent\n' >"$tmp/v2"
+    printf '5:cpu,cpuacct:/agent\n4:memory:/agent\n0::/\n' >"$tmp/v1"
+    echo $((gib * 1024)) >"$cg/agent/memory.max"
+    echo $((gib * 1024)) >"$cg/memory/agent/memory.limit_in_bytes"
+    [[ $(ram "$tmp/v2") == 1.0 ]] || no "v2 memory.max of 1 GiB: $(ram "$tmp/v2")"
+    [[ $(ram "$tmp/v1") == 1.0 ]] || no "v1 limit of 1 GiB: $(ram "$tmp/v1")"
+    out=$(env -u RB_LOW_DISK -u RB_LOW_DISK_MEM_KB RB_LOW_DISK_FREE_KB=$((100 * gib)) RB_LOW_DISK_CGROUP_ROOT="$cg" \
+        RB_LOW_DISK_CGROUP_SELF="$tmp/v2" CARGO_TARGET_DIR="$tmp/target" "$here/low-disk.sh" status)
+    grep -q '^low-disk mode: on (1.0 GB RAM, under 8)$' <<<"$out" || no "a 1 GiB cgroup turns it on: $out"
+    echo max >"$cg/agent/memory.max"
+    echo 9223372036854771712 >"$cg/memory/agent/memory.limit_in_bytes"
+    [[ $(ram "$tmp/v2") == "$host_ram" ]] || no "v2 max is no limit"
+    [[ $(ram "$tmp/v1") == "$host_ram" ]] || no "v1 sentinel is no limit"
+fi
+
 # Preflight: the message names what's free and what's needed, before any build.
 if out=$(run RB_LOW_DISK_FREE_KB=$((2 * gib)) preflight); then no "2 GB free in the mode (need 3): want exit 1"; fi
 [[ $out == "low-disk: 2.0 GB free, need 3 "* ]] || no "preflight message: $out"
@@ -69,16 +95,17 @@ set -e
 [[ $rc == 2 ]] || no "preflight x: want exit 2, got $rc"
 
 # Prune: incremental state of every profile and other triples' output; nothing else.
-host=$(rustc -vV | sed -n 's/^host: //p')
+host=$({ cd / && rustc -vV; } | sed -n 's/^host: //p')
 t=$tmp/target
 mkdir -p "$t/debug/incremental/a" "$t/debug/.fingerprint" "$t/debug/deps" "$t/ci/incremental" \
     "$t/release/incremental" "$t/x86_64-pc-windows-msvc/debug/incremental" "$t/x86_64-pc-windows-msvc/debug/deps" \
-    "$t/$host/debug/incremental" "$t/$host/debug/deps" "$t/my-own-profile/.fingerprint"
+    "$t/$host/debug/incremental" "$t/$host/debug/deps" "$t/my-own-profile/.fingerprint" \
+    "$t/llvm-cov-target/debug/.fingerprint" "$t/llvm-cov-target/debug/deps"
 out=$(ld prune) || no "prune exits 0: $out"
 for gone in debug/incremental ci/incremental release/incremental x86_64-pc-windows-msvc "$host/debug/incremental"; do
     [[ ! -e $t/$gone ]] || no "prune leaves $gone"
 done
-for kept in debug/deps debug/.fingerprint "$host/debug/deps" my-own-profile; do
+for kept in debug/deps debug/.fingerprint "$host/debug/deps" my-own-profile llvm-cov-target/debug/deps; do
     [[ -d $t/$kept ]] || no "prune removed $kept"
 done
 [[ $(ld prune) == "low-disk: nothing to prune" ]] || no "a second prune finds nothing"

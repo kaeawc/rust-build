@@ -95,6 +95,8 @@ mod tests {
         assert_eq!(decode::<i32>(p.next_cursor.as_deref().unwrap_or_default()), Ok(2));
         let last = Page::from_fetch(vec![1], 2, encode);
         assert!(!last.has_more && last.next_cursor.is_none());
+        let full = Page::from_fetch(vec![1, 2], 2, encode);
+        assert!(!full.has_more && full.next_cursor.is_none(), "a full last page isn't followed by an empty one");
     }
 
     #[test]
