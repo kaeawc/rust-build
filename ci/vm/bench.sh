@@ -19,6 +19,7 @@ job() {
   printf '%s %d.%02d s\n' "$id" $((($(now) - from) / 1000000000)) $((($(now) - from) / 10000000 % 100))
   ((status == 0)) || { tail -20 "$logs/$id"; return 1; }
 }
+# shellcheck disable=SC2329 # `job` calls it.
 lint() {
   cargo clippy --locked --all-targets --profile ci -- -D warnings &&
     cargo clippy --locked --all-targets --all-features --profile ci -- -D warnings &&

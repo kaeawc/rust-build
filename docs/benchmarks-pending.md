@@ -37,8 +37,8 @@ a row, delete its bullet.
   run so far, 13 s, of which 6 s is the `install-deps --dry-run` check. Measure 3 main pushes
   that hit the cache.
 - **`web.yml` wall time on PRs without the browser tests.** C2 was measured while PRs still ran them.
-  C12 is `ci.yml`'s.
+  C22 is `ci.yml`'s.
 - **Bazel on BuildBuddy's machines.** `bazel test --config=rbe --config=clippy //...` after editing one
   crate, and with nothing changed, next to the Cargo `test` and `lint` jobs.
-- **A whole pull request run in the VM pool.** C11 has the jobs' commands only. Push to green on the
-  pool, beside C12, needs a run with real runners.
+- **A whole pull request run in the VM pool.** C21 has the jobs' commands only. Push to green on the
+  pool, beside C22, needs a run with real runners.

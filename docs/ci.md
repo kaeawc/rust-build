@@ -166,7 +166,7 @@ is an annotation on the run: a notice when the pool is used or a fork PR is kept
 Off by default. `scripts/ci/vm.py` can run your own pull requests' `ci.yml` jobs in throwaway Linux
 VMs on an Apple silicon Mac, with the tools installed and main's build already in `target/`. The
 jobs' commands take about 11 s there, on a busy laptop, after an edit that rebuilds every crate
-([C11](benchmarks.md#ci-wall-time)). It needs [Lima](https://lima-vm.io), and `gh` signed in as an
+([C21](benchmarks.md#ci-wall-time)). It needs [Lima](https://lima-vm.io), and `gh` signed in as an
 admin of the repository.
 
 ```bash
