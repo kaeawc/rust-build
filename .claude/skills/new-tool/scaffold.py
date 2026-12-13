@@ -6,7 +6,8 @@
 Clones the template's main into DEST, runs its own scripts (strip.py drops every optional
 component, init.py renames), then deletes everything a small command-line tool doesn't need and
 writes `files/` over what is left. Tool versions, action pins and the Rust version come from the
-clone, so they are never copied here. Ends with one commit on `main` in a fresh history, and
+clone, so they are never copied here: the pinned tools in the new `ci/tools.txt` and
+`ci/tools.sha256` too (releases.py `pinned`, which `releases.py pin` uses to update them later). Ends with one commit on `main` in a fresh history, and
 no remote. Needs git, python3 and cargo.
 """
 import argparse
@@ -17,10 +18,23 @@ import sys
 import tomllib
 from pathlib import Path
 
+import releases
+
 FILES = Path(__file__).resolve().parent / "files"
 TEMPLATE = "https://github.com/kaeawc/rust-build.git"
 # Everything else the template has is deleted. A file here is used as the template has it.
-KEEP = (".shellcheckrc", "CLAUDE.md", "LICENSE-APACHE", "LICENSE-MIT", "rust-toolchain.toml", "rustfmt.toml", "scripts/ci/result.sh")
+KEEP = (
+    ".shellcheckrc",
+    "CLAUDE.md",
+    "LICENSE-APACHE",
+    "LICENSE-MIT",
+    "rust-toolchain.toml",
+    "rustfmt.toml",
+    "scripts/ci/pinned-binary.sh",
+    "scripts/ci/result.sh",
+)
+# The released tools a new tool's CI runs from its first commit, pinned in its ci/tools.txt.
+PINNED = ("lock-rules", "repo-rules")
 
 
 def run(*cmd, cwd):
@@ -93,6 +107,8 @@ def main():
     run("git", "add", "-A", cwd=dest)
     run("git", *nobody, "commit", "--quiet", "-m", "strip", cwd=dest)
     run("scripts/template/init.py", "--name", ident, "--repo", a.repo, "--no-cargo", cwd=dest)
+    txt, sums = releases.pinned((dest / "ci/tools.txt").read_text(), (dest / "ci/tools.sha256").read_text(), PINNED)
+    written["ci/tools.txt"], written["ci/tools.sha256"] = txt, sums
 
     # Then the cut: keep the list above, delete the rest, the template's history included.
     kept = {f: (dest / f).read_text() for f in KEEP}
@@ -109,10 +125,22 @@ def main():
     )
     result = replace_once(result, " so a red main can be bisected with\n# scripts/ci/dispatch.sh.\n", " so a red main can be bisected.\n")
     written["scripts/ci-result.sh"] = result
+    # One level up, and the version read from ci/tools.txt without the template's tools.sh.
+    binary = kept.pop("scripts/ci/pinned-binary.sh")
+    binary = replace_once(binary, "bin=$(scripts/ci/pinned-binary.sh owner/name)", "bin=$(scripts/pinned-binary.sh owner/name)")
+    binary = replace_once(binary, 'cd "$(dirname "$0")/../.."', 'cd "$(dirname "$0")/.."')
+    binary = replace_once(
+        binary,
+        'version=$(scripts/ci/tools.sh version "$name")\n',
+        'version=$(awk -v n="$name" \'$1 == n { print $2 }\' ci/tools.txt)\n'
+        '[[ -n "$version" ]] || { echo "$name: not in ci/tools.txt" >&2; exit 1; }\n',
+    )
+    written["scripts/pinned-binary.sh"] = binary
     for rel, text in {**kept, **written}.items():
         (dest / rel).parent.mkdir(parents=True, exist_ok=True)
         (dest / rel).write_text(text)
     (dest / "scripts/ci-result.sh").chmod(0o755)
+    (dest / "scripts/pinned-binary.sh").chmod(0o755)
 
     run("cargo", "fmt", cwd=dest)
     run("cargo", "generate-lockfile", "--quiet", cwd=dest)

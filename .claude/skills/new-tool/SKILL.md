@@ -6,7 +6,8 @@ description: Make a new small Rust command-line tool repository from the rust-bu
 # New tool from the template
 
 `scaffold.py` does the mechanical part: it clones the template, runs `strip.py` and `init.py`, deletes
-everything a one-binary tool doesn't need, and leaves 21 files that build, lint and pass. You do the
+everything a one-binary tool doesn't need, and leaves 25 files that build, lint and pass. Its CI runs
+repo-rules and lock-rules from the first commit, at the released versions this template pins. You do the
 part that needs judgment: what the tool answers, its code, and its two documents.
 
 ## 1. Settle what it is
@@ -78,8 +79,16 @@ This writes the two files every tool releases with: `RELEASING.md`, the instruct
 
 - `files/` holds what a new tool starts with. `{{...}}` is filled in by `scaffold.py`; versions and action pins
   come from the template's own `ci.yml` and `ci/tools.txt`, so never write one there.
+- This template's `ci/tools.txt` and `ci/tools.sha256` are the one place the tools' versions and SHA-256s are
+  pinned, released versions only. A new tool gets its own two files with the lines of the tools it runs
+  (`PINNED` in `scaffold.py`), and `scripts/pinned-binary.sh` downloads and checks them. To bump one, change it
+  here, then `releases.py pin DIR` copies the lines into a tool, for the tools its `ci/tools.txt` names. To
+  start running another tool, add its line to that tool's `ci/tools.txt` and run `pin`.
+- `releases.py table` reads every repository's main with `gh` and prints, for this template and each tool in
+  `TOOLS`, the tools it uses (an older version than the latest release says so) and the ones it doesn't yet.
 - A fix every tool needs goes in `files/` too, not only in the tool where you found it.
 - Every tool releases the same way. Change `release/` here, copy it to each tool with `releases.py add`, and run
   `releases.py check`: it names every tool whose files differ.
-- `scripts/template/new-tool-check.sh --build` scaffolds a throwaway tool from the current commit. The
-  `Template` workflow runs it on main, and on a PR that changes this skill or `scripts/template/`.
+- `scripts/template/new-tool-check.sh --build` runs `releases_test.py`, scaffolds a throwaway tool from the
+  current commit, and runs its tests, repo-rules and lock-rules. The `Template` workflow runs it on main, and
+  on a PR that changes this skill or `scripts/template/`.
