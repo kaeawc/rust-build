@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # Keep a persistent target dir (one kept between jobs, as on a self-hosted runner) under a size cap
-# without emptying it: first drop what this job didn't touch, and wipe everything only if that
-# wasn't enough. Removing `incremental/` state keeps cargo's fingerprints, so the next build
-# recompiles only what changed, not every dependency. docs/ci.md, "A persistent target dir".
+# without emptying it: first drop what this job didn't touch, then all of `incremental/`, and wipe
+# everything only if that wasn't enough. Removing `incremental/` state keeps cargo's fingerprints,
+# so the next build recompiles only what changed, not every dependency. docs/ci.md, "A persistent
+# target dir". Written for bash 3.2, the one macOS ships (no `mapfile`, `${x^^}`, or bare `"${a[@]}"`
+# of an empty array under `set -u`).
 #
 #   scripts/ci/target-cap.sh stamp           at job setup: mark the time this job started
 #   scripts/ci/target-cap.sh enforce <cap>   at job end: get under <cap> (e.g. 60G, 512M, 4096K)
@@ -54,12 +56,17 @@ cap_kb() {
   local n unit
   [[ "$1" =~ ^([0-9]{1,9})([KkMmGg]?)$ ]] || return 1
   n=$((10#${BASH_REMATCH[1]}))
-  unit=${BASH_REMATCH[2]^^}
+  unit=${BASH_REMATCH[2]}
   case "$unit" in
-    G) echo $((n * 1024 * 1024)) ;;
-    M) echo $((n * 1024)) ;;
+    G | g) echo $((n * 1024 * 1024)) ;;
+    M | m) echo $((n * 1024)) ;;
     *) echo "$n" ;;
   esac
+}
+
+# Every incremental dir (target/[<triple>/]<profile>/incremental).
+incremental_dirs() {
+  find "$target" -mindepth 2 -maxdepth 3 -type d -name incremental -prune -print 2>/dev/null
 }
 
 # Each crate's incremental dir (target/[<triple>/]<profile>/incremental/<crate>-<hash>) not
@@ -69,7 +76,7 @@ untouched_incremental() {
   local inc
   while read -r inc; do
     find "$inc" -mindepth 1 -maxdepth 1 -type d ! -newer "$stamp" -print 2>/dev/null
-  done < <(find "$target" -mindepth 2 -maxdepth 3 -type d -name incremental -prune -print 2>/dev/null)
+  done < <(incremental_dirs)
 }
 
 # target/<triple> dirs (a child holds a profile's `.fingerprint`; a host profile dir holds its own)
@@ -85,19 +92,21 @@ stale_triples() {
   done
 }
 
-# Prints "<freed KiB> <what>" and removes the paths, if any.
+# stdin: the paths to remove, one per line. Says how much that freed; does nothing for none.
 prune() {
-  local what=$1 before after
-  shift
-  (($# > 0)) || return 0
+  local what=$1 before after p paths=()
+  while IFS= read -r p; do
+    [[ -z "$p" ]] || paths+=("$p")
+  done
+  ((${#paths[@]} > 0)) || return 0
   before=$(kb)
-  remove "$@"
+  remove "${paths[@]}"
   after=$(kb)
-  say "removed $# $what: freed $(((before - after) / 1024)) MiB"
+  say "removed ${#paths[@]} $what: freed $(((before - after) / 1024)) MiB"
 }
 
 enforce() {
-  local cap size ds
+  local cap size
   cap=$(cap_kb "${1:-}") || usage
   guarded || return 0
   size=$(kb)
@@ -107,24 +116,25 @@ enforce() {
   fi
   say "$((size / 1024)) MiB, over the cap of $((cap / 1024)) MiB"
   if [[ -f "$stamp" ]]; then
-    mapfile -t ds < <(untouched_incremental)
-    prune "incremental dirs this job didn't touch" "${ds[@]}"
+    prune "incremental dirs this job didn't touch" < <(untouched_incremental)
     size=$(kb)
-    if ((size > cap)); then
-      mapfile -t ds < <(stale_triples)
-      prune "target triples this job didn't build" "${ds[@]}"
-      size=$(kb)
-    fi
   else
     say "no stamp from this job's setup (target-cap.sh stamp): can't tell what it touched"
+  fi
+  if ((size > cap)); then
+    prune "incremental/ dirs, this job's too" < <(incremental_dirs)
+    size=$(kb)
+  fi
+  if ((size > cap)) && [[ -f "$stamp" ]]; then
+    prune "target triples this job didn't build" < <(stale_triples)
+    size=$(kb)
   fi
   if ((size <= cap)); then
     say "$((size / 1024)) MiB, under the cap"
     return 0
   fi
   say "still $((size / 1024)) MiB: emptying $target"
-  mapfile -t ds < <(find "$target" -mindepth 1 -maxdepth 1 ! -name CACHEDIR.TAG 2>/dev/null)
-  remove "${ds[@]}"
+  find "$target" -mindepth 1 -maxdepth 1 ! -name CACHEDIR.TAG 2>/dev/null | prune "entries"
 }
 
 case "${1:-}" in

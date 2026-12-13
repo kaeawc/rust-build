@@ -9,7 +9,8 @@
 #
 # Exit status: the command's, or the retry's when it retried. The target dir is CARGO_TARGET_DIR,
 # else `target` at the repository root; fixes only remove paths inside it, and never through a
-# symlink.
+# symlink. Written for bash 3.2, the one macOS ships (no `mapfile`, `${x^^}`, or bare `"${a[@]}"` of
+# an empty array under `set -u`).
 set -uo pipefail
 
 # Crates that come with the toolchain: `cargo clean -p` can't touch them.
@@ -94,6 +95,14 @@ dirs_named() {
   find "$target" -mindepth 1 -maxdepth 3 -type d -name "$1" -prune -print 2>/dev/null
 }
 
+# stdin: paths, one per line. Appends them to the array `ds`.
+read_paths() {
+  local p
+  while IFS= read -r p; do
+    [[ -z "$p" ]] || ds+=("$p")
+  done
+}
+
 kb() { du -sk "$target" 2>/dev/null | cut -f1; }
 
 # The cargo profile the step builds with, or nothing for `dev`: `cargo clean -p` cleans only `dev`
@@ -153,20 +162,23 @@ case "$sig" in
     done
     ;;
   incremental)
-    mapfile -t ds < <(dirs_named incremental)
+    ds=()
+    read_paths < <(dirs_named incremental)
     ((${#ds[@]} > 0)) || { say "no incremental dir under $target; not retrying"; exit "$status"; }
     remove "${ds[@]}"
     ;;
   doc)
-    mapfile -t ds < <(dirs_named doc)
+    ds=()
+    read_paths < <(dirs_named doc)
     ((${#ds[@]} > 0)) || { say "no doc dir under $target; not retrying"; exit "$status"; }
     remove "${ds[@]}"
     ;;
   no-space)
     before=$(kb)
-    mapfile -t ds < <(dirs_named incremental)
+    ds=()
+    read_paths < <(dirs_named incremental)
     # Cross targets this job didn't build, when target-cap.sh stamped the job's start.
-    mapfile -t -O "${#ds[@]}" ds < <(CARGO_TARGET_DIR=$target "$here/target-cap.sh" stale-triples)
+    read_paths < <(CARGO_TARGET_DIR=$target "$here/target-cap.sh" stale-triples)
     ((${#ds[@]} > 0)) && remove "${ds[@]}"
     after=$(kb)
     df -h "$target" >&2 2>/dev/null || true

@@ -51,23 +51,39 @@ cap enforce 5M || no "incremental: want exit 0"
 [[ -d "$t/wasm32-unknown-unknown" && -f "$t/debug/deps/libnew_crate.rlib" ]] || no "incremental: removed more than incremental"
 grep -q "removed 1 incremental dirs" "$tmp/stderr" || no "incremental: says what it did: $(cat "$tmp/stderr")"
 
+# Still over after that: all of incremental/ goes, this job's too, and that is enough: the triples
+# and everything else stay.
+build
+cap enforce 3584K || no "all incremental: want exit 0"
+[[ ! -e "$t/debug/incremental" ]] || no "all incremental: incremental/ stays, or the touched crate's dir does"
+[[ -d "$t/wasm32-unknown-unknown" && -d "$t/aarch64-apple-darwin" && -f "$t/debug/deps/libnew_crate.rlib" && -d "$t/doc" ]] ||
+  no "all incremental: removed more than incremental/ (not emptied, no triples pruned)"
+grep -q "removed 1 incremental dirs" "$tmp/stderr" || no "all incremental: untouched step first: $(cat "$tmp/stderr")"
+grep -q "removed 1 incremental/ dirs, this job's too" "$tmp/stderr" || no "all incremental: says what it did: $(cat "$tmp/stderr")"
+if grep -q 'emptying' "$tmp/stderr"; then no "all incremental: emptied the dir: $(cat "$tmp/stderr")"; fi
+
 # Still over after that: the triple this job didn't build goes too, not the one it did.
 build
-cap enforce 3M || no "triples: want exit 0"
+cap enforce 2M || no "triples: want exit 0"
 [[ ! -e "$t/wasm32-unknown-unknown" ]] || no "triples: the unbuilt triple stays"
 [[ -d "$t/aarch64-apple-darwin" && -d "$t/debug/deps" && -d "$t/doc" ]] || no "triples: removed a built triple or a profile"
+if grep -q 'emptying' "$tmp/stderr"; then no "triples: emptied the dir: $(cat "$tmp/stderr")"; fi
 
-# Still over after both: empty the dir, but keep the tag that marks it as cargo's.
+# Still over after all of it: empty the dir, but keep the tag that marks it as cargo's.
 build
-cap enforce 1M || no "wipe: want exit 0"
+cap enforce 512K || no "wipe: want exit 0"
 [[ $(ls -A "$t") == CACHEDIR.TAG ]] || no "wipe: want only CACHEDIR.TAG left: $(ls -A "$t")"
 
-# No stamp: can't tell what was touched, so straight to the wipe when over.
+# No stamp: can't tell what was touched or built, so all of incremental/ goes, then the wipe if over.
 build
 rm "$t/.target-cap-stamp"
 cap enforce 5M || no "no stamp: want exit 0"
 grep -q 'no stamp' "$tmp/stderr" || no "no stamp: says so: $(cat "$tmp/stderr")"
-[[ $(ls -A "$t") == CACHEDIR.TAG ]] || no "no stamp: want the wipe"
+[[ ! -e "$t/debug/incremental" && -d "$t/wasm32-unknown-unknown" ]] || no "no stamp: want incremental/ gone, triples kept"
+build
+rm "$t/.target-cap-stamp"
+cap enforce 512K || no "no stamp, wipe: want exit 0"
+[[ $(ls -A "$t") == CACHEDIR.TAG ]] || no "no stamp, wipe: want the wipe"
 
 # stale-triples alone: only the unbuilt triple; nothing without a stamp.
 build
