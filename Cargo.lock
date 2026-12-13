@@ -1608,6 +1608,14 @@ name = "rb-boundary-example"
 version = "0.1.0"
 
 [[package]]
+name = "rb-classify"
+version = "0.1.0"
+dependencies = [
+ "rb-testkit",
+ "tear-pbt",
+]
+
+[[package]]
 name = "rb-client"
 version = "0.1.0"
 dependencies = [

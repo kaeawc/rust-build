@@ -1257,12 +1257,6 @@ fn repo_root() -> std::path::PathBuf {
     std::path::absolute(&manifest).expect("an absolute manifest dir").join("../..")
 }
 
-/// Lines in Rust `source` that bake the manifest dir into a binary at compile time.
-fn baked_manifest_dirs(source: &str) -> Vec<usize> {
-    let needle = concat!("env!(", "\"CARGO_MANIFEST_DIR\")");
-    source.lines().enumerate().filter(|(_, l)| l.contains(needle)).map(|(i, _)| i + 1).collect()
-}
-
 fn rust_sources(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
     let Ok(entries) = std::fs::read_dir(dir) else { return };
     for entry in entries.flatten() {
@@ -1276,64 +1270,6 @@ fn rust_sources(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
             out.push(path);
         }
     }
-}
-
-/// One version per tool (ci/tools.txt): every tarball `scripts/cloud-env-setup.sh` downloads at
-/// the pinned version has a SHA-256 in ci/tools.sha256, so bumping a version without its hash fails
-/// here, not on someone's new VM.
-/// The web workflows' `BUN_VERSION` is the pinned bun too. strip:web
-#[test]
-fn tool_pins_agree_across_ci_and_the_setup_script() {
-    let tools = repo_file("ci/tools.txt");
-    let version = |tool: &str| {
-        tools
-            .lines()
-            .filter(|l| !l.starts_with('#'))
-            .find_map(|l| {
-                let mut f = l.split_whitespace();
-                (f.next() == Some(tool)).then(|| f.next().expect("a version").to_string())
-            })
-            .unwrap_or_else(|| panic!("ci/tools.txt: no {tool}"))
-    };
-    let sums = repo_file("ci/tools.sha256");
-    let names: Vec<&str> = sums.lines().filter_map(|l| l.split_whitespace().nth(1)).collect();
-    let (binstall, shellcheck) = (version("cargo-binstall"), version("shellcheck"));
-    let mut wants = Vec::new();
-    for arch in ["x86_64", "aarch64"] {
-        wants.push(format!("cargo-binstall-{binstall}-{arch}-unknown-linux-musl.tgz"));
-        wants.push(format!("shellcheck-v{shellcheck}.linux.{arch}.tar.xz"));
-    }
-    // strip:web begin
-    let bun = version("bun");
-    for wf in ["web.yml", "audit.yml", "release.yml"] {
-        let text = repo_file(&format!(".github/workflows/{wf}"));
-        let pinned: Vec<&str> = text.lines().filter_map(|l| l.trim().strip_prefix("BUN_VERSION:")).map(str::trim).collect();
-        assert_eq!(pinned, [bun.as_str()], "{wf}: BUN_VERSION vs ci/tools.txt");
-    }
-    for arch in ["x64", "aarch64"] {
-        wants.push(format!("bun-{bun}-linux-{arch}.zip"));
-    }
-    // strip:web end
-    for want in &wants {
-        assert!(names.contains(&want.as_str()), "ci/tools.sha256 has no {want}: add its SHA-256");
-    }
-}
-
-/// MSRV policy (docs/development.md#msrv): `rust-version` is the pinned toolchain's minor version,
-/// and clippy's `msrv` says the same, so a toolchain bump moves all three together.
-#[test]
-fn msrv_matches_the_pinned_toolchain() {
-    fn quoted_value(file: &str, key: &str) -> String {
-        let text = repo_file(file);
-        let line = text.lines().find(|l| l.trim_start().starts_with(key)).unwrap_or_else(|| panic!("{file}: no {key}"));
-        line.split('"').nth(1).unwrap_or_else(|| panic!("{file}: {key} is not quoted")).to_string()
-    }
-    let channel = quoted_value("rust-toolchain.toml", "channel");
-    let minor: String = channel.split('.').take(2).collect::<Vec<_>>().join(".");
-    let rust_version = quoted_value("Cargo.toml", "rust-version");
-    let clippy_msrv = quoted_value("clippy.toml", "msrv");
-    assert_eq!(rust_version, minor, "Cargo.toml rust-version vs rust-toolchain.toml channel {channel}");
-    assert_eq!(clippy_msrv, rust_version, "clippy.toml msrv vs Cargo.toml rust-version");
 }
 
 // strip:bazel begin
@@ -1357,24 +1293,6 @@ fn bazel_names_every_crate_and_the_pinned_toolchain() {
     assert!(module.contains(&format!("versions = [\"{channel}\"]")), "MODULE.bazel: toolchain isn't {channel}");
 }
 // strip:bazel end
-
-#[test]
-fn no_compile_time_manifest_dir_outside_build_scripts() {
-    let root = repo_root();
-    let mut files = Vec::new();
-    for dir in ["apps", "crates", "desktop"] {
-        rust_sources(&root.join(dir), &mut files);
-    }
-    assert!(files.len() > 10, "found only {files:?}");
-    let hits: Vec<String> = files
-        .iter()
-        .flat_map(|f| {
-            let src = std::fs::read_to_string(f).unwrap_or_default();
-            baked_manifest_dirs(&src).into_iter().map(move |n| format!("{}:{n}", f.display()))
-        })
-        .collect();
-    assert!(hits.is_empty(), "read CARGO_MANIFEST_DIR at run time (std::env::var_os), not with env!: {hits:?}");
-}
 
 /// Lines in `source` (at `depth` directories below its crate root) whose `include_str!` or
 /// `include_bytes!` path climbs out of the crate. `cargo package` leaves such files out, so the
@@ -1434,13 +1352,6 @@ fn include_outside_crate_is_found() {
     assert_eq!(includes_outside_crate(src, 1), vec![2]);
     assert_eq!(includes_outside_crate(src, 0), vec![1, 2]);
     assert_eq!(includes_outside_crate("include_str!(concat!(\"../migrations/\", $file))", 1), Vec::<usize>::new());
-}
-
-#[test]
-fn baked_manifest_dir_is_found() {
-    let src = concat!("let a = 1;\nlet p = env!(", "\"CARGO_MANIFEST_DIR\");\n");
-    assert_eq!(baked_manifest_dirs(src), vec![2]);
-    assert_eq!(baked_manifest_dirs("std::env::var_os(\"CARGO_MANIFEST_DIR\")"), [] as [usize; 0]);
 }
 
 /// `rb devup` drives the repo's `docker-compose.yml`; `rb devup env` must point at what it
@@ -1904,19 +1815,6 @@ fn set_version_rewrites_the_workspace_version_and_internal_pins() {
     assert_eq!(run("1.2").status.code(), Some(2), "a malformed version is refused");
 }
 
-/// The repository itself: internal deps carry the exact pin set-version.sh rewrites.
-#[test]
-fn internal_dependencies_are_pinned_to_the_workspace_version() {
-    let root = repo_file("Cargo.toml");
-    let version =
-        root.split("[workspace.package]\nversion = \"").nth(1).and_then(|r| r.split('"').next()).expect("workspace.package.version");
-    let pins: Vec<&str> = root.lines().filter(|l| l.starts_with("rb-") && l.contains("path = ")).collect();
-    assert_ne!(pins, [] as [&str; 0]);
-    for pin in pins {
-        assert!(pin.contains(&format!("version = \"={version}\"")), "{pin}: pin it with version = \"={version}\"");
-    }
-}
-
 // The release-PR flow (README "Releases"): changelog.sh, version.sh, release.sh and notes.sh,
 // run against throwaway git repositories with a local bare origin and stand-ins for cargo and gh.
 
@@ -2344,32 +2242,80 @@ fn version_on_dispatch_is_a_dev_dry_run() {
     // strip:desktop end
 }
 
+/// version.sh on a pull request from `head_ref`, run in `dir` with the PR's merge commit checked out.
+#[cfg(unix)]
+fn version_on_pr(dir: &std::path::Path, head_ref: &str) -> (Option<i32>, String, String) {
+    release_script(dir, "version.sh", &[], &[("EVENT", "pull_request"), ("HEAD_REF", head_ref)])
+}
+
+/// Checks out what GitHub does for a pull request: `branch` merged into the current `main`.
+#[cfg(unix)]
+fn checkout_pr_merge(dir: &std::path::Path, branch: &str) {
+    git(dir, &["checkout", "-q", "--detach", "main"]);
+    git(dir, &["merge", "-q", "--no-ff", "-m", "merge the PR", branch]);
+}
+
 #[test]
 #[cfg(unix)]
 fn version_on_a_pr_dry_runs_the_release_pr_and_release_build_edits() {
     // PRs: the release PR and PRs that edit the release build are dry runs; a PR that only
     // touched Cargo.toml (a dependency bump) skips.
-    let dir = release_repo_at("version-pr", "0.9.0");
-    let base = git(&dir, &["rev-parse", "HEAD"]);
-    let pr = |head_ref: &str, base: &str| {
-        release_script(&dir, "version.sh", &[], &[("EVENT", "pull_request"), ("HEAD_REF", head_ref), ("BASE", base)])
-    };
+    let dir = release_repo("version-pr", CHANGELOG);
+    let (_, out, _) = version_on_pr(&dir, "dependabot/cargo/x");
+    assert_eq!(mode(&out), "dry-run", "unknown changed files (no parent commit) run the build");
+
+    git(&dir, &["checkout", "-qb", "pr"]);
     let toml = std::fs::read_to_string(dir.join("Cargo.toml")).expect("read Cargo.toml");
     write(&dir.join("Cargo.toml"), &format!("{toml}\n# a dependency bump\n"));
     git(&dir, &["commit", "-qam", "bump a dependency"]);
-    let (code, out, err) = pr("dependabot/cargo/x", &base);
+    checkout_pr_merge(&dir, "pr");
+    let (code, out, err) = version_on_pr(&dir, "dependabot/cargo/x");
     assert_eq!((code, mode(&out)), (Some(0), "skip"), "{out}{err}");
-    let (_, out, _) = pr("release/v0.9.1", &base);
+    let (_, out, _) = version_on_pr(&dir, "release/v0.9.1");
     assert_eq!(mode(&out), "dry-run", "the release PR builds everything before it merges");
     assert!(out.lines().any(|l| l == "publish=false"), "{out}");
-    let (_, out, _) = pr("dependabot/cargo/x", "");
-    assert_eq!(mode(&out), "dry-run", "unknown changed files run the build");
-    std::fs::create_dir_all(dir.join("scripts/release")).expect("mkdir");
+
+    git(&dir, &["checkout", "-q", "pr"]);
     write(&dir.join("scripts/release/new.sh"), "true\n");
     git(&dir, &["add", "-A"]);
     git(&dir, &["commit", "-qm", "edit the release build"]);
-    let (_, out, _) = pr("feature", &base);
+    checkout_pr_merge(&dir, "pr");
+    let (_, out, _) = version_on_pr(&dir, "feature");
     assert_eq!(mode(&out), "dry-run", "{out}");
+}
+
+#[test]
+#[cfg(unix)]
+fn version_on_a_pr_that_moves_a_release_file_away_is_a_dry_run() {
+    let dir = release_repo("version-pr-move", CHANGELOG);
+    write(&dir.join("scripts/release/old.sh"), "echo a release script\n");
+    git(&dir, &["add", "-A"]);
+    git(&dir, &["commit", "-qm", "a release script"]);
+    git(&dir, &["checkout", "-qb", "pr"]);
+    git(&dir, &["mv", "scripts/release/old.sh", "scripts/old.sh"]);
+    git(&dir, &["commit", "-qm", "move it away"]);
+    checkout_pr_merge(&dir, "pr");
+    let (code, out, err) = version_on_pr(&dir, "feature");
+    assert_eq!((code, mode(&out)), (Some(0), "dry-run"), "{out}{err}");
+}
+
+#[test]
+#[cfg(unix)]
+fn version_on_a_pr_ignores_release_edits_main_got_since_the_pr_opened() {
+    let dir = release_repo("version-pr-stale", CHANGELOG);
+    git(&dir, &["checkout", "-qb", "pr"]);
+    let toml = std::fs::read_to_string(dir.join("Cargo.toml")).expect("read Cargo.toml");
+    write(&dir.join("Cargo.toml"), &format!("{toml}\n# a dependency bump\n"));
+    git(&dir, &["commit", "-qam", "bump a dependency"]);
+    git(&dir, &["checkout", "-q", "main"]);
+    write(&dir.join("scripts/release/new.sh"), "true\n");
+    git(&dir, &["add", "-A"]);
+    git(&dir, &["commit", "-qm", "someone else edits the release build"]);
+    checkout_pr_merge(&dir, "pr");
+    let (code, out, err) = version_on_pr(&dir, "dependabot/cargo/x");
+    assert_eq!((code, mode(&out)), (Some(0), "skip"), "{out}{err}");
+    // The workflow must not bring the event's (possibly older) base back.
+    assert!(!repo_file(".github/workflows/release.yml").contains("pull_request.base.sha"));
 }
 
 /// A repo (`release_repo`) pushed to a local bare origin, and stand-ins for cargo and gh that

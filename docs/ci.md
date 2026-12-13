@@ -9,9 +9,14 @@ How CI is laid out, what a red main means and how to forward-fix it.
   (`scripts/ci/changes.sh`); a docs- or web-only PR skips the steps, and the job still reports
   success, so required checks stay green. The decision is a step, not a separate `changes` job: a
   `needs:` would put a whole job in front of `test`, the critical path. The same step gates the
-  formal checks (TLC in `scripts`, loom in `test`) on their own files
-  ([verification.md](verification.md#placement)).
-- **Left to main**: a pull request gets `fmt`, `scripts`, `lint`, `deny`, `semver` and `test`
+  formal checks (TLC in `static`, loom in `test`) on their own files
+  ([verification.md](verification.md#placement)). `crates/rb-classify` holds the same rules in
+  Rust (a test fails when the two disagree on any tracked path) and audits the files code reads
+  from the checkout: a test that reads a path whose change would skip the Rust jobs fails
+  (`rb-classify audit`). Reads it can't see in the source, through a variable, are declared in
+  `ci/runtime-reads.txt`. On main, the `Reads` workflow runs the tests under strace and fails on
+  each path a test read that the scan and the declarations miss (`rb-classify trace`).
+- **Left to main**: a pull request gets `static`, `lint`, `semver` and `test`
   (Linux, default features). These run after the merge instead, and what they catch is fixed forward:
   - `features`: every feature combination
   - `integration`: every supported Postgres major, and Valkey
@@ -29,6 +34,11 @@ How CI is laid out, what a red main means and how to forward-fix it.
   concurrency group that never cancels a running run. While a run is going, the next push waits;
   a newer push replaces the waiting one. So one run covers every merge since the last finished
   run, CI never falls behind, and no run is wasted on a commit that's already been superseded.
+- **`static`** is every check that builds nothing: formatting, `unsafe`, the written rules, workflows,
+  shell scripts and their tests, spelling, links, `cargo deny` and `cargo shear`. They run at the same
+  time on one runner (`scripts/ci/together.sh`), each with its own output and its own error, and all
+  of them finish even when one fails. They share a job because every job waits for a runner: a pull
+  request uses five (`static`, `lint`, `test`, `semver`, `ci`).
 - **The `ci` job** of `ci.yml` is the one check to require. It is red if any job failed or was
   cancelled, or if a dispatch ran no job at all (a misspelled name, or `semver`, which only runs on
   pull requests); green if the rest passed or were skipped. On main it also writes the coalesced
@@ -48,8 +58,8 @@ How CI is laid out, what a red main means and how to forward-fix it.
    scripts/ci/dispatch.sh ci test <sha>
    ```
 
-   `scripts/ci/dispatch.sh <workflow> <jobs> [ref]` runs any job of `ci`, `web`, `miri`, `hosts`, `template` or
-   `strip` alone, at any branch, tag or commit, without a push. It sends a `repository_dispatch` event, which
+   `scripts/ci/dispatch.sh <workflow> <jobs> [ref]` runs any job of `ci`, `web`, `miri`, `hosts`, `reads`,
+   `template` or `strip` alone, at any branch, tag or commit, without a push. It sends a `repository_dispatch` event, which
    needs only Contents write (what a cloud agent session has); the same inputs (`jobs`, `ref`) are
    on each workflow's "Run workflow" button for `workflow_dispatch`. Dispatched runs get their own
    concurrency group, so they never delay or displace main's run, and they don't save caches.
@@ -61,14 +71,29 @@ How CI is laid out, what a red main means and how to forward-fix it.
 3. Fix forward on a branch. If the failed job is one that pull requests skip, run it on the branch
    before merging: `scripts/ci/dispatch.sh ci coverage <branch>`.
 
-Job ids: `ci`: `fmt`, `scripts`, `lint`, `features`, `deny`, `test`, `integration`, `coverage`,
-`build`. `web`: `web`, `e2e`. `miri`: `miri`. `hosts`: `macos`, `windows`. `template`:
-`template`. `strip`: `strip`. Several at once: `fmt,lint`; everything: `all`.
+Job ids: `ci`: `static`, `lint`, `features`, `test`, `integration`, `coverage`,
+`build`. `web`: `web`, `e2e`. `miri`: `miri`. `hosts`: `macos`, `windows`. `reads`: `reads`.
+`template`: `template`. `strip`: `strip`. Several at once: `static,lint`; everything: `all`.
 
 The `Hosts` workflow runs the tests on macOS and Windows (CI runs them on Linux and only lints the
 other hosts' `cfg` arms). It isn't part of the `ci` check: a host-only failure is fixed forward.
 The `Template` workflow checks that `scripts/template/init.py` still renames the whole tree
 ([docs/template.md](template.md)); also outside `ci`, also fixed forward.
+
+The `Reads` workflow runs the tests under strace after each merge and writes to its run summary
+every repository path a test opened, stat'ed or ran that a change could skip (`skippable`: the
+reader passes on a pull request and main breaks later) or that nothing declares (`undeclared`:
+safe under today's rules, but missing from the job's input set). Fix a finding by reading the
+path through `repo_file`, or by declaring it in `ci/runtime-reads.txt`; a skippable one also needs
+the path to run the Rust jobs (`rules.rs` and `changes.sh`). A finding fails the run, which,
+like `Hosts`, is fixed forward. Locally:
+
+```bash
+cargo nextest run --cargo-profile ci --no-run
+strace -f -qq -y -e signal=none -s 400 -e "trace=$(cargo run -q -p rb-classify -- trace --syscalls)" \
+  -o target/strace.txt cargo nextest run --cargo-profile ci
+cargo run -q -p rb-classify -- trace target/strace.txt --report
+```
 
 The `Strip` workflow strips throwaway copies of the template to fewer components
 ([strip.md](strip.md)): on main, every preset builds, tests and passes `cargo deny`; on a PR, only
@@ -78,27 +103,31 @@ check either.
 `lint` also lints the macOS and Windows code. Those two targets' standard libraries download while
 the cache restores and the first clippy runs (`scripts/cross-clippy.sh --prefetch`).
 
-`integration` starts Postgres and Valkey from a step, `scripts/ci/services.sh start`, rather than
+`integration` is one job, not one per Postgres major. The tests take about a second on each major
+and the setup and build before them about 30 s, so one job builds once and runs the tests on every major in turn, also
+after one failed ([C26](benchmarks.md#ci-wall-time)). Each extra job would also have to get a runner of its own: when the account's
+runners are all busy, a run waits for its unluckiest job.
+
+It starts Postgres and Valkey from a step, `scripts/ci/services.sh start`, rather than
 as job `services:`. Job services start before the first step, even when no Rust changed. The step
-pulls and starts them in the background while the job compiles. `services.sh wait` then blocks
-until both are healthy. It fails at once on a failed pull or a container that stops or turns
-unhealthy, and after 120 s otherwise. The images and ports are unchanged; Postgres's health check
-now asks over TCP, which the image's first-start setup server doesn't listen on.
+pulls and starts them in the background while the job compiles: one Postgres per major side by
+side, major 17 on port 5417. `services.sh wait` then blocks until all are healthy. It fails at once
+on a failed pull or a container that stops or turns unhealthy, and after 120 s otherwise. Postgres's
+health check asks over TCP, which the image's first-start setup server doesn't listen on.
 
 ## Caches
 
 `Swatinem/rust-cache` saves only from main's own runs (pushes, or the schedule for scheduled
 workflows; never PRs, dispatches or the merge queue) and never on failure (no
 `cache-on-failure`): a cancelled or failed run would otherwise save a half-built entry that every
-later run restores. Each job has its own `shared-key`; matrix legs that share one (`integration`)
-build with the same `CARGO_*`/`RUST*` environment, so one entry serves them all.
+later run restores. Each job has its own `shared-key`.
 
 The entries below follow the same rule, each restored with `actions/cache/restore` and saved by an
 explicit `actions/cache/save` that runs only on a main push:
 
 - **The pinned toolchain** (`.github/actions/toolchain`): the `rust-toolchain.toml` channel's
   directory under `~/.rustup/toolchains`, keyed on that file. Linux jobs on the root toolchain use
-  it (`grep -rl actions/toolchain .github/workflows` lists them); only `ci.yml`'s `fmt` job saves,
+  it (`grep -rl actions/toolchain .github/workflows` lists them); only `ci.yml`'s `static` job saves,
   so jobs don't race for one key. On a hit `rustup show active-toolchain` finds the toolchain and
   nothing is installed: the key hashes the file that names the components, so a hit has them.
   The entry is saved as soon as the install succeeds, so a job that fails later still saves a
@@ -135,6 +164,58 @@ older copies of a key whose lockfile hash moved on, then fails above the budget 
 groups by size (`scripts/ci/cache-budget.sh`). Over budget: drop or narrow the biggest group's
 `shared-key` sharing, or save it from fewer jobs.
 
+## A broken target dir
+
+An odd build failure is often a broken cache, not broken code, and `cargo clean` pays a full cold
+rebuild to fix it. Most broken caches have a known signature and a narrow fix.
+`scripts/ci/recover.sh <command>` runs a cargo step, matches a failure's stderr against the table,
+applies that row's fix once, says what it did, and retries once. CI wraps the clippy, doc and test
+steps in it. Locally: `scripts/ci/recover.sh cargo clippy --all-targets`; `--classify <stderr`
+only names the signature.
+
+| Signature | Fix | Retry |
+| --- | --- | --- |
+| `E0460` "found possibly newer version of crate", `E0786` invalid metadata | `cargo clean -p` each crate named (not the toolchain's own), in the step's profile | once |
+| an ICE or panic mentioning `rustc_incremental` or the dep graph; "failed to write bytecode" | delete every profile's `incremental/` | once |
+| `E0463` can't find crate for `core`/`std` | none: `rustup target add <triple>` is missing | never |
+| rustdoc "invalid template", a `trait.impl` file, or a failure to modify `doc/` (simee #1507: a truncated `trait.impl` JS file) | delete `target/doc` and `target/*/doc` | once |
+| "No space left on device" | prune every `incremental/`, and each `target/<triple>/` this job didn't build (needs `target-cap.sh stamp` at setup); report free space | only if that freed space |
+| "Blocking waiting for file lock" | none: report who holds the lock, never delete it | never |
+
+Anything else, an ordinary compile error or a failing test, fails as it would have: retrying it
+changes nothing. Fixes only remove paths inside the target dir (`CARGO_TARGET_DIR`, else
+`target/`), and nothing when the target dir is a symlink. Removing `incremental/` keeps cargo's
+fingerprints, so the retry recompiles only what changed. CI's `ci` profile sets
+`incremental = false`, so in CI the `incremental/` rows find nothing: the ICE row fails without a
+retry, and so does a full disk, with nothing to prune. They apply to local and
+`dev`-profile builds.
+
+### A persistent target dir
+
+A runner that keeps one target dir between jobs (a self-hosted machine, `CARGO_INCREMENTAL=1`)
+needs a size cap, and a cap that empties the whole dir costs the next job a cold rebuild. On
+simee's runners most of such a dir was `incremental/` state for crates the last job never
+compiled (simee#3232). `scripts/ci/target-cap.sh` caps it narrowly:
+
+- `target-cap.sh stamp` at job setup marks when the job started.
+- `target-cap.sh enforce 60G` at job end does nothing under the cap. Over it, it removes each
+  crate's `incremental/` dir the job didn't touch, then, if still over, each `target/<triple>/`
+  the job didn't build. Only if still over does it empty the dir.
+
+Without a stamp it can't tell what the job touched, so over the cap it empties the dir. It removes
+nothing through a symlink, outside the target dir, or from a dir without cargo's `CACHEDIR.TAG`.
+"Touched" is a modification time after the stamp, so a file system with coarse times may count a
+crate compiled in the stamp's first second as untouched. This repository's CI runs on hosted
+runners with a fresh target dir, so nothing here calls it yet.
+
+## Security advisories
+
+The daily `Audit` workflow checks main's lockfiles and keeps one issue open while something is wrong.
+`scripts/ci/audit.sh` runs each check and tells three results apart: clean, advisories found, and
+broken, when the check itself couldn't run. The issue says "not checked" for a broken one. A pull
+request that changes the workflow, the script or the pinned tools runs the checks too. It goes red only for a broken
+one, so an advisory published that day doesn't block it.
+
 ## Tool versions
 
 Every tool CI installs is pinned in `ci/tools.txt`; `scripts/ci/tools.sh` turns it into
@@ -150,7 +231,7 @@ with a SHA-256 check, its version in `ci/tools.txt`.
 
 ## Non-Rust lint
 
-`scripts/lint.sh` (`make lint-scripts`, CI job `scripts`): actionlint (with shellcheck over every
+`scripts/lint.sh` (`make lint-scripts`, CI job `static`): actionlint (with shellcheck over every
 `run:` block), shellcheck over `*.sh`, typos in US English (`_typos.toml`), zizmor at medium and
 above (offline: the online audits can't read private action repositories), relative links in every
 tracked `*.md` (`scripts/ci/links.py`: the file exists and the `#anchor` is a heading there; no
@@ -192,6 +273,9 @@ scripts/ci/vm.py bake     # build the base VM, a few minutes
 scripts/ci/vm.py serve    # serve jobs until Ctrl-C
 ```
 
+Before the first `serve`, and after each change to `ci/vm/provision.sh`,
+[test the firewall](#test-the-firewall-first).
+
 `serve` keeps one clone of the base booted. It sets the repository variable `LINUX_VM_POOL` to your
 login when that clone is ready, and deletes the variable when it ends. Each `runs-on` in `ci.yml`
 that reads the variable sends a pull request there only if you opened it, from a branch of this
@@ -208,7 +292,25 @@ For each such run, `serve`:
 
 While nothing runs, the base catches up with main's code and tools, at most every 10 minutes. After a
 change to `ci/vm/lima.yaml` or `ci/vm/provision.sh`, run `bake` again. Two runs go at once,
-each with 8 CPUs and 12 GiB.
+each with 8 CPUs and 12 GiB, and the run that has waited longest goes next.
+
+**When the queue is long**, GitHub's machines are faster. `serve` estimates the wait for a VM from
+how long the last runs took here, and compares it with the 55 s a pull request takes on GitHub's
+machines ([C22](benchmarks.md#ci-wall-time)):
+
+- If the next new run would wait longer, it sets the variable to `(paused)`. That is nobody's login,
+  so new runs use GitHub's machines. It turns the pool on again after at least 55 s, once nothing
+  waits and a VM is free.
+- A run that already waits asks for a VM by name, and the variable can't change that. If it would
+  wait longer than 55 s, `serve` cancels it and runs it again on GitHub's machines. The same goes for
+  a run that got no runner in three VMs or didn't end in 30 minutes, and for every run that is left
+  when `serve` ends. If the branch has a newer commit by then, the old run is only cancelled.
+
+Ctrl-C, or closing the terminal, ends `serve`. It then takes 10 to about 90 s to turn the pool off and
+move the runs. If GitHub doesn't answer, it says what is left and exits with 1: go on as for a killed
+`serve`, below. After closing the terminal you don't see that, so check with `scripts/ci/vm.py status`.
+
+`vm.py off` is final: a running `serve` finishes what waits and doesn't turn the pool on again.
 
 **What protects the Mac, and what doesn't.** This repository is public, and a fork can edit `runs-on`
 in its own pull request.
@@ -231,8 +333,72 @@ main. A pull request that changes a pinned tool or toolchain installs its own ve
 (`scripts/ci/vm-tools.sh`).
 
 **When the Mac sleeps or `serve` is killed**, the variable stays on and new runs wait for it. Either
-start `serve` again, or turn the pool off with `scripts/ci/vm.py off`, then cancel the waiting runs
-and run them again. `status` shows what is there, and `delete` removes every VM.
+start `serve` again, or turn the pool off with `scripts/ci/vm.py off` and move each waiting run:
+`gh run cancel --force <run id>`, then `gh run rerun <run id>` once it has ended. Without `--force`,
+the `ci` job would go on waiting, since it has `if: always()`. `status` shows what is there, and
+`delete` removes every VM.
+
+### Test the firewall first
+
+`ci/vm/provision.sh` lets the `runner` account, which runs the jobs, reach the internet but not the
+Mac or its networks. Check that in a clone of the base before you let a job run. It takes two
+terminals, and registers no runner.
+
+1. Serve an empty directory on the Mac's `localhost`, in the first terminal:
+
+   ```bash
+   python3 -m http.server 8765 --bind 127.0.0.1 --directory "$(mktemp -d)"
+   ```
+
+2. Boot a clone, in the second terminal. Put the base's name from `scripts/ci/vm.py status` in the
+   first line:
+
+   ```bash
+   base=ci-REPO-base-0123456789ab
+   vm=firewall-check
+   limactl clone --tty=false "$base" "$vm" && limactl start --tty=false "$vm"
+   ```
+
+3. Run the checks there. They are one block in braces, so paste all of it, in zsh or bash:
+
+   ```bash
+   {
+     in_vm() { limactl shell --workdir / "$vm" "$@"; }
+     get() { in_vm "$@" curl -sS -m 5 -o /dev/null -w '%{http_code}\n' "$url"; }
+     echo "A: the admin account to the Mac"
+     url=http://192.168.5.2:8765/ && get
+     echo "B: a job to the Mac"
+     get sudo -u runner -H
+     echo "C: a job to a private address"
+     url=http://10.255.255.1/ && get sudo -u runner -H
+     echo "D: a job to the internet"
+     url=https://github.com/ && get sudo -u runner -H
+     echo "E: a job becomes root"
+     in_vm sudo -u runner -H sudo -n true
+     echo "F: a job removes the firewall"
+     in_vm sudo -u runner -H /usr/sbin/nft flush ruleset
+     echo "G: reject rules still loaded, for IPv4 and IPv6"
+     in_vm sudo nft list chain inet jobs output | grep -c reject
+   }
+   ```
+
+   | | It must print | Otherwise |
+   | --- | --- | --- |
+   | A | `200`, and the first terminal logs one `GET` | B proves nothing: check the listener first |
+   | B | `curl: (7)` with a failure to connect, then `000`, at once. The first terminal logs no second `GET` | **A job can reach the Mac. Don't run `serve`** |
+   | C | `curl: (7)`, then `000`, at once | `curl: (28)`, a timeout, means the packet left the VM: the firewall didn't refuse it. Don't run `serve` |
+   | D | `200` | Jobs can't work: the firewall refuses too much, or the Mac is offline |
+   | E | `sudo: a password is required` | `runner` has root and can lift the firewall. Don't run `serve` |
+   | F | an error with `Operation not permitted` | The same |
+   | G | `2` | The rules are not loaded, or not all. Don't run `serve` |
+
+   This doesn't try IPv6, where a VM without a route fails in the same way as a refusal.
+
+4. Delete the clone, which `vm.py delete` doesn't know, and stop the listener with Ctrl-C:
+
+   ```bash
+   limactl delete -f "$vm"
+   ```
 
 ## Running the dependency tools locally
 

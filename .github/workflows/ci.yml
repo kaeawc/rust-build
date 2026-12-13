@@ -14,7 +14,7 @@ on:
   workflow_dispatch:
     inputs:
       jobs:
-        description: "Comma-separated job ids (fmt,scripts,lint,features,deny,test,integration,coverage,build) or all"
+        description: "Comma-separated job ids (static,lint,features,test,integration,coverage,build) or all"
         required: false
         default: all
         type: string
@@ -43,39 +43,11 @@ env:
   RUSTUP_MAX_RETRIES: 10
 
 jobs:
-  # Formatting needs no compilation and no cache: seconds, and the fastest signal.
-  fmt:
-    if: contains(format(',{0},', inputs.jobs || github.event.client_payload.jobs || 'all'), ',fmt,') || (inputs.jobs || github.event.client_payload.jobs || 'all') == 'all'
-    runs-on: ${{ vars.LINUX_VM_POOL && vars.LINUX_VM_POOL == github.event.pull_request.user.login && vars.LINUX_VM_POOL == github.actor && vars.LINUX_VM_POOL == github.triggering_actor && github.event.pull_request.head.repo.full_name == github.repository && format('vm-{0}-{1}-fmt', github.run_id, github.run_attempt) || 'ubuntu-latest' }}
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          ref: ${{ inputs.ref || github.event.client_payload.ref }}
-          fetch-depth: 2
-      - if: runner.environment == 'self-hosted'
-        run: scripts/ci/vm-tools.sh
-      - uses: ./.github/actions/toolchain
-        if: runner.environment == 'github-hosted'
-        with:
-          save: "true"
-      - run: cargo fmt --all --check
-      # strip:desktop begin
-      # rustfmt directly (not `cargo fmt`) so the desktop workspace's Rune git dep isn't fetched.
-      - run: rustfmt --check --edition 2024 desktop/src/main.rs
-      # strip:desktop end
-      # `unsafe` only in the boundary crates AGENTS.md lists (docs/unsafe-boundaries.md).
-      - run: scripts/check-unsafe.sh
-      # Written rules about this repository's own files (repo-rules.toml), with a pinned binary.
-      - run: scripts/ci/repo-rules.sh
-
-  # Workflows (actionlint + shellcheck over run: blocks), shell scripts, spelling, workflow
-  # security (zizmor) and the scripts' own tests: no Rust build, seconds (scripts/lint.sh). Also
-  # TLC on the TLA+ safety configs when a spec changed (docs/verification.md).
-  scripts:
-    if: contains(format(',{0},', inputs.jobs || github.event.client_payload.jobs || 'all'), ',scripts,') || (inputs.jobs || github.event.client_payload.jobs || 'all') == 'all'
-    runs-on: ${{ vars.LINUX_VM_POOL && vars.LINUX_VM_POOL == github.event.pull_request.user.login && vars.LINUX_VM_POOL == github.actor && vars.LINUX_VM_POOL == github.triggering_actor && github.event.pull_request.head.repo.full_name == github.repository && format('vm-{0}-{1}-scripts', github.run_id, github.run_attempt) || 'ubuntu-latest' }}
+  # Everything that builds nothing, at the same time on one runner (scripts/ci/together.sh): seconds.
+  # One job, because each job of a pull request waits for a runner of its own.
+  static:
+    if: contains(format(',{0},', inputs.jobs || github.event.client_payload.jobs || 'all'), ',static,') || (inputs.jobs || github.event.client_payload.jobs || 'all') == 'all'
+    runs-on: ${{ vars.LINUX_VM_POOL && vars.LINUX_VM_POOL == github.event.pull_request.user.login && vars.LINUX_VM_POOL == github.actor && vars.LINUX_VM_POOL == github.triggering_actor && github.event.pull_request.head.repo.full_name == github.repository && format('vm-{0}-{1}-static', github.run_id, github.run_attempt) || 'ubuntu-latest' }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -89,22 +61,49 @@ jobs:
           EVENT: ${{ github.event_name }}
       - if: runner.environment == 'self-hosted'
         run: scripts/ci/vm-tools.sh
+      - uses: ./.github/actions/toolchain
+        if: runner.environment == 'github-hosted'
+        with:
+          save: "true"
       - id: tools
         if: runner.environment == 'github-hosted'
-        run: echo "list=$(scripts/ci/tools.sh install-missing shellcheck typos zizmor)" >> "$GITHUB_OUTPUT"
+        shell: bash
+        # Pinned in ci/tools.txt (one version for CI and `make tools`).
+        run: echo "list=$(scripts/ci/tools.sh install-missing shellcheck typos zizmor cargo-deny cargo-shear)" >> "$GITHUB_OUTPUT"
       - uses: taiki-e/install-action@ddbdb3c12fbe943b2930a6348dda5ca57d70454f # v2.90.18
         if: runner.environment == 'github-hosted'
         with:
           tool: ${{ steps.tools.outputs.list }}
-      - name: actionlint (PyPI wheel, pinned in ci/tools.txt)
-        if: runner.environment == 'github-hosted'
-        run: pip install --user --no-deps "actionlint-py==$(scripts/ci/tools.sh version actionlint-py)"
-      - run: scripts/lint.sh --require
-      # The runner image has Java; the pinned tla2tools.jar is downloaded and checksummed. The
-      # liveness and other slow configs run nightly (properties.yml).
-      - name: TLA+ safety
-        if: steps.changes.outputs.tla == 'true'
-        run: scripts/verify.sh --require tla
+      - if: runner.environment == 'github-hosted'
+        run: scripts/ci/actionlint.sh
+      - name: Checks
+        env:
+          TLA: ${{ steps.changes.outputs.tla }}
+        run: |
+          checks=(fmt 'cargo fmt --all --check')
+          # strip:desktop begin
+          # rustfmt directly (not `cargo fmt`) so the desktop workspace's Rune git dep isn't fetched.
+          checks+=(fmt-desktop 'rustfmt --check --edition 2024 desktop/src/main.rs')
+          # strip:desktop end
+          # `unsafe` only in the boundary crates AGENTS.md lists (docs/unsafe-boundaries.md).
+          checks+=(unsafe scripts/check-unsafe.sh)
+          # Written rules about this repository's own files (repo-rules.toml), with a pinned binary.
+          checks+=(repo-rules scripts/ci/repo-rules.sh)
+          # Workflows, shell scripts and their tests, spelling, workflow security, Markdown links.
+          for check in actionlint shellcheck typos zizmor links scripts; do
+            checks+=("$check" "scripts/lint.sh --require $check")
+          done
+          # Dependency policy (deny.toml): one version per crate, no aws-lc/OpenSSL, RustSec
+          # advisories, licenses, sources. Reads Cargo.lock only.
+          checks+=(deny 'cargo deny --locked check')
+          # Unused dependencies, from the manifests and sources. A false positive goes in
+          # [package.metadata.cargo-shear] ignored = [...], with a reason.
+          checks+=(shear 'cargo shear')
+          # TLC on the TLA+ safety configs when a spec changed (docs/verification.md). The runner
+          # image has Java; the pinned tla2tools.jar is downloaded and checksummed. The liveness and
+          # other slow configs run nightly (properties.yml).
+          if [[ "$TLA" == true ]]; then checks+=(tla 'scripts/verify.sh --require tla'); fi
+          scripts/ci/together.sh "${checks[@]}"
 
   # Clippy runs in check mode (metadata only, no codegen or linking) with its own cache.
   lint:
@@ -148,11 +147,13 @@ jobs:
           restore-keys: workspace-lint-${{ runner.os }}-${{ runner.arch }}-
       - if: steps.changes.outputs.rust == 'true' && runner.environment == 'github-hosted'
         run: scripts/ci/workspace-cache.sh unpack "$HOME/.cache/rb-workspace"
+      # recover.sh: a broken-cache failure gets its narrow fix and one retry, not a cold rebuild
+      # (docs/ci.md, "A broken target dir"); any other failure fails as it is.
       - if: steps.changes.outputs.rust == 'true'
-        run: cargo clippy --locked --all-targets --profile ci -- -D warnings
+        run: scripts/ci/recover.sh cargo clippy --locked --all-targets --profile ci -- -D warnings
       # Optional features (OpenTelemetry, database backends) compile and lint too.
       - if: steps.changes.outputs.rust == 'true'
-        run: cargo clippy --locked --all-targets --all-features --profile ci -- -D warnings
+        run: scripts/ci/recover.sh cargo clippy --locked --all-targets --all-features --profile ci -- -D warnings
       # macOS- and Windows-only code (`cfg(unix)`/`cfg(not(unix))` arms, `target_os` gates) is
       # type-checked and linted here, on Linux: clippy stops before codegen, so no SDK or linker.
       - if: steps.changes.outputs.rust == 'true'
@@ -161,7 +162,7 @@ jobs:
         run: scripts/cross-clippy.sh x86_64-pc-windows-msvc --locked --all-features --profile ci
       # Doctests are off, so this is what compiles the docs: broken intra-doc links fail here.
       - if: steps.changes.outputs.rust == 'true'
-        run: cargo doc --locked --workspace --no-deps --all-features --profile ci
+        run: scripts/ci/recover.sh cargo doc --locked --workspace --no-deps --all-features --profile ci
         env:
           RUSTDOCFLAGS: -D warnings
       # Saved from main's pushes only, after the build passed (docs/ci.md "Caches").
@@ -221,33 +222,6 @@ jobs:
         env:
           RUSTFLAGS: -D warnings
 
-  # Dependency policy (deny.toml): one version per crate, no aws-lc/OpenSSL, RustSec advisories,
-  # licenses, sources. Reads Cargo.lock only — no compilation.
-  deny:
-    if: contains(format(',{0},', inputs.jobs || github.event.client_payload.jobs || 'all'), ',deny,') || (inputs.jobs || github.event.client_payload.jobs || 'all') == 'all'
-    runs-on: ${{ vars.LINUX_VM_POOL && vars.LINUX_VM_POOL == github.event.pull_request.user.login && vars.LINUX_VM_POOL == github.actor && vars.LINUX_VM_POOL == github.triggering_actor && github.event.pull_request.head.repo.full_name == github.repository && format('vm-{0}-{1}-deny', github.run_id, github.run_attempt) || 'ubuntu-latest' }}
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          ref: ${{ inputs.ref || github.event.client_payload.ref }}
-      - if: runner.environment == 'self-hosted'
-        run: scripts/ci/vm-tools.sh
-      - id: tools
-        if: runner.environment == 'github-hosted'
-        shell: bash
-        # Pinned in ci/tools.txt (one version for CI and `make tools`).
-        run: echo "list=$(scripts/ci/tools.sh install-action cargo-deny cargo-shear)" >> "$GITHUB_OUTPUT"
-      - uses: taiki-e/install-action@ddbdb3c12fbe943b2930a6348dda5ca57d70454f # v2.90.18
-        if: runner.environment == 'github-hosted'
-        with:
-          tool: ${{ steps.tools.outputs.list }}
-      - run: cargo deny --locked check
-      # Unused dependencies, from the manifests and sources, without a build. A false positive
-      # goes in [package.metadata.cargo-shear] ignored = [...], with a reason.
-      - run: cargo shear
-
   # crates.io semver: a PR must not break the public API of a crate that is already published
   # (scripts/release/publish.sh api; README "Releases → crates.io"). A no-op until a crate has a
   # release. An intended break: label the PR `breaking-change` and re-run this job (the label is
@@ -269,6 +243,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
+          # Only reads manifests, so GitHub's preinstalled Rust does: the pinned one takes 8 s to
+          # install. A VM of the pool has only the pinned one (empty means no override).
+          RUSTUP_TOOLCHAIN: ${{ runner.environment == 'github-hosted' && 'stable' || '' }}
         run: |
           set -euo pipefail
           crates=$(bash scripts/release/publish.sh released)
@@ -349,7 +326,7 @@ jobs:
       # (rb_testkit::Scratch removes each on drop, panics included) or a process in its session
       # (one a test orphaned, which nextest's leak-timeout can't see once it lets go of the output).
       - if: steps.changes.outputs.rust == 'true'
-        run: scripts/leak-check.sh cargo nextest run --locked --cargo-profile ci --profile ci
+        run: scripts/leak-check.sh scripts/ci/recover.sh cargo nextest run --locked --cargo-profile ci --profile ci
         env:
           PBT_SEED: "20261212"
           PBT_FAILURE_DIR: none
@@ -379,20 +356,15 @@ jobs:
   # The Postgres and Valkey backends against real servers, on every Postgres major still in
   # community support: the `*_on_test_backend` tests (which `test` runs on the fakes) on a
   # throwaway database each, PgStore's contract suite, TLS to Postgres (self-signed cert from
-  # `rb cert`, trusted through RB_PG_CA) and ValkeyCache. Add a major when it ships, drop one at
-  # its end of life.
+  # `rb cert`, trusted through RB_PG_CA) and ValkeyCache. One job for every major: the tests take
+  # about a second, and the setup and build before them about 30. Add a major to POSTGRES_MAJORS when it
+  # ships, drop one at its end of life.
   integration:
-    name: integration (postgres ${{ matrix.postgres }})
     if: github.event_name != 'pull_request' && (contains(format(',{0},', inputs.jobs || github.event.client_payload.jobs || 'all'), ',integration,') || (inputs.jobs || github.event.client_payload.jobs || 'all') == 'all')
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        postgres: ["15", "16", "17", "18"]
     env:
-      RB_TEST_DATABASE_URL: postgres://rb:rb@localhost:5432/rb?sslmode=disable
-      RB_TEST_DATABASE_TLS_URL: postgres://rb:rb@localhost:5432/rb?sslmode=require
+      POSTGRES_MAJORS: "15 16 17 18"
       RB_PG_CA: ${{ github.workspace }}/pgtls/cert.pem
       RB_TEST_VALKEY_URL: redis://localhost:6379/0
     steps:
@@ -409,9 +381,9 @@ jobs:
       # Postgres and Valkey start here, in the background, and are pulled and ready by the time the
       # build is (job services would start before the first step, even when no Rust changed).
       - if: steps.changes.outputs.rust == 'true'
-        run: scripts/ci/services.sh start "$POSTGRES_MAJOR"
-        env:
-          POSTGRES_MAJOR: ${{ matrix.postgres }}
+        run: |
+          # shellcheck disable=SC2086 # one argument per major
+          scripts/ci/services.sh start $POSTGRES_MAJORS
       - if: steps.changes.outputs.rust == 'true'
         uses: ./.github/actions/toolchain
       - if: steps.changes.outputs.rust == 'true'
@@ -428,31 +400,33 @@ jobs:
         uses: taiki-e/install-action@ddbdb3c12fbe943b2930a6348dda5ca57d70454f # v2.90.18
         with:
           tool: ${{ steps.tools.outputs.list }}
+      # Builds the `rb` binary too, for the certificate below.
       - if: steps.changes.outputs.rust == 'true'
-        run: cargo build --locked --profile ci -p rb --features postgres,valkey
+        run: cargo nextest run --no-run --locked --cargo-profile ci --profile ci -p rb --features postgres,valkey --test e2e
       - if: steps.changes.outputs.rust == 'true'
         run: scripts/ci/services.sh wait
       # Postgres starts without TLS: install a cert for `localhost` and turn ssl on (reload only).
       - name: Enable TLS on Postgres
         if: steps.changes.outputs.rust == 'true'
-        env:
-          PG: ci-postgres
         run: |
           target/ci/rb cert --hosts localhost --out pgtls
-          docker cp pgtls/. "$PG":/var/lib/postgresql/tls
-          docker exec -u root "$PG" sh -c 'chown -R postgres:postgres /var/lib/postgresql/tls && chmod 600 /var/lib/postgresql/tls/key.pem'
-          docker exec -u postgres "$PG" psql -U rb -d rb \
-            -c "ALTER SYSTEM SET ssl_cert_file = '/var/lib/postgresql/tls/cert.pem'" \
-            -c "ALTER SYSTEM SET ssl_key_file = '/var/lib/postgresql/tls/key.pem'" \
-            -c "ALTER SYSTEM SET ssl = on" \
-            -c "SELECT pg_reload_conf()"
-          for _ in $(seq 20); do
-            [ "$(docker exec -u postgres "$PG" psql -U rb -d rb -Atc 'SHOW ssl')" = on ] && exit 0
-            sleep 0.5
+          scripts/ci/services.sh tls pgtls
+      # Every major runs, also after one failed.
+      - name: Tests on each Postgres major
+        if: steps.changes.outputs.rust == 'true'
+        run: |
+          failed=()
+          for major in $POSTGRES_MAJORS; do
+            echo "== Postgres $major"
+            db="postgres://rb:rb@localhost:54$major/rb"
+            RB_TEST_DATABASE_URL="$db?sslmode=disable" RB_TEST_DATABASE_TLS_URL="$db?sslmode=require" \
+              cargo nextest run --locked --cargo-profile ci --profile ci -p rb --features postgres,valkey \
+              --test e2e -E 'test(/postgres|valkey|on_test_backend/)' || failed+=("$major")
           done
-          echo "Postgres did not turn ssl on" >&2; docker logs "$PG" | tail -20; exit 1
-      - if: steps.changes.outputs.rust == 'true'
-        run: cargo nextest run --locked --cargo-profile ci --profile ci -p rb --features postgres,valkey --test e2e -E 'test(/postgres|valkey|on_test_backend/)'
+          if ((${#failed[@]} > 0)); then
+            echo "::error title=integration::failed on Postgres ${failed[*]}"
+            exit 1
+          fi
 
   # Line coverage under nextest. llvm-cov instruments every crate, so it can't share `test`'s
   # build: its own cache key. Fails below COVERAGE_FLOOR (Makefile), a floor that only rises.
@@ -562,7 +536,7 @@ jobs:
   # passed or were skipped. On main it also lists the merges this run covers.
   ci:
     if: always()
-    needs: [fmt, scripts, lint, features, deny, semver, test, integration, coverage, build]
+    needs: [static, lint, features, semver, test, integration, coverage, build]
     runs-on: ${{ vars.LINUX_VM_POOL && vars.LINUX_VM_POOL == github.event.pull_request.user.login && vars.LINUX_VM_POOL == github.actor && vars.LINUX_VM_POOL == github.triggering_actor && github.event.pull_request.head.repo.full_name == github.repository && format('vm-{0}-{1}-ci', github.run_id, github.run_attempt) || 'ubuntu-latest' }}
     timeout-minutes: 5
     permissions:

@@ -2,12 +2,14 @@ name: CI
 
 # Pushes to main share one group that never cancels: while a run goes, the newest push waits and
 # replaces any older waiting one, so one run covers every merge since the last. A PR cancels its
-# own superseded runs. To find which commit broke one test, run it alone at a commit:
+# own superseded runs. A release workflow can call this one too, in a group of its own. To find
+# which commit broke one test, run it alone at a commit:
 #   gh workflow run ci.yml -f job=rust -f ref=<sha> -f test='test(=name)'
 on:
   push:
     branches: [main]
   pull_request:
+  workflow_call:
   workflow_dispatch:
     inputs:
       job:
@@ -23,7 +25,7 @@ on:
         type: string
 
 concurrency:
-  group: ci-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
@@ -64,6 +66,9 @@ jobs:
     if: inputs.job != 'rust'
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    env:
+      # Nothing here compiles, so the runner's own Rust does: the pinned one takes 8 s to install.
+      RUSTUP_TOOLCHAIN: stable
     steps:
       - uses: {{action:actions/checkout}}
         with:
@@ -72,7 +77,12 @@ jobs:
       - uses: {{action:taiki-e/install-action}}
         with:
           tool: {{tool:cargo-deny}},{{tool:cargo-shear}},{{tool:shellcheck}},{{tool:typos}},{{tool:zizmor}}
-      - run: pip install --user --no-deps actionlint-py=={{version:actionlint-py}}
+      - name: Install actionlint
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/actionlint.tar.gz" \
+            https://github.com/rhysd/actionlint/releases/download/v{{version:actionlint}}/actionlint_{{version:actionlint}}_linux_amd64.tar.gz
+          echo "{{actionlint-sha256}}  $RUNNER_TEMP/actionlint.tar.gz" | sha256sum --check --quiet
+          tar -xzf "$RUNNER_TEMP/actionlint.tar.gz" -C "$HOME/.cargo/bin" actionlint
       - run: cargo deny --locked check
       - run: cargo shear
       - run: actionlint
@@ -97,7 +107,8 @@ jobs:
       - run: scripts/ci-result.sh
         env:
           NEEDS: ${{ toJSON(needs) }}
-          EVENT: ${{ github.event_name }}
+          # A release's own run has no range of merges to report.
+          EVENT: ${{ github.workflow == 'CI' && github.event_name || 'release' }}
           WORKFLOW: ci.yml
           REPO: ${{ github.repository }}
           SHA: ${{ inputs.ref || github.sha }}

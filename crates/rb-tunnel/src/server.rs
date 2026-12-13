@@ -215,9 +215,25 @@ where
         }
     }
     match conn_result {
-        Some(Err(e)) if !e.is_canceled() => Err(format!("h2: {e}")),
+        Some(Err(e)) if !e.is_canceled() && !hung_up(&e) => Err(format!("h2: {e}")),
         _ => Ok(()),
     }
+}
+
+/// The peer closed the socket, maybe while the last frames (GOAWAY, an acknowledgement) were on
+/// their way to it. That is how a client that is done leaves, so it isn't a failed connection. A
+/// stream it cut off counts its own failure when its relay sees an error; like a raw connection's,
+/// it doesn't when the relay sees only an unexpected end of file.
+fn hung_up(e: &hyper::Error) -> bool {
+    use std::io::ErrorKind::{BrokenPipe, ConnectionAborted, ConnectionReset, UnexpectedEof};
+    let mut cause: Option<&(dyn std::error::Error + 'static)> = Some(e);
+    while let Some(c) = cause {
+        if let Some(io) = c.downcast_ref::<std::io::Error>() {
+            return matches!(io.kind(), BrokenPipe | ConnectionAborted | ConnectionReset | UnexpectedEof);
+        }
+        cause = c.source();
+    }
+    false
 }
 
 fn status(code: StatusCode) -> Response<Empty<Bytes>> {

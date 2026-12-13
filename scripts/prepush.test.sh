@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Tests for scripts/prepush.sh: which steps a change plans, the timing lines, and the runner's
 # stop-at-first-failure and rerun output. No cargo, no network: steps are stubbed.
-# Run: bash scripts/prepush.test.sh (scripts/lint.sh runs it, so CI's `scripts` job does).
+# Run: bash scripts/prepush.test.sh (scripts/lint.sh runs it, so CI's `static` job does).
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=scripts/prepush.sh
@@ -34,7 +34,8 @@ expect_plan "" normal docs/guide.md changelog.d/x.fixed.md
 expect_plan "test" normal README.md
 expect_plan "test" normal docs/benchmarks.md
 expect_plan "test" normal .github/workflows/release.yml
-expect_plan "" normal .github/workflows/web.yml # strip:web
+expect_plan "test" normal CONTRIBUTING.md
+expect_plan "test" normal .github/workflows/web.yml # strip:web
 
 # A Rust change outside the DTO crates: fmt, both clippy passes, tests; no deny, types, web.
 expect_plan "fmt unsafe shear clippy clippy-all-features doc test" normal crates/rb-tls/src/lib.rs

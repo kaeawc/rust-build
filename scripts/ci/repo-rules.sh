@@ -4,12 +4,13 @@
 #
 #   scripts/ci/repo-rules.sh [base]     base: the commit a ratchet compares with (default: HEAD^1)
 #
+# REPO_RULES_DIR keeps the binary somewhere else, so copies of this repository can share it.
+#
 # The default suits CI (fetch-depth: 2): a pull request's merge commit against main, or a push
 # against the commit before it. Locally, pass `origin/main`.
 #
-# A download that fails after its retries is a warning and exit 0: GitHub being slow must not block
-# every merge while the checks these rules will replace still run. Once those are deleted, make it
-# an error. A wrong SHA-256, a broken rule and a rule that can't be checked always fail.
+# Nothing else checks most of these rules, so a download that fails after its retries fails the job,
+# like a wrong SHA-256, a broken rule and a rule that can't be checked. Rerun it.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
@@ -20,23 +21,26 @@ case "$(uname -s) $(uname -m)" in
   *) echo "repo-rules: no prebuilt binary for $(uname -sm)" >&2; exit 2 ;;
 esac
 
+sum() { if command -v sha256sum >/dev/null; then sha256sum "$@"; else shasum -a 256 "$@"; fi; }
+
 version=$(scripts/ci/tools.sh version repo-rules)
 archive="repo-rules-$target-v$version.tar.gz"
 want=$(awk -v n="$archive" '$2 == n { print $1 }' ci/tools.sha256)
 [[ -n "$want" ]] || { echo "repo-rules: no SHA-256 for $archive in ci/tools.sha256" >&2; exit 1; }
 
 # The SHA-256 is in the name, so a bump or a corrected hash never reuses an older binary.
-bin="target/tools/repo-rules-$want"
+tools=${REPO_RULES_DIR:-target/tools}
+bin="$tools/repo-rules-$want"
 if [[ ! -x "$bin" ]]; then
-  mkdir -p target/tools
-  tmp=$(mktemp -d target/tools/repo-rules.XXXXXX)
+  mkdir -p "$tools"
+  tmp=$(mktemp -d "$tools/repo-rules.XXXXXX")
   trap 'rm -rf "$tmp"' EXIT
   if ! curl --proto '=https' --tlsv1.2 -fsSL --retry 3 --retry-max-time 60 --connect-timeout 5 --max-time 20 -o "$tmp/$archive" \
     "https://github.com/kaeawc/repo-rules/releases/download/v$version/$archive"; then
-    echo "::warning title=repo-rules didn't run::could not download $archive; its rules were not checked"
-    exit 0
+    echo "::error title=repo-rules didn't run::could not download $archive, so no rule was checked: rerun this job"
+    exit 1
   fi
-  got=$(sha256sum "$tmp/$archive" | cut -d' ' -f1)
+  got=$(sum "$tmp/$archive" | cut -d' ' -f1)
   [[ "$got" == "$want" ]] || { echo "$archive: SHA-256 $got, expected $want" >&2; exit 1; }
   tar -xzf "$tmp/$archive" -C "$tmp" repo-rules
   mv "$tmp/repo-rules" "$bin"

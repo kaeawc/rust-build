@@ -77,8 +77,7 @@ jobs:
         with:
           tool: ${{ steps.tools.outputs.list }}
       # The stripped workflows must still lint (strip-check.sh runs scripts/lint.sh in each copy).
-      - name: actionlint (PyPI wheel, pinned in ci/tools.txt)
-        run: pip install --user --no-deps "actionlint-py==$(scripts/ci/tools.sh version actionlint-py)"
+      - run: scripts/ci/actionlint.sh
       - if: steps.mode.outputs.full == 'true'
         run: scripts/template/strip-check.sh
         env:

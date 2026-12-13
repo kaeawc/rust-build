@@ -21,6 +21,12 @@ cd "$dir/my-tool"
 ! git grep -niE 'rust-build|kaeawc|\brb[-_]' || fail "a trace of the template is left"
 ! git grep -nE 'uses: ' -- .github | grep -vE '@[0-9a-f]{40} # v' || fail "an action isn't pinned"
 
+# The release files fit what was scaffolded, and have their pins.
+"$root/.claude/skills/new-tool/releases.py" add "$dir/my-tool" >/dev/null
+! grep -nE '(^|[^$])\{\{' RELEASING.md .github/workflows/release.yml || fail "a placeholder is left in the release files"
+grep -q '^  workflow_call:$' .github/workflows/ci.yml || fail "release.yml can't call ci.yml"
+if command -v actionlint >/dev/null; then actionlint; fi
+
 if [[ "${1:-}" == --build ]]; then
   cargo fmt --check
   cargo clippy --quiet --all-targets -- -D warnings

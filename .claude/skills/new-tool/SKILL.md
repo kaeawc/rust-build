@@ -35,7 +35,7 @@ It refuses a destination that exists. It makes one commit and no remote.
 - Run it on rust-build before believing it.
 
 Then cut again. Delete every file, flag, dependency and config entry that nothing uses. Don't add a server,
-a workspace, a release pipeline, a changelog or issue templates until something needs them.
+a workspace, a changelog or issue templates until something needs them. Releases come in step 6.
 
 ## 4. Write its documents
 
@@ -60,10 +60,26 @@ gh run list -R OWNER/NAME
 
 Wait for `ci` to go green and report what it did. Leave branch rules and secrets to the owner.
 
+## 6. Release it
+
+Once someone should install it, and the owner agrees:
+
+```bash
+.claude/skills/new-tool/releases.py add ~/path/NAME
+```
+
+This writes the two files every tool releases with: `RELEASING.md`, the instructions, and
+`.github/workflows/release.yml`. In the same pull request, remove `publish = false` from `Cargo.toml` and link
+`RELEASING.md` from the tool's `AGENTS.md`. Merging it releases the version in `Cargo.toml`, so the owner follows
+"Setting up a new tool" in `RELEASING.md` from before the merge on. Then add the repository to `TOOLS` in
+`releases.py`.
+
 ## Keeping it true
 
 - `files/` holds what a new tool starts with. `{{...}}` is filled in by `scaffold.py`; versions and action pins
   come from the template's own `ci.yml` and `ci/tools.txt`, so never write one there.
 - A fix every tool needs goes in `files/` too, not only in the tool where you found it.
+- Every tool releases the same way. Change `release/` here, copy it to each tool with `releases.py add`, and run
+  `releases.py check`: it names every tool whose files differ.
 - `scripts/template/new-tool-check.sh --build` scaffolds a throwaway tool from the current commit. The
   `Template` workflow runs it on main, and on a PR that changes this skill or `scripts/template/`.

@@ -16,10 +16,15 @@ check() {
   fi
 }
 check rust=false docs/ci.md
-check rust=false CONTRIBUTING.md CHANGELOG.md LICENSE-MIT
-check rust=false web/src/main.tsx .github/workflows/web.yml # strip:web
+check rust=false CHANGELOG.md LICENSE-MIT
+check rust=true CONTRIBUTING.md
+check rust=false web/src/main.tsx # strip:web
+check rust=true .github/workflows/web.yml # strip:web
+check rust=true .github/workflows/audit.yml
 check rust=false .github/ISSUE_TEMPLATE/bug.yml .github/pull_request_template.md
-check rust=false fuzz/fuzz_targets/token_verify.rs fuzz/Cargo.toml .github/workflows/fuzz.yml # strip:fuzz
+check rust=false fuzz/fuzz_targets/token_verify.rs .github/workflows/fuzz.yml # strip:fuzz
+check rust=true fuzz/Cargo.toml # strip:fuzz
+check rust=true .claude/skills/new-tool/files/Cargo.toml
 check rust=false .github/workflows/hosts.yml .github/workflows/strip.yml changelog.d/x.fixed.md
 check rust=false _typos.toml .shellcheckrc
 check rust=false .bazelrc bazel/crate.bzl buildbuddy.yaml docs/bazel.md # strip:bazel
