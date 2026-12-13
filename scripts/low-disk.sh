@@ -12,8 +12,9 @@
 # The mode is on when RB_LOW_DISK=1, off when RB_LOW_DISK=0, and otherwise on when the disk
 # holding target/ has less than RB_LOW_DISK_FREE_GB (default 20) free or the host has less than
 # RB_LOW_DISK_RAM_GB (default 8) of RAM. preflight needs RB_MIN_FREE_GB (default 3 in the mode,
-# else 6) when no GB is given. Tests set RB_LOW_DISK_FREE_KB, _MEM_KB and _NPROC in place of the
-# host's numbers.
+# else 6) when no GB is given. RAM is the lower of the host's and the cgroup's memory limit (a
+# container). Tests set RB_LOW_DISK_FREE_KB, _MEM_KB and _NPROC in place of the host's numbers,
+# and RB_LOW_DISK_CGROUP_ROOT and _CGROUP_SELF for a fake cgroup tree.
 set -euo pipefail
 shopt -s inherit_errexit
 cd "$(dirname "$0")/.."
@@ -40,11 +41,37 @@ free_kb() {
     df -Pk "$dir" | awk 'NR == 2 { print $4 }'
 }
 
-# KiB of RAM on the host: /proc/meminfo on Linux, sysctl on macOS.
+# KiB of memory this process's cgroup may use (v2 memory.max, v1 memory.limit_in_bytes), or
+# nothing when no limit is set or readable. A container sees the host's RAM in /proc/meminfo.
+cgroup_kb() {
+    local root=${RB_LOW_DISK_CGROUP_ROOT:-/sys/fs/cgroup} self=${RB_LOW_DISK_CGROUP_SELF:-/proc/self/cgroup}
+    local ctl path f v min=""
+    [[ -r $self ]] || return 0
+    while IFS=: read -r _ ctl path; do
+        case $ctl in
+        "") f=$root$path/memory.max ;;
+        memory | *,memory | memory,* | *,memory,*) f=$root/memory$path/memory.limit_in_bytes ;;
+        *) continue ;;
+        esac
+        [[ -r $f ]] || continue
+        v=$(<"$f")
+        # "max" (v2) or a huge v1 sentinel mean no limit; 19 digits fit in bash's 64-bit math.
+        [[ $v =~ ^[0-9]{1,18}$ ]] || continue
+        v=$((v / 1024))
+        if [[ -z $min ]] || ((v < min)); then min=$v; fi
+    done <"$self"
+    echo "$min"
+}
+
+# KiB of RAM: /proc/meminfo on Linux (or the cgroup's limit when lower), sysctl on macOS.
 mem_kb() {
     if [[ -n ${RB_LOW_DISK_MEM_KB:-} ]]; then number RB_LOW_DISK_MEM_KB "$RB_LOW_DISK_MEM_KB"; return; fi
+    local mem limit
     if [[ -r /proc/meminfo ]]; then
-        awk '/^MemTotal:/ { print $2 }' /proc/meminfo
+        mem=$(awk '/^MemTotal:/ { print $2 }' /proc/meminfo)
+        limit=$(cgroup_kb)
+        if [[ -n $limit ]] && ((limit < mem)); then mem=$limit; fi
+        echo "$mem"
     else
         echo $(($(sysctl -n hw.memsize) / 1024))
     fi
@@ -159,11 +186,13 @@ prune)
         [[ -d $d ]] && gone+=("$d")
     done
     # Output for a target triple other than the host: what `scripts/cross-clippy.sh` leaves.
-    # A triple directory holds a profile directory; profiles themselves hold `.fingerprint`.
+    # Only names rustc knows as triples: other tools' directories look alike
+    # (`cargo llvm-cov` writes `target/llvm-cov-target`).
+    triples=$(rustc --print target-list)
     for d in "$target"/*-*-*/; do
         d=${d%/}
         t=$(basename "$d")
-        [[ $t != "$host" && ! -d $d/.fingerprint ]] && gone+=("$d")
+        [[ $t != "$host" ]] && grep -qxF -- "$t" <<<"$triples" && gone+=("$d")
     done
     if [[ ${#gone[@]} -eq 0 ]]; then
         echo "low-disk: nothing to prune"

@@ -1,5 +1,5 @@
 # Fast paths for the inner loop. Everything is plain cargo underneath.
-.PHONY: check test stress coverage props lint lint-scripts fmt deny unsafe ci watch worktree run serve serve-tls dist docker docker-dev tools release
+.PHONY: check test stress coverage props lint lint-scripts fmt deny unsafe ci hooks watch worktree run serve serve-tls dist docker docker-dev tools release
 
 check:            ## type-check everything (no codegen, no link): the inner loop
 	cargo check --all-targets
@@ -35,7 +35,11 @@ deny:             ## dependency policy: duplicates, banned crates, advisories, l
 unsafe:           ## unsafe only in the boundary crates AGENTS.md lists
 	scripts/check-unsafe.sh
 
-ci: fmt lint-scripts lint deny unsafe test ## what CI runs, locally
+ci:               ## CI's commands, fastest first (coverage, integration, cross-target clippy stay in CI); `scripts/prepush.sh` alone runs only what your change affects
+	scripts/prepush.sh --all
+
+hooks:            ## pre-push runs scripts/prepush.sh (skip once: git push --no-verify)
+	scripts/install-hooks.sh
 
 watch:            ## re-check on save (bacon); `bacon test`, `bacon clippy` for other jobs
 	bacon
@@ -68,9 +72,15 @@ web-e2e: web      ## Playwright + axe against `rb serve --features web`
 	cargo build --profile ci -p rb --features web
 	cd web && RB_BIN=../target/ci/rb bun run e2e
 
+TYPES_GEN = TS_RS_LARGE_INT=number cargo test -q -p rb-server -p rb-core -p rb-tokens --features ts export_bindings
 types:            ## regenerate web/src/api/gen from the Rust DTOs (ts-rs); CI fails on drift
 	rm -rf web/src/api/gen
-	TS_RS_EXPORT_DIR=$(CURDIR)/web/src/api/gen TS_RS_LARGE_INT=number cargo test -q -p rb-server -p rb-core -p rb-tokens --features ts export_bindings
+	TS_RS_EXPORT_DIR=$(CURDIR)/web/src/api/gen $(TYPES_GEN)
+
+types-check:      ## fail if web/src/api/gen is stale (generates into target/types-check, leaves the tree alone)
+	rm -rf target/types-check
+	TS_RS_EXPORT_DIR=$(CURDIR)/target/types-check $(TYPES_GEN)
+	diff -r target/types-check web/src/api/gen
 
 # strip:web end
 release:          ## open the release PR for VERSION; merging it publishes (manual tag: scripts/release/bump.sh)
