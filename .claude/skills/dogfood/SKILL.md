@@ -82,11 +82,13 @@ commits that its latest release doesn't:
      it, and it waits for the owner. Never merge or change it.
    - The version in main's `Cargo.toml` isn't the latest release's. A release was started and didn't
      finish, and the next push could publish it. Tell the owner first of all.
-   - A `dogfood-release-*` pull request was closed without merging and has no `<!-- dogfood-closed -->`
-     comment. The owner closed it: propose nothing until main has a commit that it didn't have.
+   - Since the latest release, a `dogfood-release-*` pull request was closed without merging and has no
+     `<!-- dogfood-closed -->` comment by the owner's account. The owner closed it: propose nothing for
+     this tool until the owner asks or makes a release.
 
-   Finish an open one of the loop's own only if step 5 still holds. Whenever the loop closes one, it first
-   comments `<!-- dogfood-closed -->` and the reason.
+   Before any of these, finish an open revert from step 7: merge it as in section 5. Finish an open release
+   of the loop's own only if step 5 still holds. Whenever the loop closes one, it first comments
+   `<!-- dogfood-closed -->` and the reason.
 2. Read every commit from the latest release to main. It is a speed release only if one of them explains a
    gain and each keeps the commands, flags, output, exit codes, files written and what is checked as they
    were, and changes no dependency, permission or release workflow. Otherwise leave it to the tool's
@@ -104,13 +106,16 @@ commits that its latest release doesn't:
    to the measured commit, the conditions in steps 2 and 3, and the version change, not the version change
    alone. And right before merging, step 1 must still hold and main must still be the measured commit. If
    it moved, close the pull request and start over in a later pass.
-6. Right after merging, check that the merge commit's parent is the measured commit. If it isn't, cancel
-   the release run at once and do what the next step says about a failed one.
+6. Right after merging, check that the merge commit's parent is the measured commit. If it isn't, the merge
+   holds a commit nobody reviewed for a release: cancel the release run at once, never rerun it, revert as
+   in step 7 and tell the owner.
 7. The tool's release workflow does the rest: CI, binaries, and crates.io through trusted publishing. Wait
-   for it to end. If it fails, rerun the failed jobs of that same run once. If it fails again before the
-   tag exists, revert the version change the same day: until then, any later push can publish that version
-   with commits nobody reviewed for it. That revert is the loop's own pull request too. Tell the owner.
-   Never run `cargo publish`, and never touch a token.
+   for it to end. Never run `cargo publish`, and never touch a token. If it fails, rerun the failed jobs of
+   that same run once. If it fails again:
+   - Without a tag, revert the version change at once, on a branch `dogfood-revert-<version>` with
+     `<!-- dogfood-pr -->`. Until that merges, any later push can publish the version with commits nobody
+     reviewed for it. Tell the owner.
+   - With a tag, the GitHub release is out and only crates.io is missing. Don't revert. Tell the owner.
 8. When crates.io has the version, raise the version rust-build pins, with the numbers.
 
 ## 4. Land one large improvement
