@@ -312,7 +312,7 @@ mod tests {
 201   fork() = 300
 300   execve("/usr/bin/git", ["git", "ls-files"], 0x7ffd /* 40 vars */) = 0
 300   openat(AT_FDCWD</w/repo>, ".git/index", O_RDONLY) = 3</w/repo/.git/index>
-300   access("/w/repo/web/dist", F_OK) = -1 ENOENT (No such file or directory)
+300   access("/w/repo/gen/out", F_OK) = -1 ENOENT (No such file or directory)
 300   readlink("/w/repo/x\"y", 0x7f, 4096) = -1 EINVAL (Invalid argument)
 200   openat(AT_FDCWD</w/repo/apps/rb>, "/etc/hosts", O_RDONLY) = 3</etc/hosts>
 200   +++ exited with 0 +++
@@ -331,8 +331,8 @@ mod tests {
             ("README.md", Access::Open),
             ("docs", Access::Probe),
             ("docs/ci.md", Access::Probe),
+            ("gen/out", Access::Probe),
             ("scripts/ci/changes.sh", Access::Open),
-            ("web/dist", Access::Probe),
             ("x\"y", Access::Probe),
         ]
         .map(|(p, a)| (p.to_owned(), a));
@@ -377,15 +377,15 @@ mod tests {
         let tracked = sorted(&["README.md", "apps/rb/src/main.rs", "docs/a.md", "docs/benchmarks.md", "scripts/x.sh"]);
         let declared = [Read { source: "e.rs".to_owned(), line: 1, input: Input::Path("docs/benchmarks.md".to_owned()) }];
         let trace = [
-            traced("README.md", Access::Open),           // tracked, Rust, undeclared
-            traced("docs", Access::Probe),               // a directory stat'ed on the way: nothing
-            traced("docs/a.md", Access::Open),           // a change to it skips the reader
-            traced("docs/benchmarks.md", Access::Open),  // declared
-            traced("docs/new.md", Access::Probe),        // not there yet, and skippable
-            traced("scripts", Access::Open),             // walked whole: its files count
-            traced("web/dist/index.html", Access::Open), // accepted
+            traced("README.md", Access::Open),          // tracked, Rust, undeclared
+            traced("docs", Access::Probe),              // a directory stat'ed on the way: nothing
+            traced("docs/a.md", Access::Open),          // a change to it skips the reader
+            traced("docs/benchmarks.md", Access::Open), // declared
+            traced("docs/new.md", Access::Probe),       // not there yet, and skippable
+            traced("scripts", Access::Open),            // walked whole: its files count
+            traced("gen/out/index.html", Access::Open), // accepted
         ];
-        let got: Vec<String> = audit(&trace, &declared, &tracked, &["web/dist".to_owned()]).iter().map(render).collect();
+        let got: Vec<String> = audit(&trace, &declared, &tracked, &["gen/out".to_owned()]).iter().map(render).collect();
         assert_eq!(
             got,
             [

@@ -44,7 +44,7 @@ pub fn inputs(root: &Path, tracked: &[String]) -> Vec<(String, String)> {
 
 /// Every read in the checkout at `root` (scanned and declared) and the audit's findings. Only
 /// sources a change to which runs the Rust jobs are scanned: the audit is about the code those
-/// jobs run, and a fuzz target or a skill's template is not (nor would its change rerun this).
+/// jobs run, and code built elsewhere (a skill's template, say) is not, nor would its change rerun this.
 #[expect(clippy::case_sensitive_file_extension_comparisons, reason = "a Rust source is `*.rs`, as cargo names them")]
 pub fn audit_checkout(root: &Path) -> Result<(Vec<reads::Read>, Vec<reads::Finding>), String> {
     let tracked = git::tracked(root)?;
