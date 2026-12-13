@@ -8,7 +8,7 @@ trap 'rm -rf "$tmp"' EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
 mkdir -p "$tmp/bin" "$tmp/repo/scripts/ci" "$tmp/repo/ci"
-cp "$here/repo-rules.sh" "$here/tools.sh" "$tmp/repo/scripts/ci/"
+cp "$here/repo-rules.sh" "$here/pinned-binary.sh" "$here/tools.sh" "$tmp/repo/scripts/ci/"
 # The fake tool prints its arguments and exits with $FAKE_RC; the fake curl copies it to `-o`.
 printf '#!/bin/sh\necho "ran $*"\nexit "${FAKE_RC:-0}"\n' >"$tmp/repo-rules"
 chmod +x "$tmp/repo-rules"
