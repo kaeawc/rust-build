@@ -34,7 +34,8 @@ expect_plan "" normal docs/guide.md changelog.d/x.fixed.md
 expect_plan "test" normal README.md
 expect_plan "test" normal docs/benchmarks.md
 expect_plan "test" normal .github/workflows/release.yml
-expect_plan "" normal .github/workflows/web.yml # strip:web
+expect_plan "test" normal CONTRIBUTING.md
+expect_plan "test" normal .github/workflows/web.yml # strip:web
 
 # A Rust change outside the DTO crates: fmt, both clippy passes, tests; no deny, types, web.
 expect_plan "fmt unsafe shear clippy clippy-all-features doc test" normal crates/rb-tls/src/lib.rs
