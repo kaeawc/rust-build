@@ -46,7 +46,7 @@ OWN = (
 )
 # Text that names the template's owner on purpose and stays: links to outside evidence, the
 # repo-rules tool and the waaagh App broker action (docs/template.md says when to delete its workflow).
-KEEP = re.compile(r"kaeawc/(golang-build|simee|auto-mobile|waaagh|repo-rules)\b|~/kaeawc/")
+KEEP = re.compile(r"kaeawc/(golang-build|simee|auto-mobile|waaagh|lock-rules|release-plan|repo-rules)\b|~/kaeawc/")
 
 
 # --license: the SPDX expression, the license files it keeps, and the README's License section.

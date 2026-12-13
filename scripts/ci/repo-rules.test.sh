@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# repo-rules.sh against a fake `curl`: a failed download warns and passes, a wrong SHA-256 fails,
+# repo-rules.sh against a fake `curl`: a failed download and a wrong SHA-256 fail,
 # the binary is downloaded once, its exit code is passed on, and the base is the commit before HEAD.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -8,7 +8,7 @@ trap 'rm -rf "$tmp"' EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
 mkdir -p "$tmp/bin" "$tmp/repo/scripts/ci" "$tmp/repo/ci"
-cp "$here/repo-rules.sh" "$here/tools.sh" "$tmp/repo/scripts/ci/"
+cp "$here/repo-rules.sh" "$here/pinned-binary.sh" "$here/tools.sh" "$tmp/repo/scripts/ci/"
 # The fake tool prints its arguments and exits with $FAKE_RC; the fake curl copies it to `-o`.
 printf '#!/bin/sh\necho "ran $*"\nexit "${FAKE_RC:-0}"\n' >"$tmp/repo-rules"
 chmod +x "$tmp/repo-rules"
@@ -22,6 +22,7 @@ cp "$FAKE/archive.tar.gz" "$2"
 EOF
 chmod +x "$tmp/bin/curl"
 export FAKE=$tmp PATH="$tmp/bin:$PATH"
+unset REPO_RULES_DIR # a caller's shared folder must not get the fakes
 
 cd "$tmp/repo"
 sums() {
@@ -31,15 +32,16 @@ sums() {
   done >ci/tools.sha256
 }
 echo "repo-rules 1.2.3" >ci/tools.txt
-sums "$(sha256sum "$tmp/archive.tar.gz" | cut -d' ' -f1)"
+hash=$(if command -v sha256sum >/dev/null; then sha256sum "$tmp/archive.tar.gz"; else shasum -a 256 "$tmp/archive.tar.gz"; fi)
+sums "${hash%% *}"
 git init -q
 commit() { git -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false commit -q --allow-empty -m "$1"; }
 commit first
 check() { scripts/ci/repo-rules.sh "$@" 2>&1; }
 
 touch "$tmp/offline"
-out=$(check) || fail "a failed download failed the job: $out"
-grep -q '^::warning title=repo-rules' <<<"$out" || fail "a failed download gave no warning: $out"
+if out=$(check); then fail "a failed download passed: $out"; fi
+grep -q '^::error title=repo-rules' <<<"$out" || fail "a failed download gave no error: $out"
 rm "$tmp/offline" "$tmp/downloads"
 
 [[ "$(check)" == "ran check --base HEAD" ]] || fail "the first commit isn't compared with itself"
@@ -47,6 +49,13 @@ commit second
 [[ "$(check)" == "ran check --base HEAD^1" ]] || fail "the default base isn't HEAD^1"
 [[ "$(check origin/main)" == "ran check --base origin/main" ]] || fail "the base argument is ignored"
 [[ "$(wc -l <"$tmp/downloads")" -eq 1 ]] || fail "downloaded more than once"
+# Copies of the repository share one binary through REPO_RULES_DIR, and keep none of their own.
+rm -r target
+for _ in 1 2; do
+  [[ "$(REPO_RULES_DIR=$tmp/shared check)" == "ran check --base HEAD^1" ]] || fail "REPO_RULES_DIR: the check didn't run"
+done
+[[ "$(wc -l <"$tmp/downloads")" -eq 2 ]] || fail "REPO_RULES_DIR: downloaded more than once"
+[[ -n "$(ls "$tmp/shared")" && ! -e target ]] || fail "REPO_RULES_DIR: the binary isn't kept there"
 for want in 1 2; do
   rc=0; FAKE_RC=$want check >/dev/null || rc=$?
   [[ $rc -eq $want ]] || fail "exit code $want came back as $rc"

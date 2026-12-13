@@ -3,11 +3,11 @@ name: Release
 # Merging a release PR (scripts/release/release.sh X.Y.Z) to main, or pushing a vX.Y.Z[-pre] tag
 # (scripts/release/bump.sh), builds, smoke-tests and publishes: a GitHub release with
 # attestations, a multi-arch GHCR image, and the Homebrew formula (stable versions only). The
-# `verify` job decides the mode (release-plan, through scripts/release/version.sh): release, skip
-# (a main push that didn't move the version to an untagged one, or a PR that doesn't move it, isn't
-# the release PR and doesn't edit the release build) or dry-run. workflow_dispatch, the release PR
-# itself (branch release/*), a PR that raises the version and PRs that edit the release machinery run the same build + package + smoke pipeline as a dry run:
-# nothing is pushed, attested or published, and the artifacts are kept for 14 days. Merge the
+# `verify` job decides the mode (release-plan, through scripts/release/plan.sh): release, skip (a
+# main push that didn't move the version to an untagged one, or a PR that doesn't move it, isn't the
+# release PR and doesn't edit the release build) or dry-run. workflow_dispatch, the release PR itself
+# (branch release/*), a PR that raises the version and PRs that edit the release machinery run the
+# same build + package + smoke pipeline as a dry run: nothing is pushed, attested or published, and the artifacts are kept for 14 days. Merge the
 # release PR once its dry run passes: a broken target then fails before the tag, not after.
 # The tag is made last, when the draft release is published, so it only exists for a published
 # release. Every publishing step is safe to rerun: "Re-run failed jobs" finishes a broken release.
@@ -94,7 +94,7 @@ jobs:
           HEAD_REF: ${{ github.head_ref }}
         run: |
           set -euo pipefail
-          bash scripts/release/version.sh | tee -a "$GITHUB_OUTPUT"
+          bash scripts/release/plan.sh | tee -a "$GITHUB_OUTPUT"
           sed -n 's/^\(mode\|why\|version\|label\|publish\|prerelease\)=/- \1: /p' "$GITHUB_OUTPUT" >> "$GITHUB_STEP_SUMMARY"
       # The SPDX expression for the image labels, from Cargo.toml (the one place it's chosen).
       - name: License

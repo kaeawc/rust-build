@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# version.sh: what this release.yml run does, as key=value lines for $GITHUB_OUTPUT. The pinned
+# plan.sh: what this release.yml run does, as key=value lines for $GITHUB_OUTPUT. The pinned
 # release-plan (scripts/ci/pinned-binary.sh, https://github.com/kaeawc/release-plan) decides `mode`
 # and prints why, version, tag and prerelease. This says which event it was and adds what follows
 # from the mode: label, sha, epoch, publish, retention.
@@ -15,7 +15,7 @@ plan=$(scripts/ci/pinned-binary.sh kaeawc/release-plan)
 manifests=()
 manifests+=(desktop/Cargo.toml) # strip:desktop
 "$plan" check ${manifests[@]+"${manifests[@]}"} >&2 || {
-  echo "::error::can't release: run scripts/release/set-version.sh to make the versions agree" >&2
+  echo "::error::can't release: run scripts/release/set-plan.sh to make the versions agree" >&2
   exit 1
 }
 
@@ -33,7 +33,7 @@ case "${EVENT:-}/${REF_TYPE:-}" in
       --build-path .dockerignore)
     ;;
   workflow_dispatch/*) event=(manual) ;;
-  *) echo "::error::version.sh: no rule for EVENT=${EVENT:-} REF_TYPE=${REF_TYPE:-}" >&2; exit 2 ;;
+  *) echo "::error::plan.sh: no rule for EVENT=${EVENT:-} REF_TYPE=${REF_TYPE:-}" >&2; exit 2 ;;
 esac
 decision=$("$plan" "${event[@]}")
 

@@ -18,7 +18,7 @@ checkout() {
   git -C "$dir" checkout -q --detach "$commit"
 }
 
-jobs=(static lint semver test ci)
+jobs=(static lint cross semver test ci)
 for job in "${jobs[@]}"; do
   if [[ ! -d "$HOME/$job" ]]; then
     mkdir "$HOME/$job"
@@ -41,9 +41,11 @@ at lint
 cargo fetch --locked
 cargo clippy --locked --all-targets --profile ci
 cargo clippy --locked --all-targets --all-features --profile ci
+RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --no-deps --all-features --profile ci
+
+at cross
 scripts/cross-clippy.sh aarch64-apple-darwin --locked --all-features --profile ci
 scripts/cross-clippy.sh x86_64-pc-windows-msvc --locked --all-features --profile ci
-RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --no-deps --all-features --profile ci
 
 at test
 cargo nextest run --locked --cargo-profile ci --profile ci --no-run

@@ -284,8 +284,8 @@ What makes it fast, and why:
   ([S3](docs/benchmarks.md#sizes)). `make worktree NAME=<branch>` and the recommended setup for
   running several on one machine are in [docs/development.md](docs/development.md#working-in-several-worktrees).
 
-CI (`.github/workflows/ci.yml`): `static` (formatting, dependency policy, scripts, written rules: no compile) · `lint` (clippy, check-mode cache,
-plus macOS and Windows targets from Linux via `scripts/cross-clippy.sh`)
+CI (`.github/workflows/ci.yml`): `static` (formatting, dependency policy, scripts, written rules: no compile) · `lint` (clippy, check-mode cache)
+· `cross` (clippy for the macOS and Windows targets from Linux via `scripts/cross-clippy.sh`, loom tests)
 · `test` (nextest, JUnit) · `coverage` (`cargo llvm-cov nextest`, fails below the line-coverage
 floor `COVERAGE_FLOOR` in the `Makefile`, which only ever rises; `lcov.info` artifact) ·
 `integration` (one build, tested on Postgres 15–18 and Valkey 8, TLS to Postgres) · `build` (release `rb` artifact),
@@ -333,8 +333,7 @@ that section as its body. Merging it runs `.github/workflows/release.yml`.
 The design is in `docs/research/release-pipeline.md`.
 
 - **What runs:** in the `verify` job, [release-plan](https://github.com/kaeawc/release-plan) picks a
-  mode (`scripts/release/version.sh`, pinned in `ci/tools.txt`). A push to `main`
-  that raised `workspace.package.version` to a version with no tag is a **release**; any other
+  mode (`scripts/release/plan.sh`, version pinned in `ci/tools.txt`). A push to `main` that raised `workspace.package.version` to a version with no tag is a **release**; any other
   push to `main` is a **skip** (nothing else runs). "Run workflow", the release PR, any other PR
   that raises the version and PRs touching the release machinery are a **dry run**; other PRs that
   touch `Cargo.toml` skip. A version that went down to one with no tag, or a fact it can't read,

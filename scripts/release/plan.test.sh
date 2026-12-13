@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# version.sh with a stand-in for release-plan: each event becomes the right command, the mode
-# decides the fields version.sh adds, and a failure prints no mode. What release-plan decides is
+# plan.sh with a stand-in for release-plan: each event becomes the right command, the mode
+# decides the fields plan.sh adds, and a failure prints no mode. What release-plan decides is
 # tested in its own repository.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -9,7 +9,7 @@ trap 'rm -rf "$tmp"' EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
 mkdir -p "$tmp/repo/scripts/release" "$tmp/repo/scripts/ci"
-cp "$here/version.sh" "$tmp/repo/scripts/release/"
+cp "$here/plan.sh" "$tmp/repo/scripts/release/"
 printf '#!/bin/sh\n[ "$*" = kaeawc/release-plan ] && echo "%s/release-plan"\n' "$tmp" >"$tmp/repo/scripts/ci/pinned-binary.sh"
 # Records its arguments, one call per line. FAKE_CHECK and FAKE_RC are its exit codes.
 cat >"$tmp/release-plan" <<'FAKE'
@@ -26,10 +26,10 @@ git init -q
 git -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false commit -q --allow-empty -m first
 sha=$(git rev-parse HEAD)
 
-# run VAR=value...: version.sh's stdout, with only these set; its calls are in $tmp/calls.
+# run VAR=value...: plan.sh's stdout, with only these set; its calls are in $tmp/calls.
 run() {
   : >"$tmp/calls"
-  env -u EVENT -u REF_TYPE -u REF_NAME -u BEFORE -u HEAD_REF "$@" bash scripts/release/version.sh 2>"$tmp/err"
+  env -u EVENT -u REF_TYPE -u REF_NAME -u BEFORE -u HEAD_REF "$@" bash scripts/release/plan.sh 2>"$tmp/err"
 }
 asks() {
   local want=$1
@@ -66,4 +66,4 @@ refused EVENT=workflow_dispatch FAKE_CHECK=1
 refused EVENT=schedule REF_TYPE=branch
 refused EVENT=push REF_TYPE=branch # no BEFORE
 refused EVENT=push REF_TYPE=tag    # no REF_NAME
-echo "version.test.sh: ok"
+echo "plan.test.sh: ok"
