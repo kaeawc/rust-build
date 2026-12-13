@@ -74,8 +74,8 @@ projects.
 
 ## 3. Release faster tools
 
-First run `.claude/skills/new-tool/releases.py check`. When it names a tool whose release files differ, open a pull
-request there that copies them back, or here when the tool's version is the better one.
+First run `.claude/skills/new-tool/releases.py check`, and name every tool whose release files differ in your last
+message. Don't change them there: merging a change to `release.yml` can release a version.
 
 The owner wants a faster version of a tool released without being asked. For each tool whose main has
 commits that its latest release doesn't:

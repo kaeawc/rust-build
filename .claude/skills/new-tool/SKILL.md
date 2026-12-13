@@ -70,8 +70,9 @@ Once someone should install it, and the owner agrees:
 
 This writes the two files every tool releases with: `RELEASING.md`, the instructions, and
 `.github/workflows/release.yml`. In the same pull request, remove `publish = false` from `Cargo.toml` and link
-`RELEASING.md` from the tool's `AGENTS.md`. Merging it releases the version in `Cargo.toml`. Then follow "Setting up a
-new tool" in `RELEASING.md`, and add the repository to `TOOLS` in `releases.py`.
+`RELEASING.md` from the tool's `AGENTS.md`. Merging it releases the version in `Cargo.toml`, so the owner follows
+"Setting up a new tool" in `RELEASING.md` from before the merge on. Then add the repository to `TOOLS` in
+`releases.py`.
 
 ## Keeping it true
 
