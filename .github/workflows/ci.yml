@@ -77,7 +77,7 @@ jobs:
       - if: steps.setup.outcome == 'failure'
         uses: ./.github/actions/toolchain
       # Saved at once, so a check that fails later doesn't lose it.
-      - if: github.event_name == 'push' && steps.setup.outputs.toolchain == 'miss'
+      - if: steps.setup.outputs.toolchain == 'miss'
         uses: ./.github/actions/save-setup
         with:
           toolchain: ${{ steps.setup.outputs.toolchain }}
@@ -196,7 +196,7 @@ jobs:
           path: ~/.cache/rb-workspace
           key: ${{ steps.workspace.outputs.cache-primary-key }}
       # Saved from main's pushes only, after the build passed (docs/ci.md "Caches").
-      - if: steps.changes.outputs.rust == 'true' && runner.environment == 'github-hosted' && github.event_name == 'push'
+      - if: steps.changes.outputs.rust == 'true' && runner.environment == 'github-hosted'
         uses: ./.github/actions/save-setup
         with:
           deps: ${{ steps.setup.outputs.deps }}
@@ -260,7 +260,7 @@ jobs:
         if: steps.changes.outputs.rust == 'true' && steps.changes.outputs.loom == 'true'
         run: scripts/verify.sh --require loom
       # Saved from main's pushes only, after the build passed (docs/ci.md "Caches").
-      - if: steps.changes.outputs.rust == 'true' && runner.environment == 'github-hosted' && github.event_name == 'push'
+      - if: steps.changes.outputs.rust == 'true' && runner.environment == 'github-hosted'
         uses: ./.github/actions/save-setup
         with:
           toolchain: ${{ steps.setup.outputs.toolchain }}
@@ -434,7 +434,7 @@ jobs:
           path: target/nextest/ci/junit.xml
           if-no-files-found: ignore
       # Saved from main's pushes only, after the build passed (docs/ci.md "Caches").
-      - if: steps.changes.outputs.rust == 'true' && runner.environment == 'github-hosted' && github.event_name == 'push'
+      - if: steps.changes.outputs.rust == 'true' && runner.environment == 'github-hosted'
         uses: ./.github/actions/save-setup
         with:
           deps: ${{ steps.setup.outputs.deps }}
