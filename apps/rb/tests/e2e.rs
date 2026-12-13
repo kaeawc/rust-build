@@ -1278,8 +1278,8 @@ fn rust_sources(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
     }
 }
 
-/// One version per tool (ci/tools.txt): every tarball `scripts/cloud-env-setup.sh` downloads at
-/// the pinned version has a SHA-256 in ci/tools.sha256, so bumping a version without its hash fails
+/// One version per tool (ci/tools.txt): every tarball `scripts/cloud-env-setup.sh` and
+/// `scripts/ci/actionlint.sh` download at the pinned version has a SHA-256 in ci/tools.sha256, so bumping a version without its hash fails
 /// here, not on someone's new VM.
 /// The web workflows' `BUN_VERSION` is the pinned bun too. strip:web
 #[test]
@@ -1297,8 +1297,11 @@ fn tool_pins_agree_across_ci_and_the_setup_script() {
     };
     let sums = repo_file("ci/tools.sha256");
     let names: Vec<&str> = sums.lines().filter_map(|l| l.split_whitespace().nth(1)).collect();
-    let (binstall, shellcheck) = (version("cargo-binstall"), version("shellcheck"));
+    let (actionlint, binstall, shellcheck) = (version("actionlint"), version("cargo-binstall"), version("shellcheck"));
     let mut wants = Vec::new();
+    for host in ["linux_amd64", "linux_arm64", "darwin_amd64", "darwin_arm64"] {
+        wants.push(format!("actionlint_{actionlint}_{host}.tar.gz"));
+    }
     for arch in ["x86_64", "aarch64"] {
         wants.push(format!("cargo-binstall-{binstall}-{arch}-unknown-linux-musl.tgz"));
         wants.push(format!("shellcheck-v{shellcheck}.linux.{arch}.tar.xz"));

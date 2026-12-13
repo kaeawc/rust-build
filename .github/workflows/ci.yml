@@ -86,8 +86,7 @@ jobs:
       - uses: taiki-e/install-action@ddbdb3c12fbe943b2930a6348dda5ca57d70454f # v2.90.18
         with:
           tool: ${{ steps.tools.outputs.list }}
-      - name: actionlint (PyPI wheel, pinned in ci/tools.txt)
-        run: pip install --user --no-deps "actionlint-py==$(scripts/ci/tools.sh version actionlint-py)"
+      - run: scripts/ci/actionlint.sh
       - run: scripts/lint.sh --require
       # The runner image has Java; the pinned tla2tools.jar is downloaded and checksummed. The
       # liveness and other slow configs run nightly (properties.yml).
@@ -201,7 +200,11 @@ jobs:
       - uses: taiki-e/install-action@ddbdb3c12fbe943b2930a6348dda5ca57d70454f # v2.90.18
         with:
           tool: ${{ steps.tools.outputs.list }}
+      # It reads manifests and compiles nothing, so the runner's own Rust does: the pinned one
+      # takes 8 s to install.
       - run: cargo deny --locked check
+        env:
+          RUSTUP_TOOLCHAIN: stable
       # Unused dependencies, from the manifests and sources, without a build. A false positive
       # goes in [package.metadata.cargo-shear] ignored = [...], with a reason.
       - run: cargo shear
@@ -227,6 +230,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
+          RUSTUP_TOOLCHAIN: stable # it only reads manifests, as in `deny`
         run: |
           set -euo pipefail
           crates=$(bash scripts/release/publish.sh released)

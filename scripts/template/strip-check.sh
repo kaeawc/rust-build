@@ -9,8 +9,9 @@
 # that are installed, then cargo check, nextest, cargo-deny, clippy and cargo doc, all --locked
 # and with every feature, cargo shear when installed, and scripts/ci/links.py when there is one.
 # --no-test stops before cargo and instead strips every component one at a time, in both orders,
-# to check that the edits compose. CARGO_TARGET_DIR, when set, is shared by the copies, so
-# dependencies build once; the workspace crates rebuild in every copy.
+# to check that the edits compose. Those checks share nothing, so they run at the same time.
+# CARGO_TARGET_DIR, when set, is shared by the copies, so dependencies build once; the workspace
+# crates rebuild in every copy.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
@@ -62,7 +63,8 @@ run() {
   "$@"
 }
 
-for comps in "${presets[@]}"; do
+preset() {
+  local comps=$1 dir
   echo "== strip $comps"
   dir=$(copy)
   strip_twice "$dir" "$comps"
@@ -83,15 +85,38 @@ for comps in "${presets[@]}"; do
       if [[ -f scripts/ci/links.py ]]; then run python3 -I scripts/ci/links.py; fi
     fi
   )
-done
+}
 
 # Edits still apply when earlier components were stripped first (no build: the presets cover that).
-all=$(python3 scripts/template/strip.py --list | grep -E '^[a-z]' | cut -d' ' -f1)
-for order in forward reverse; do
+one_at_a_time() {
+  local order=$1 all dir comp
+  all=$(python3 scripts/template/strip.py --list | grep -E '^[a-z]' | cut -d' ' -f1)
   if [[ $order == reverse ]]; then all=$(sort -r <<<"$all"); fi
   echo "== strip one at a time, $order: $(tr '\n' ' ' <<<"$all")"
   dir=$(copy)
   for comp in $all; do strip_twice "$dir" "$comp" >/dev/null; done
   python3 "$dir/scripts/template/strip.py" --drop "$(paste -sd, <<<"$all")" --check
-done
+}
+
+if $test; then
+  # One after another: cargo uses every core, and the copies may share a target directory.
+  for comps in "${presets[@]}"; do preset "$comps"; done
+  for order in forward reverse; do one_at_a_time "$order"; done
+else
+  pids=()
+  for comps in "${presets[@]}"; do
+    preset "$comps" >"$work/${#pids[@]}.log" 2>&1 &
+    pids+=($!)
+  done
+  for order in forward reverse; do
+    one_at_a_time "$order" >"$work/${#pids[@]}.log" 2>&1 &
+    pids+=($!)
+  done
+  failed=0
+  for i in "${!pids[@]}"; do
+    wait "${pids[$i]}" || failed=1
+    cat "$work/$i.log"
+  done
+  ((failed == 0)) || { echo "strip-check: failed" >&2; exit 1; }
+fi
 echo "strip-check: ok"

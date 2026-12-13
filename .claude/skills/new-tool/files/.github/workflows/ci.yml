@@ -64,6 +64,9 @@ jobs:
     if: inputs.job != 'rust'
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    env:
+      # Nothing here compiles, so the runner's own Rust does: the pinned one takes 8 s to install.
+      RUSTUP_TOOLCHAIN: stable
     steps:
       - uses: {{action:actions/checkout}}
         with:
@@ -72,7 +75,12 @@ jobs:
       - uses: {{action:taiki-e/install-action}}
         with:
           tool: {{tool:cargo-deny}},{{tool:cargo-shear}},{{tool:shellcheck}},{{tool:typos}},{{tool:zizmor}}
-      - run: pip install --user --no-deps actionlint-py=={{version:actionlint-py}}
+      - name: Install actionlint
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/actionlint.tar.gz" \
+            https://github.com/rhysd/actionlint/releases/download/v{{version:actionlint}}/actionlint_{{version:actionlint}}_linux_amd64.tar.gz
+          echo "{{actionlint-sha256}}  $RUNNER_TEMP/actionlint.tar.gz" | sha256sum --check --quiet
+          tar -xzf "$RUNNER_TEMP/actionlint.tar.gz" -C "$HOME/.cargo/bin" actionlint
       - run: cargo deny --locked check
       - run: cargo shear
       - run: actionlint
