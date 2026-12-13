@@ -19,7 +19,7 @@
 //! file that doesn't exist yet. Reads through a variable (`root.join(dir)`) aren't found; declare
 //! them. [`crate::trace`] checks what this scan misses against the reads of a real test run.
 
-use crate::rules::not_rust;
+use crate::rules::Rules;
 
 /// The declarations: one path per line (a directory ends in `/`), `#` comments. A line `!path`
 /// instead accepts that a change to `path` (or anything under it) skips its readers, with the
@@ -239,11 +239,11 @@ pub fn covered(input: &Input, tracked: &[String]) -> Vec<String> {
 
 /// Every read whose covered paths a change could skip: all tests run in the Rust jobs, so a path
 /// is safe when a change to it runs them.
-pub fn audit(reads: &[Read], tracked: &[String], accepted: &[String]) -> Vec<Finding> {
+pub fn audit(rules: &Rules, reads: &[Read], tracked: &[String], accepted: &[String]) -> Vec<Finding> {
     let mut out = Vec::new();
     for read in reads {
         for path in covered(&read.input, tracked) {
-            if not_rust(&path) && !is_accepted(&path, accepted) {
+            if rules.not_rust(&path) && !is_accepted(&path, accepted) {
                 out.push(Finding { read: read.clone(), path });
             }
         }
@@ -267,6 +267,7 @@ pub fn crate_of<'a>(source: &'a str, tracked: &[String]) -> &'a str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::rules::checkout_rules;
 
     fn paths(reads: &[Read]) -> Vec<(usize, Input)> {
         reads.iter().map(|r| (r.line, r.input.clone())).collect()
@@ -342,7 +343,7 @@ mod tests {
         assert_eq!(accepted(text), ["gen/out"]);
         let reads = scan("b.rs", "", "repo_root().join(\"docs/gen/out\"); repo_file(\"docs/gen/outer\");");
         let t = tracked(&["docs/gen/out/a.md", "docs/gen/outer"]);
-        let found = audit(&reads, &t, &["docs/gen/out/".to_owned()]);
+        let found = audit(&checkout_rules(), &reads, &t, &["docs/gen/out/".to_owned()]);
         assert_eq!(found.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), ["docs/gen/outer"]);
     }
 
@@ -358,7 +359,7 @@ mod tests {
     fn a_new_file_in_a_walked_directory_counts() {
         let t = tracked(&["docs/a.md", "docs/benchmarks.md", "src/lib.rs"]);
         let reads = scan("tests/t.rs", "", "let x = repo_root().join(\"docs\");");
-        let skipped: Vec<String> = audit(&reads, &t, &[]).into_iter().map(|f| f.path).collect();
+        let skipped: Vec<String> = audit(&checkout_rules(), &reads, &t, &[]).into_iter().map(|f| f.path).collect();
         assert_eq!(skipped, ["docs/a.md".to_owned(), format!("docs/{NEW_FILE}")]);
     }
 
@@ -371,14 +372,14 @@ mod tests {
         let reads = scan("crates/a/tests/t.rs", crate_of("crates/a/tests/t.rs", &t), src);
         assert_eq!(paths(&reads), [(1, p("crates/b/corpus"))]);
         assert_eq!(covered(&reads[0].input, &t), ["crates/b/corpus/x.yaml".to_owned(), format!("crates/b/corpus/{NEW_FILE}")]);
-        assert_eq!(audit(&reads, &t, &[]), []);
+        assert_eq!(audit(&checkout_rules(), &reads, &t, &[]), []);
     }
 
     #[test]
     fn a_read_of_a_skippable_file_is_a_finding() {
         let t = tracked(&[".github/workflows/hosts.yml", "README.md"]);
         let reads = scan("e.rs", "", "repo_file(\".github/workflows/hosts.yml\"); repo_file(\"README.md\");");
-        let found = audit(&reads, &t, &[]);
+        let found = audit(&checkout_rules(), &reads, &t, &[]);
         assert_eq!(found.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), [".github/workflows/hosts.yml"]);
         // A path not there yet: whoever adds it runs the reader only if it can't be skipped.
         assert_eq!(covered(&p("docs/new.md"), &t), ["docs/new.md"]);

@@ -83,8 +83,9 @@ check release=false
 # What each event runs, in a throwaway repository whose only Kani crate is `proved`.
 repo=$(mktemp -d)
 trap 'rm -rf "$repo"' EXIT
-mkdir -p "$repo/scripts/ci" "$repo/crates/proved/src" "$repo/apps/none/src"
+mkdir -p "$repo/scripts/ci" "$repo/ci" "$repo/crates/proved/src" "$repo/apps/none/src"
 cp "$here/changes.sh" "$repo/scripts/ci/"
+cp "$here/../../ci/paths.txt" "$repo/ci/"
 echo '#[cfg(kani)] mod proofs {}' >"$repo/crates/proved/src/lib.rs"
 echo 'fn main() {}' >"$repo/apps/none/src/main.rs"
 commit() { git -C "$repo" add -A && git -C "$repo" -c user.name=t -c user.email=t@example.com -c commit.gpgsign=false commit -qm "$1"; }

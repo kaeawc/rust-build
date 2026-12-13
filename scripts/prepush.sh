@@ -104,35 +104,35 @@ changed_files() {
   } | sort -u
 }
 
-# The steps to run, one per line, for MODE (normal|quick|all) and the changed paths on stdin.
+# The steps to run, one per line, for MODE (normal|quick|all) and the changed paths on stdin. Which
+# path needs which check is in ci/paths.txt, which changes.sh reads (`--needs`).
 # shellcheck disable=SC2034 # stripping a component (docs/strip.md) removes its flag's only reader
 plan_steps() {
-  local mode="$1" path paths rust=0 desktop=0 unsafe=0 deny=0 types=0 web=0 self=0 test=0 all=0 steps step
-  paths="$(cat)"
-  # Tests read files outside the crates too (README.md, AGENTS.md, scripts/): run them for
-  # every change CI runs them for.
-  [[ "$(printf '%s\n' "$paths" | "$PREPUSH_DIR/ci/changes.sh" --stdin)" == *rust=true* ]] && test=1
-  while IFS= read -r path; do
-    case "$path" in
-      "") ;;
-      "*") all=1 ;;
-      desktop/*) desktop=1 ;; # strip:desktop
-      web/*) web=1 ;; # strip:web
-      Cargo.toml | Cargo.lock) rust=1; deny=1; types=1 ;;
-      # Before the DTO-crate arm, so a DTO crate's manifest still plans deny.
-      crates/rb-server/Cargo.toml | crates/rb-core/Cargo.toml | crates/rb-tokens/Cargo.toml) rust=1; deny=1; types=1 ;;
-      crates/*/Cargo.toml | apps/*/Cargo.toml) rust=1; deny=1 ;;
-      crates/rb-server/* | crates/rb-core/* | crates/rb-tokens/*) rust=1; types=1 ;;
-      crates/* | apps/*) rust=1 ;;
-      deny.toml) deny=1 ;;
-      rust-toolchain.toml | rustfmt.toml | clippy.toml) rust=1; desktop=1 ;;
-       .cargo/* | .config/nextest.toml) rust=1 ;;
-      *.rs) rust=1 ;;
-      # The unsafe-boundary list lives in repo-rules.toml.
-      repo-rules.toml | scripts/check-unsafe.sh) unsafe=1 ;;
-      scripts/prepush.sh | scripts/prepush.test.sh | scripts/install-hooks.sh | .githooks/*) self=1 ;;
-    esac
-  done <<<"$paths"
+  local mode="$1" path needs check rust=0 desktop=0 unsafe=0 deny=0 types=0 web=0 self=0 test=0 all=0 steps step out
+  # Read the answer whole first: a process substitution would drop changes.sh's exit status. If it
+  # can't answer (ci/paths.txt missing or broken), check everything rather than nothing.
+  if ! out=$("$PREPUSH_DIR/ci/changes.sh" --needs); then
+    echo "prepush: scripts/ci/changes.sh --needs failed; checking everything" >&2
+    all=1
+  fi
+  while IFS=$'\t' read -r path needs; do
+    # No merge-base: changed_files says "*".
+    [[ "$path" == "*" ]] && all=1
+    for check in $needs; do
+      case "$check" in
+        # Tests read files outside the crates too (README.md, AGENTS.md, scripts/): run them for
+        # every change CI runs them for.
+        rust) test=1 ;;
+        cargo) rust=1 ;;
+        deny) deny=1 ;;
+        types) types=1 ;;
+        desktop) desktop=1 ;;
+        web) web=1 ;;
+        unsafe) unsafe=1 ;;
+        prepush) self=1 ;;
+      esac
+    done
+  done <<<"$out"
   [[ "$mode" == all ]] && all=1
   steps="$ALL_STEPS"
   [[ "$mode" == quick ]] && steps="$QUICK_STEPS"

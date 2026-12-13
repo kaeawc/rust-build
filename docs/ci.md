@@ -6,7 +6,8 @@ How CI is laid out, what a red main means and how to forward-fix it.
 
 - **Pull requests** get fast feedback. A PR's newer push cancels its older run. Each Rust job
   decides as its first step whether the PR touched anything Rust can see
-  (`scripts/ci/changes.sh`); a docs- or web-only PR skips the steps, and the job still reports
+  (`scripts/ci/changes.sh`, from the path rules in `ci/paths.txt`, which `rb-classify` and
+  `scripts/prepush.sh` read too); a docs- or web-only PR skips the steps, and the job still reports
   success, so required checks stay green. So does a PR of only workflows and scripts that no Rust
   job runs and no test reads; `static` still lints those and runs the scripts' tests. The decision is a step, not a separate `changes` job: a
   `needs:` would put a whole job in front of `test`, the critical path. The same step gates the
@@ -119,7 +120,7 @@ every repository path a test opened, stat'ed or ran that a change could skip (`s
 reader passes on a pull request and main breaks later) or that nothing declares (`undeclared`:
 safe under today's rules, but missing from the job's input set). Fix a finding by reading the
 path through `repo_file`, or by declaring it in `ci/runtime-reads.txt`; a skippable one also needs
-the path to run the Rust jobs (`rules.rs` and `changes.sh`). A finding fails the run, which,
+the path to run the Rust jobs (`rust` in `ci/paths.txt`). A finding fails the run, which,
 like `Hosts`, is fixed forward. Locally:
 
 ```bash

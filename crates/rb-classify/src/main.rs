@@ -40,11 +40,11 @@ fn run(mut args: Vec<String>) -> Result<ExitCode, String> {
         ["classify"] => {
             let mut paths = String::new();
             std::io::stdin().read_to_string(&mut paths).map_err(|e| format!("stdin: {e}"))?;
-            print!("{}", rules::classify(&root, paths.lines()).render());
+            print!("{}", rules::classify(&root, paths.lines())?.render());
         }
         ["event", name] => print!("{}", event::decide(&root, name)?.render()),
         ["inputs", job @ ..] if job.len() <= 1 => {
-            for (j, path) in inputs(&root, &git::tracked(&root)?) {
+            for (j, path) in inputs(&rules::Rules::load(&root)?, &root, &git::tracked(&root)?) {
                 match job.first() {
                     Some(want) if *want == j => println!("{path}"),
                     Some(_) => {}
@@ -98,7 +98,8 @@ fn trace(root: &Path, log: &Path) -> Result<bool, String> {
     let (reads, _) = audit_checkout(Path::new(&root))?;
     let tracked = git::tracked(Path::new(&root))?;
     let text = std::fs::read_to_string(Path::new(&root).join(rb_classify::reads::DECLARED)).unwrap_or_default();
-    let findings = rb_classify::trace::audit(&traced, &reads, &tracked, &rb_classify::reads::accepted(&text));
+    let rules = rules::Rules::load(Path::new(&root))?;
+    let findings = rb_classify::trace::audit(&rules, &traced, &reads, &tracked, &rb_classify::reads::accepted(&text));
     println!("{tests} tests traced, {} repository paths read, {} findings", traced.len(), findings.len());
     for f in &findings {
         println!("{}", rb_classify::trace::render(f));

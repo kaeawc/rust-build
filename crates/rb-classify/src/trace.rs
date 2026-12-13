@@ -17,7 +17,7 @@
 //! under a `target` or `.git` directory are build output and git's own, not inputs.
 
 use crate::reads::{Input, Read, covered, is_accepted, join, literal};
-use crate::rules::not_rust;
+use crate::rules::Rules;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 /// The syscalls to trace, for `strace -e trace=…` (the ones [`Trace::record`] reads paths from,
@@ -253,7 +253,7 @@ fn declares(input: &Input, path: &str) -> bool {
 /// The audit: each traced read whose change could skip its reader, or that nothing declares.
 /// `reads` are the scan's and the declarations' ([`crate::audit_checkout`]); `accepted` the
 /// `!path` lines, which a trace may read freely.
-pub fn audit(traced: &[Traced], reads: &[Read], tracked: &[String], accepted: &[String]) -> Vec<Finding> {
+pub fn audit(rules: &Rules, traced: &[Traced], reads: &[Read], tracked: &[String], accepted: &[String]) -> Vec<Finding> {
     let mut out = Vec::new();
     for t in traced {
         if is_accepted(&t.path, accepted) {
@@ -264,7 +264,7 @@ pub fn audit(traced: &[Traced], reads: &[Read], tracked: &[String], accepted: &[
         if is_dir && t.access == Access::Probe {
             continue;
         }
-        let skipped = covered(&Input::Path(t.path.clone()), tracked).into_iter().find(|p| not_rust(p) && !is_accepted(p, accepted));
+        let skipped = covered(&Input::Path(t.path.clone()), tracked).into_iter().find(|p| rules.not_rust(p) && !is_accepted(p, accepted));
         let problem = match skipped {
             Some(p) => Problem::Skippable(p),
             None if !reads.iter().any(|r| declares(&r.input, &t.path)) => Problem::Undeclared,
@@ -293,6 +293,7 @@ pub fn render(f: &Finding) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::rules::checkout_rules;
 
     const ROOT: &str = "/w/repo";
 
@@ -385,7 +386,7 @@ mod tests {
             traced("sql", Access::Open),                // walked whole: its files count
             traced("gen/out/index.html", Access::Open), // accepted
         ];
-        let got: Vec<String> = audit(&trace, &declared, &tracked, &["gen/out".to_owned()]).iter().map(render).collect();
+        let got: Vec<String> = audit(&checkout_rules(), &trace, &declared, &tracked, &["gen/out".to_owned()]).iter().map(render).collect();
         assert_eq!(
             got,
             [
@@ -404,10 +405,10 @@ mod tests {
         let tracked = sorted(&["docs/a.md"]);
         let mut t = traced("docs", Access::Open);
         t.tests.insert("e2e::u".to_owned());
-        let found = audit(&[t], &[], &tracked, &[]);
+        let found = audit(&checkout_rules(), &[t], &[], &tracked, &[]);
         assert_eq!(found.iter().map(render).collect::<Vec<_>>(), ["skippable docs (a change to docs/a.md): read by e2e::t and 1 more"]);
         let tracked = sorted(&["docs/benchmarks.md"]);
-        let found = audit(&[traced("docs", Access::Open)], &[], &tracked, &[]);
+        let found = audit(&checkout_rules(), &[traced("docs", Access::Open)], &[], &tracked, &[]);
         assert_eq!(found[0].problem, Problem::Skippable(format!("docs/{}", crate::reads::NEW_FILE)));
     }
 
