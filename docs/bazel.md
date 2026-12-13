@@ -31,9 +31,16 @@ CI is `buildbuddy.yaml`: one `bazel` check on every pull request and every commi
 starts once the repository is linked on BuildBuddy's Workflows page. It isn't part of the required
 `ci` check.
 
+A pull request from a fork runs main's `buildbuddy.yaml` without the API key, so it can't write to the
+shared cache, and the check may fail for lack of one. **Read a fork's `buildbuddy.yaml`, `.bazelrc` and
+`MODULE.bazel` before approving its pull request:** an approving review from someone with write access
+makes BuildBuddy run the fork's own version with the key.
+
 ## Is it faster?
 
-On a 4 vCPU machine ([Z1–Z28](benchmarks.md#cargo-and-bazel)), without BuildBuddy's machines:
+On a 4 vCPU machine ([Z1–Z28](benchmarks.md#cargo-and-bazel)), without BuildBuddy's machines, and with
+Cargo set up as in CI (not incremental). A plain `cargo t` on your own machine is incremental, so
+Bazel gains less there:
 
 - **Lint: no.** Cargo is faster in every case, and by about 5 times on a new machine after an edit.
 - **Tests on a warm machine: yes**, 2.2 s against 4.8 s after editing `rb`.
@@ -47,12 +54,12 @@ So Cargo stays the required check, and Bazel runs beside it.
 
 ## What it covers
 
-Every workspace crate with its default features: libraries, the `rb` binary, unit tests, clippy
+Every workspace crate with its default features (plus `conformance` in `rb-jobs`): libraries, the `rb` binary, unit tests, clippy
 and the e2e suite. Cargo is still the only one that covers:
 
 - the release scripts' and license e2e tests, which need the host's `cargo`, `python3` or a git
   checkout;
-- optional features (`otel`, `postgres`, `valkey`, `web`), macOS and Windows;
+- optional features, macOS and Windows;
 - releases. A Bazel-built `rb` reports version 0.0.0.
 
 ## Changing things

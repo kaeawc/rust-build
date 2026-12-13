@@ -1,3 +1,5 @@
+load("//bazel:crate.bzl", "SECRETS")
+
 exports_files([
     "Cargo.lock",
     "Cargo.toml",
@@ -37,7 +39,7 @@ filegroup(
             "sql/**",
         ],
         allow_empty = True,
-        exclude = ["**/__pycache__/**"],
+        exclude = ["**/__pycache__/**"] + SECRETS,
         exclude_directories = 1,
     ) + [
         "//apps/rb:repo_files",

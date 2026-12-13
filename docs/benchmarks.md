@@ -166,7 +166,8 @@ average 1.1–2.7 during the runs.
 The same work under both tools, from `tools/ci-spikes/scripts/bazel-bench.py`. Each cell is Cargo ·
 Bazel, and the last seven rows are Bazel alone, which lints and tests in one command where Cargo
 runs two. Memory is the peak of all the tool's processes, Bazel's background server included.
-Written is what went to disk during the run.
+Written is what went to disk during the run. Cargo has
+CI's settings: not incremental, and the `ci` profile for lint and tests.
 
 - **From nothing:** no build state; dependencies and toolchains already downloaded.
 - **New machine:** only what CI keeps from main. For Cargo, built dependencies; for Bazel, main's

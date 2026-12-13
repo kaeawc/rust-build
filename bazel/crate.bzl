@@ -4,6 +4,9 @@ load("@crates//:defs.bzl", "aliases", "all_crate_deps")
 load("@rules_rust//cargo:defs.bzl", "extract_cargo_lints")
 load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
 
+# Never an input, whatever directory a command wrote them to.
+SECRETS = ["**/.env*", "**/certs/**", "**/*.key", "**/*.pem", "**/.tear-failures/**"]
+
 def crate_files():
     """`:lints` from Cargo.toml, and `:repo_files`, the crate's files for tests that read the checkout."""
     extract_cargo_lints(
@@ -13,7 +16,21 @@ def crate_files():
     )
     native.filegroup(
         name = "repo_files",
-        srcs = native.glob(["**"]),
+        # Named, like the root's: a remote test uploads them, and `rb env` writes secrets to `.env`.
+        srcs = native.glob(
+            [
+                "BUILD.bazel",
+                "Cargo.toml",
+                "LICENSE-*",
+                "README.md",
+                "build.rs",
+                "migrations/**",
+                "src/**",
+                "tests/**",
+            ],
+            allow_empty = True,
+            exclude = SECRETS,
+        ),
         visibility = ["//visibility:public"],
     )
 
