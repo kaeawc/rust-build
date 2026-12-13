@@ -177,26 +177,36 @@ scripts/ci/vm.py serve    # serve jobs until Ctrl-C
 `serve` keeps one clone of the base booted. It sets the repository variable `LINUX_VM_POOL` to your
 login when that clone is ready, and deletes the variable when it ends. Each `runs-on` in `ci.yml`
 that reads the variable sends a pull request there only if you opened it, from a branch of this
-repository. Everything else, forks and Dependabot included, uses GitHub's machines.
+repository, and you started the run. Everything else, forks and Dependabot included, uses GitHub's
+machines.
 
 For each such run, `serve`:
 
 1. checks with GitHub's API that the run is a pull request, from this repository, started by you;
-2. registers a just-in-time runner per job, each good for one job, with a label that names the run;
+2. registers a just-in-time runner for each job that waits for one, good for one job, with a label
+   that names the run;
 3. starts them in the booted clone, and boots the next one;
 4. deletes the clone when the run ends, and the runners that got no job.
 
 While nothing runs, the base catches up with main, at most every 10 minutes. Two runs go at once,
 each with 8 CPUs and 12 GiB.
 
-**What protects the Mac.** A fork can edit `runs-on` in its own pull request, so `ci.yml` isn't the
-guard: step 1 is, before any runner exists. A fork's job could still guess the label of one of your
-runs while its runners wait. The runner's job-started hook then fails that job before its first step,
-from the event's own data. The hook is a second line, not a wall: a job can set variables that bash
-reads before the hook does. So the VM itself has to hold. It is deleted after one run, mounts nothing
-of the Mac, and forwards no port. Jobs run as a user without sudo, and a firewall that only root can
-change refuses that user every private network, the Mac's `localhost` included. Keep "Require approval
-for all external contributors" on in Settings → Actions.
+**What protects the Mac, and what doesn't.** This repository is public, and a fork can edit `runs-on`
+in its own pull request.
+
+- **Approval is the first barrier.** Keep "Require approval for all external contributors" on in
+  Settings → Actions, and read a fork's workflow changes before you approve a run.
+- Step 1 never registers a runner for a fork's run. But the labels can be read from public run ids,
+  so an approved fork run can ask for the label of one of your runs, and get its runner if it is
+  faster than your own job. Runners exist only while a job waits for them, which keeps that moment
+  short.
+- In the VM, a hook checks the job's event and kills the runners when it isn't yours. A workflow that
+  expects the hook can get around it, so don't count on it.
+- Code that gets that far runs beside your run's other jobs, as the same user. It can change their
+  results, so **it could turn your `ci` check green**. Main still checks everything after the merge.
+- It stays in the VM, which is deleted after the run, mounts nothing of the Mac and forwards no port.
+  Jobs have no sudo, and a firewall that only root can change refuses them private networks, the
+  Mac's `localhost` included. Names still resolve through the Mac's resolver.
 
 **What differs from GitHub's machines.** The VM is arm64, so x86_64-only code is first compiled on
 main. A pull request that changes a pinned tool or toolchain installs its own version first

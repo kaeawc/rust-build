@@ -30,7 +30,6 @@ for job in "${jobs[@]}"; do
     mkdir -p "$HOME/$job/_work/$name"
     checkout "$HOME/$job/_work/$name/$name"
   fi
-  printf '%s\n' "$PATH" >"$HOME/$job/.path"
 done
 at() { cd "$HOME/$1/_work/$name/$name"; }
 

@@ -47,16 +47,17 @@ systemctl restart nftables
 
 install -d -m 755 /usr/local/lib/ci-vm
 
-# The last check before a job's first step, inside the VM: the runner calls it, and a job that isn't
-# this login's pull request from a branch of this repository fails here. vm.py checked the same
-# before it registered the runner.
-cat >/usr/local/lib/ci-vm/job-started <<H
+# A second check, inside the VM, before a job's first step (the runner needs the .sh to run it). On a
+# job that isn't this login's pull request from a branch of this repository, it kills everything that
+# runs as `runner`: after a hook that only fails, steps with `if: always()` still run. A job can get
+# around it (docs/ci.md), so vm.py's check before it registers a runner is the one that counts.
+cat >/usr/local/lib/ci-vm/job-started.sh <<H
 #!/bin/bash
 set -euo pipefail
 /usr/bin/jq -e --arg repo '$repo' --arg login '$login' '
   .repository.full_name == \$repo and .pull_request.head.repo.full_name == \$repo
   and .pull_request.user.login == \$login and .sender.login == \$login' "\$GITHUB_EVENT_PATH" >/dev/null ||
-  { echo "::error title=VM pool::this VM only runs pull requests by $login from $repo"; exit 1; }
+  { echo "::error title=VM pool::this VM only runs pull requests by $login from $repo"; kill -KILL -1; exit 1; }
 H
 
 # Starts a runner per job. Reads "<job> <just-in-time config>" lines, so no config is in an argument
@@ -64,10 +65,11 @@ H
 cat >/usr/local/lib/ci-vm/start-jobs <<'H'
 #!/bin/bash
 set -euo pipefail
+export PATH="/home/runner/.cargo/bin:/home/runner/.local/bin:/usr/local/bin:/usr/bin:/bin"
+export ACTIONS_RUNNER_HOOK_JOB_STARTED=/usr/local/lib/ci-vm/job-started.sh
 while read -r job config; do
   cd "/home/runner/$job"
-  ACTIONS_RUNNER_HOOK_JOB_STARTED=/usr/local/lib/ci-vm/job-started \
-    setsid ./run.sh --jitconfig "$config" >"/home/runner/$job.log" 2>&1 </dev/null &
+  setsid ./run.sh --jitconfig "$config" >"/home/runner/$job.log" 2>&1 </dev/null &
 done
 H
 chmod 755 /usr/local/lib/ci-vm/*
