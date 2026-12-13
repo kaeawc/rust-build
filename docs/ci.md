@@ -143,7 +143,7 @@ only names the signature.
 | an ICE or panic mentioning `rustc_incremental` or the dep graph; "failed to write bytecode" | delete every profile's `incremental/` | once |
 | `E0463` can't find crate for `core`/`std` | none: `rustup target add <triple>` is missing | never |
 | rustdoc "invalid template", a `trait.impl` file, or a failure to modify `doc/` (simee #1507: a truncated `trait.impl` JS file) | delete `target/doc` and `target/*/doc` | once |
-| "No space left on device" | prune every `incremental/`, report free space | only if that freed space |
+| "No space left on device" | prune every `incremental/`, and each `target/<triple>/` this job didn't build (needs `target-cap.sh stamp` at setup); report free space | only if that freed space |
 | "Blocking waiting for file lock" | none: report who holds the lock, never delete it | never |
 
 Anything else, an ordinary compile error or a failing test, fails as it would have: retrying it
@@ -153,6 +153,24 @@ fingerprints, so the retry recompiles only what changed. CI's `ci` profile sets
 `incremental = false`, so in CI the `incremental/` rows find nothing: the ICE row fails without a
 retry, and so does a full disk, with nothing to prune. They apply to local and
 `dev`-profile builds.
+
+### A persistent target dir
+
+A runner that keeps one target dir between jobs (a self-hosted machine, `CARGO_INCREMENTAL=1`)
+needs a size cap, and a cap that empties the whole dir costs the next job a cold rebuild. On
+simee's runners most of such a dir was `incremental/` state for crates the last job never
+compiled (simee#3232). `scripts/ci/target-cap.sh` caps it narrowly:
+
+- `target-cap.sh stamp` at job setup marks when the job started.
+- `target-cap.sh enforce 60G` at job end does nothing under the cap. Over it, it removes each
+  crate's `incremental/` dir the job didn't touch, then, if still over, each `target/<triple>/`
+  the job didn't build. Only if still over does it empty the dir.
+
+Without a stamp it can't tell what the job touched, so over the cap it empties the dir. It removes
+nothing through a symlink, outside the target dir, or from a dir without cargo's `CACHEDIR.TAG`.
+"Touched" is a modification time after the stamp, so a file system with coarse times may count a
+crate compiled in the stamp's first second as untouched. This repository's CI runs on hosted
+runners with a fresh target dir, so nothing here calls it yet.
 
 ## Security advisories
 
