@@ -48,7 +48,7 @@ rust_test(
         "--skip=publish_",
         "--skip=release_",
         "--skip=set_version_",
-        "--skip=version_decides_",
+        "--skip=version_on_",
     ],
     srcs = glob(["tests/**/*.rs"]),
     aliases = aliases(normal_dev = True, proc_macro_dev = True),
