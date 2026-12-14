@@ -128,8 +128,9 @@ def rules(name, bin_, owner, repo):
 
 
 # The bare binary name: `rb serve`, apps/rb, name = "rb", rb::e2e. Not `.rb` (Ruby files) and not
-# Python's open(path, "rb").
-BARE = re.compile(rf"(?<![\w.$-])(?<!,\")(?<!, \")(?<!,')(?<!, '){OLD_BIN}(?![\w-])")
+# Python's open(path, "rb"). A shell variable of that name is renamed at its uses ($rb, "${rb}")
+# as at its assignment (rb=), or the script is left reading a variable nothing sets.
+BARE = re.compile(rf"(?<![\w.-])(?<!,\")(?<!, \")(?<!,')(?<!, '){OLD_BIN}(?![\w-])")
 
 
 def rewrite(text, path, table, bin_):

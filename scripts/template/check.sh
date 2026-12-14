@@ -3,7 +3,7 @@
 # crate prefix and a binary name that differ, and MIT alone where the template is dual-licensed,
 # then require that nothing still names the template, that a second run changes nothing, that the
 # written rules (repo-rules.toml) still hold, and that the renamed workspace builds, passes its
-# tests (the license checks among them) and its dependency policy. CI's Template workflow runs
+# tests (the license checks among them) and its dependency policy; shellcheck passes on its scripts. CI's Template workflow runs
 # this; locally it checks HEAD, not the working tree.
 #
 #   scripts/template/check.sh [--no-test]     --no-test: rename and leftover checks only (no cargo)
@@ -44,6 +44,11 @@ echo "== init again (must change nothing)"
 again=$(init)
 echo "$again"
 grep -q '^init: 0 files edited, 0 paths moved$' <<<"$again" || { echo "check: a second init changed the tree" >&2; exit 1; }
+
+# A rename that changes a variable's assignment but not its uses (rb= but "$rb") passes every
+# leftover check; shellcheck sees the unset variable (SC2154) and the unused one (SC2034).
+echo "== shellcheck on the renamed tree's scripts"
+git ls-files -z '*.sh' | xargs -0 shellcheck
 
 echo "== the written rules hold on the renamed tree"
 REPO_RULES_DIR="${REPO_RULES_DIR:-$root/target/tools}" scripts/ci/repo-rules.sh
