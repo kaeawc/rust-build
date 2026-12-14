@@ -49,8 +49,17 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 2 # the pull request merged into main, and that main
+      # main's copy of the script, never the pull request's: the diff it judges can't change the judge. A main
+      # without one yet is a full run.
       - id: scope
-        run: python3 -I scripts/bump-scope.py HEAD^1 HEAD >>"$GITHUB_OUTPUT"
+        run: |
+          set -euo pipefail
+          if ! script=$(git show HEAD^1:scripts/bump-scope.py 2>/dev/null); then
+            echo "main has no scripts/bump-scope.py yet: a full run"
+            echo "only=false" >>"$GITHUB_OUTPUT"
+            exit 0
+          fi
+          python3 -I -c "$script" HEAD^1 HEAD >>"$GITHUB_OUTPUT"
 
   rust:
     needs: scope

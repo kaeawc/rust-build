@@ -8,8 +8,10 @@ After a release, that pull request moves `main` to the next version. While it is
 so it must not wait for a green `main`: its `ci` judges only its own diff. That is yes only when every change is
 one of these, and no file changes its mode:
 
-- `Cargo.toml`: the `version` line of `[package]` or `[workspace.package]`;
-- `Cargo.lock`: the `version` line of this package's own entry;
+- `Cargo.toml`: `package.version` or `workspace.package.version`, to an X.Y.Z version (the file is read as TOML:
+  every other key has to be equal);
+- `Cargo.lock`: the version of this package's own entry (the one without a `source`), to an X.Y.Z version;
+  every other entry and key equal;
 - `README.md`: lines that differ only in their version numbers (the install pins);
 - `binary.json`, `CHANGELOG.md` and `changelog.d/*.md`: anything.
 
@@ -21,7 +23,7 @@ import sys
 import tomllib
 
 SEMVER = re.compile(r"\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?")
-VERSION = re.compile(r'version = "[^"\n]*"')
+RELEASE = re.compile(r"(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)")
 FREE = ("binary.json", "CHANGELOG.md")
 
 
@@ -33,29 +35,45 @@ def changed(old, new):
     return [(i, x, y) for i, (x, y) in enumerate(zip(a, b)) if x != y]
 
 
+def parse(text):
+    try:
+        return tomllib.loads(text)
+    except tomllib.TOMLDecodeError:
+        return None
+
+
+def moved_to_a_release(old, new):
+    """Whether a version is unchanged, or changed to an X.Y.Z version."""
+    return old == new or (isinstance(new, str) and RELEASE.fullmatch(new) is not None)
+
+
+def pop_version(doc, *keys):
+    """Removes and returns `version` from the table at `keys`, or None if there is none."""
+    for key in keys:
+        doc = doc.get(key) if isinstance(doc, dict) else None
+    return doc.pop("version", None) if isinstance(doc, dict) else None
+
+
 def manifest_ok(old, new):
-    pairs = changed(old, new)
-    if pairs is None:
+    a, b = parse(old), parse(new)
+    if a is None or b is None:
         return False
-    section = {}
-    current = ""
-    for i, line in enumerate(new.splitlines()):
-        if line.startswith("["):
-            current = line.strip()
-        section[i] = current
-    return all(
-        VERSION.fullmatch(x) and VERSION.fullmatch(y) and section[i] in ("[package]", "[workspace.package]")
-        for i, x, y in pairs
-    )
+    versions = [[pop_version(doc, "package"), pop_version(doc, "workspace", "package")] for doc in (a, b)]
+    return a == b and all(moved_to_a_release(x, y) for x, y in zip(*versions))
 
 
 def lock_ok(old, new, name):
-    pairs = changed(old, new)
-    if pairs is None:
+    a, b = parse(old), parse(new)
+    if a is None or b is None:
         return False
-    lines = new.splitlines()
-    own = f'name = "{name}"'
-    return all(VERSION.fullmatch(x) and VERSION.fullmatch(y) and i > 0 and lines[i - 1] == own for i, x, y in pairs)
+    versions = []
+    for doc in (a, b):
+        packages = doc.get("package")
+        own = [p for p in packages if isinstance(p, dict) and p.get("name") == name and "source" not in p] if isinstance(packages, list) else []
+        if len(own) != 1:
+            return False
+        versions.append(own[0].pop("version", None))
+    return a == b and moved_to_a_release(*versions)
 
 
 def readme_ok(old, new):

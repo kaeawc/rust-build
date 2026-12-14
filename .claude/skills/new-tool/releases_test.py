@@ -66,7 +66,7 @@ class CannotPlan(unittest.TestCase):
 
 class CannotBump(unittest.TestCase):
     def test_a_ci_yml_with_the_scope_job_can_bump(self):
-        self.assertIsNone(releases.cannot_bump("      - run: python3 -I scripts/bump-scope.py HEAD^1 HEAD\n"))
+        self.assertIsNone(releases.cannot_bump("          script=$(git show HEAD^1:scripts/bump-scope.py)\n"))
 
     def test_without_ci_yml_or_its_scope_job_it_cannot(self):
         self.assertIn("no .github/workflows/ci.yml", releases.cannot_bump(None))
@@ -135,6 +135,40 @@ class BumpScope(unittest.TestCase):
             old.replace('edition = "2024"', 'version = "9.9.9"'),
         ):
             self.assertIn("Cargo.toml", bump_scope.why_not([bump("Cargo.toml", old, new)], "my-tool"))
+
+    def test_a_dependency_under_an_indented_table_header_is_a_full_run(self):
+        # Right under [package], so a reader that only knows unindented headers takes it for [package].
+        manifest = '[package]\nname = "my-tool"\nversion = "{}"\n  [dependencies.serde]\nversion = "{}"\n'
+        old, new = manifest.format("0.4.0", "1.0.0"), manifest.format("0.4.1", "1.0.200")
+        self.assertIn("Cargo.toml", bump_scope.why_not([bump("Cargo.toml", old, new)], "my-tool"))
+        # The same file with only the package's version moved is a bump.
+        self.assertIsNone(bump_scope.why_not([bump("Cargo.toml", old, manifest.format("0.4.1", "1.0.0"))], "my-tool"))
+
+    def test_a_version_that_isnt_x_y_z_is_a_full_run(self):
+        for version in ("0.4.1-evil", "latest", "0.4", "0.4.1 ", "00.4.1"):
+            with self.subTest(version=version):
+                manifest = bump("Cargo.toml", MANIFEST.format("0.4.0"), MANIFEST.format(version))
+                self.assertIn("Cargo.toml", bump_scope.why_not([manifest], "my-tool"))
+                lock = bump("Cargo.lock", LOCK.format("0.4.0"), LOCK.format(version))
+                self.assertIn("Cargo.lock", bump_scope.why_not([lock], "my-tool"))
+
+    def test_a_workspace_package_version_is_a_bump(self):
+        old = '[workspace]\nmembers = ["."]\n\n[workspace.package]\nversion = "0.4.0"\n\n' + MANIFEST.format("0.4.0")
+        new = old.replace('"0.4.0"', '"0.4.1"')
+        self.assertIsNone(bump_scope.why_not([bump("Cargo.toml", old, new)], "my-tool"))
+
+    def test_a_cargo_toml_that_doesnt_parse_is_a_full_run(self):
+        old = MANIFEST.format("0.4.0")
+        self.assertIn("Cargo.toml", bump_scope.why_not([bump("Cargo.toml", old, old + "[package\n")], "my-tool"))
+
+    def test_another_entry_in_cargo_lock_is_a_full_run(self):
+        old = LOCK.format("0.4.0")
+        for new in (
+            LOCK.format("0.4.1").replace(' "clap",\n', ' "clap",\n "serde",\n'),
+            LOCK.format("0.4.1") + '\n[[package]]\nname = "serde"\nversion = "1.0.0"\n',
+            LOCK.format("0.4.1").replace('version = 4\n', 'version = 3\n'),
+        ):
+            self.assertIn("Cargo.lock", bump_scope.why_not([bump("Cargo.lock", old, new)], "my-tool"))
 
     def test_another_crate_in_cargo_lock_is_a_full_run(self):
         old = LOCK.format("0.4.0")

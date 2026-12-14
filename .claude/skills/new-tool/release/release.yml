@@ -61,6 +61,8 @@ jobs:
       c: ${{ steps.pick.outputs.c }}
       tip: ${{ steps.pick.outputs.tip }}
       lock: ${{ steps.lock.outputs.lock || steps.pick.outputs.lock }}
+      # The lock this run held before this attempt: set only when re-run by the lock's owner.
+      resumed: ${{ steps.pick.outputs.lock }}
     env:
       GH_TOKEN: ${{ github.token }}
       LOCK_REF: heads/release-in-progress
@@ -133,10 +135,13 @@ jobs:
               [[ -n "$owner" ]] || refuse "release-in-progress is on $lock, not a lock this workflow made: delete it by hand (RELEASING.md)"
               if [[ "$owner" == "$RUN" ]]; then
                 c=$parent
+                resumed=1
                 echo "lock=$lock" >>"$GITHUB_OUTPUT"
                 say "This run holds the lock already: C stays ${c:0:12}."
               else
-                read -r status conclusion < <(gh api "$api/actions/runs/$owner" --jq '"\(.status) \(.conclusion)"')
+                run=$(gh api "$api/actions/runs/$owner" --jq '"\(.status) \(.conclusion)"' 2>"$RUNNER_TEMP/err") ||
+                  refuse "release-in-progress is on $lock, the lock of release run $owner, and that run can't be read ($(tr '\n' ' ' <"$RUNNER_TEMP/err")): if it is gone, finish its release by hand if its version is tagged, then delete the lock: gh api -X DELETE $api/git/refs/$LOCK_REF (RELEASING.md, When a release fails)"
+                read -r status conclusion <<<"$run"
                 [[ "$status" == completed ]] || refuse "release run $owner holds the lock and is $status: wait for it to finish"
                 held=$(version_at "$parent")
                 if ! tagged_here "$held" "$parent"; then
@@ -192,6 +197,11 @@ jobs:
           package=$(RUSTUP_TOOLCHAIN=stable cargo metadata --no-deps --format-version 1 | jq -c '.packages[0]')
           name=$(jq -r .name <<<"$package")
           version=$(jq -r .version <<<"$package")
+          # A tagged version is this release's own only in a run that held the lock already (a re-run of the run
+          # that tagged it): a new dispatch never releases it again.
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && -z "${resumed:-}" && -n "$(ref_at "tags/v$version")" ]]; then
+            refuse "v$version is already released; main must carry the next version (merge that release's bump pull request, or raise the version on main)"
+          fi
           # release-plan (pinned in ci/tools.txt, never this commit's code) against this clone's tags: a version
           # that is tagged, or below one that is, stops here, before the lock. The check under the lock has the
           # last word.
@@ -234,17 +244,21 @@ jobs:
           echo "Locked: release-in-progress is on $lock." | tee -a "$GITHUB_STEP_SUMMARY"
 
       # Again under the lock, from GitHub rather than this clone: C's version has to be above every tag. Only this
-      # release's own tag, at C or its pinning child, may be there already (a re-run).
+      # release's own tag, at C or its pinning child, may be there already, and only in a run that held the lock
+      # before this attempt (a re-run of the run that tagged it).
       - name: Check under the lock
         if: github.event_name == 'workflow_dispatch'
         env:
           C: ${{ steps.pick.outputs.c }}
           VERSION: ${{ steps.pick.outputs.version }}
+          RESUMED: ${{ steps.pick.outputs.lock }}
         run: |
           set -euo pipefail
           api="repos/$GITHUB_REPOSITORY"
           tag=$(gh api "$api/git/matching-refs/tags/v$VERSION" --jq ".[] | select(.ref == \"refs/tags/v$VERSION\") | .object.sha")
           if [[ -n "$tag" ]]; then
+            [[ -n "$RESUMED" ]] ||
+              { echo "::error::v$VERSION is already released; main must carry the next version"; exit 1; }
             [[ "$tag" == "$C" || "$(gh api "$api/git/commits/$tag" --jq '.parents[0].sha')" == "$C" ]] ||
               { echo "::error::v$VERSION is tagged on $tag, not on C: raise the version on main"; exit 1; }
             echo "v$VERSION is this release's own tag already."
@@ -257,18 +271,20 @@ jobs:
             exit 1
           fi
 
-      # On any failure in this job: delete this run's lock, unless this release's tag exists.
+      # On any failure in this job: delete this run's lock, unless this release's tag exists. A tag is this
+      # release's only in a run that held the lock before this attempt: this job never makes one.
       - name: Unlock
         if: (failure() || cancelled()) && (steps.lock.outputs.lock || steps.pick.outputs.lock)
         env:
           LOCK: ${{ steps.lock.outputs.lock || steps.pick.outputs.lock }}
+          RESUMED: ${{ steps.pick.outputs.lock }}
           C: ${{ steps.pick.outputs.c }}
           VERSION: ${{ steps.pick.outputs.version }}
         run: |
           set -euo pipefail
           api="repos/$GITHUB_REPOSITORY"
           tag=$(gh api "$api/git/matching-refs/tags/v$VERSION" --jq ".[] | select(.ref == \"refs/tags/v$VERSION\") | .object.sha")
-          if [[ -n "$tag" && -n "$VERSION" ]] && [[ "$tag" == "$C" || "$(gh api "$api/git/commits/$tag" --jq '.parents[0].sha')" == "$C" ]]; then
+          if [[ -n "$tag" && -n "$VERSION" && -n "$RESUMED" ]] && [[ "$tag" == "$C" || "$(gh api "$api/git/commits/$tag" --jq '.parents[0].sha')" == "$C" ]]; then
             echo "v$VERSION is tagged: the lock stays, and the next dispatch finishes this release."
             exit 0
           fi
@@ -378,12 +394,22 @@ jobs:
           pattern: dist-*
           path: dist
           merge-multiple: true
-      # Optional. Prints sha=<pinning commit>; reuses the tag's commit if the tag exists already.
+      # Optional. scripts/pin-binary.sh makes the pinning commit (or reuses the tag's, if the tag exists already)
+      # and writes sha=<commit> to $GITHUB_OUTPUT. It writes into a file of its own here, so the sha is checked
+      # before it becomes this step's output: a tool with an action never tags C itself.
       - id: pin
         run: |
           set -euo pipefail
           if [[ -f binary.json && -f scripts/pin-binary.sh ]]; then
-            scripts/pin-binary.sh "$VERSION" "$C" dist
+            out="$RUNNER_TEMP/pin-output"
+            : >"$out"
+            GITHUB_OUTPUT=$out scripts/pin-binary.sh "$VERSION" "$C" dist | tee "$RUNNER_TEMP/pin-stdout"
+            sha=$(sed -n 's/^sha=//p' "$out" "$RUNNER_TEMP/pin-stdout" | tail -1)
+            if [[ ! "$sha" =~ ^[0-9a-f]{40}$ ]]; then
+              echo "::error::scripts/pin-binary.sh gave no sha=<pinning commit> (got '${sha}'): not tagging C without its binary.json"
+              exit 1
+            fi
+            echo "sha=$sha" >>"$GITHUB_OUTPUT"
           fi
       - uses: {{action:actions/create-github-app-token}}
         id: app
@@ -551,8 +577,14 @@ jobs:
           if [[ -f README.md ]]; then
             sed -E -i "s/(^|[^[:alnum:]_-])$NAME@[0-9]+\.[0-9]+\.[0-9]+([^[:alnum:].-]|$)/\1$NAME@$VERSION\2/g" README.md
           fi
+          # The tag has to be this release's own, on C or its pinning child, before its binary.json is copied or the
+          # lock goes because there is nothing to bump.
           tagged=$(gh api "$api/git/matching-refs/tags/v$VERSION" --jq ".[] | select(.ref == \"refs/tags/v$VERSION\") | .object.sha")
-          if [[ -n "$tagged" && "$tagged" != "$C" ]]; then
+          if [[ -z "$tagged" ]] || [[ "$tagged" != "$C" && "$(gh api "$api/git/commits/$tagged" --jq '.parents[0].sha')" != "$C" ]]; then
+            echo "::error::v$VERSION is tagged on ${tagged:-nothing}, not on this release's C $C or its pinning child"
+            exit 1
+          fi
+          if [[ "$tagged" != "$C" ]]; then
             gh api "$api/contents/binary.json?ref=$tagged" -H 'Accept: application/vnd.github.raw' >binary.json
           fi
 
@@ -600,12 +632,14 @@ jobs:
       LOCK: ${{ needs.pick.outputs.lock }}
       C: ${{ needs.pick.outputs.c }}
       VERSION: ${{ needs.pick.outputs.version }}
+      # The tag is this release's if this run made it (its release job ran) or held the lock before this attempt.
+      OURS: ${{ needs.pick.outputs.resumed != '' || (needs.release.result != 'skipped' && needs.release.result != '') }}
     steps:
       - run: |
           set -euo pipefail
           api="repos/$GITHUB_REPOSITORY"
           tag=$(gh api "$api/git/matching-refs/tags/v$VERSION" --jq ".[] | select(.ref == \"refs/tags/v$VERSION\") | .object.sha")
-          if [[ -n "$tag" ]] && [[ "$tag" == "$C" || "$(gh api "$api/git/commits/$tag" --jq '.parents[0].sha')" == "$C" ]]; then
+          if [[ -n "$tag" && "$OURS" == true ]] && [[ "$tag" == "$C" || "$(gh api "$api/git/commits/$tag" --jq '.parents[0].sha')" == "$C" ]]; then
             echo "v$VERSION is tagged: the lock stays, and the next dispatch re-runs what failed." | tee -a "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
