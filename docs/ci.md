@@ -38,7 +38,7 @@ How CI is laid out, what a red main means and how to forward-fix it.
   A change aimed at one of these can ask for it before merging:
   `scripts/ci/dispatch.sh ci integration <branch>`. For Kani that is `ci lint <branch>`, which runs
   every harness (at a commit from before 2026-12-13 it runs none).
-- **Bazel**: BuildBuddy can run tests and clippy as a second, optional check ([bazel.md](bazel.md)). <!-- strip:bazel -->
+- **Bazel**: the `bazel` workflow runs tests and clippy on grotz as a second, optional check ([bazel.md](bazel.md)). <!-- strip:bazel -->
 - **Attestations**: a PR whose head the pre-push gate signed (`scripts/prepush.sh --attest`) gets an
   `attest` job that verifies the signature. For now it only reports; no job is skipped on its account
   ([attest.md](attest.md)).

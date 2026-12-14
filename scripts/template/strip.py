@@ -66,8 +66,8 @@ def line(path, text):
 
 COMPONENTS = {
     "bazel": Component(
-        summary="the Bazel build and its BuildBuddy setup (MODULE.bazel, BUILD files, bazel/, "
-        "buildbuddy.yaml) and docs/bazel.md; Cargo is untouched",
+        summary="the Bazel build and its CI (MODULE.bazel, BUILD files, bazel/, "
+        ".github/workflows/bazel.yml) and docs/bazel.md; Cargo is untouched",
         paths=(
             ".bazelignore",
             ".bazelrc",
@@ -75,7 +75,7 @@ COMPONENTS = {
             "BUILD.bazel",
             "MODULE.bazel",
             "bazel",
-            "buildbuddy.yaml",
+            ".github/workflows/bazel.yml",
             "docs/bazel.md",
             "tools/ci-spikes/scripts/bazel-bench.py",
             "apps/rb/BUILD.bazel",
