@@ -114,10 +114,13 @@ step_missing() {
 # their users and tests the changed crates, on the dev profile. A changed file that no Rust check
 # needs (ci/paths.txt) is passed as `--ignore`; one that a crate's tests read is in that crate's
 # `[package.metadata.one-unit] reads`. Exit 0 skips clippy and test, 1 and 2 stop the gate, and
-# 125 (it can't tell) or any other code runs them as before: never a pass.
+# 125 (it can't tell) or any other code runs them as before: never a pass. Its limits: dependents'
+# tests don't run, and tests run under `cargo test`, not nextest, so no leak or hang timeout.
 affected_cmd() {
   local cmd path needs
-  cmd="\"\$(scripts/ci/pinned-binary.sh tinkworks/one-unit)\" affected $(printf %q "${PREPUSH_BASE:-origin/main}")"
+  # one-unit runs cargo without --locked, so a stale Cargo.lock is refused first: the failure
+  # (101) falls back to clippy, which names it.
+  cmd="cargo metadata --locked --format-version 1 >/dev/null && \"\$(scripts/ci/pinned-binary.sh tinkworks/one-unit)\" affected $(printf %q "${PREPUSH_BASE:-origin/main}")"
   while IFS=$'\t' read -r path needs; do
     [[ -n "$path" && " $needs " != *" rust "* ]] || continue
     cmd="$cmd --ignore $(printf %q "$path")"

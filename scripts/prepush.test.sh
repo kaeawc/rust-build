@@ -100,7 +100,7 @@ expect_plan "${QUICK_STEPS/affected /}" quick "*"
 # `one-unit affected` is told to ignore the changed files that no Rust check needs (ci/paths.txt),
 # and only those: a file a test reads is in its crate's `reads`, and a Rust file is never ignored.
 got="$(PREPUSH_BASE=main PREPUSH_CHANGED=$'README.md\ndocs/a guide.md\nscripts/lint.sh\ncrates/rb-core/src/lib.rs\nscripts/ci/changes.sh\nchangelog.d/x.fixed.md' affected_cmd)"
-want="\"\$(scripts/ci/pinned-binary.sh tinkworks/one-unit)\" affected main --ignore docs/a\\ guide.md --ignore scripts/lint.sh --ignore changelog.d/x.fixed.md"
+want="cargo metadata --locked --format-version 1 >/dev/null && \"\$(scripts/ci/pinned-binary.sh tinkworks/one-unit)\" affected main --ignore docs/a\\ guide.md --ignore scripts/lint.sh --ignore changelog.d/x.fixed.md"
 [[ "$got" == "$want" ]] || fail "affected_cmd: want [$want], got [$got]"
 # Without a prebuilt one-unit for the machine, the step says so and is skipped.
 intel=$(mktemp -d)
