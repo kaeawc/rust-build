@@ -33,8 +33,9 @@ KEEP = (
     "scripts/ci/pinned-binary.sh",
     "scripts/ci/result.sh",
 )
-# The released tools a new tool's CI runs from its first commit, pinned in its ci/tools.txt.
-PINNED = ("lock-rules", "repo-rules")
+# The released tools a new tool runs from its first commit, pinned in its ci/tools.txt: lock-rules and
+# repo-rules in CI, release-plan in release.yml.
+PINNED = ("lock-rules", "release-plan", "repo-rules")
 
 
 def run(*cmd, cwd):

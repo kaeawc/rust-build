@@ -3,6 +3,11 @@
 Merging a pull request that raises `version` in `Cargo.toml` releases that version: binaries on GitHub, then
 the crate on crates.io. Nobody runs `cargo publish`, and no token is stored anywhere.
 
+[release-plan](https://github.com/tinkworks/release-plan) decides, in the workflow's `plan` job: a push to `main`
+releases the version if it has no `v<version>` tag, whichever push raised it (`push --untagged`). A version below
+one that has a tag fails the run, and nothing is published. The job runs the release-plan that `ci/tools.txt` and
+`ci/tools.sha256` pin, never the code being released, in release-plan's own repository too.
+
 This file and `.github/workflows/release.yml` are the same in every tool made from tinkworks/rust-build. Change them
 there (`.claude/skills/new-tool/release/`) and copy them to all the tools, never in one tool alone.
 
@@ -35,8 +40,8 @@ Rerun only the failed jobs of the same run, within 30 days: `gh run rerun <run i
 them: once the tag exists, that run skips crates.io.
 
 - **No tag yet:** nothing is out. If a rerun doesn't help, fix the code with a pull request that also raises the
-  version, or revert the version change to give up. Don't leave it: until then, any merge that touches
-  `Cargo.toml` or `release.yml`, even a dependency update, releases the version.
+  version, or give up by setting it back to the last version released (any lower fails `plan`). Don't leave it:
+  until then, any merge that touches `Cargo.toml` or `release.yml`, even a dependency update, releases the version.
 - **Tagged, but not on crates.io:** the rerun publishes it, and does nothing if it is already there.
 - **A bad version is out:** release a fixed one. Tags and published versions never change. The owner can
   `cargo yank` the bad one, which keeps new projects from picking it up.
