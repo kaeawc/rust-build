@@ -87,10 +87,12 @@ env:
       h=$(grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' <<<"$tags" | sort -V | tail -1 || true)
       echo "${h:-none}"
     }
-    # ci.yml's verdict at exactly this commit: its newest push run on main, whose latest attempt counts.
+    # ci.yml's verdict at exactly this commit: its newest push run on main, whose latest attempt counts. Any
+    # conclusion other than success or cancelled (timed_out, startup_failure, ...) is a failure to release-plan.
     verdict() {
       gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?event=push&branch=main&head_sha=$1&per_page=1" \
-        --jq '.workflow_runs[0] | if . == null then "none" elif .status != "completed" then "pending" else .conclusion end'
+        --jq '.workflow_runs[0] | if . == null then "none" elif .status != "completed" then "pending"
+          elif .conclusion == "success" or .conclusion == "cancelled" then .conclusion else "failure" end'
     }
     # The version at C, the parent of this run's lock $LOCK.
     lock_version() {
