@@ -5,12 +5,15 @@ pull request. Run by scripts/template/new-tool-check.sh."""
 
 import importlib.util
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 
 import releases
 
+# No __pycache__ in files/: scaffold.py copies everything there into a new tool.
+sys.dont_write_bytecode = True
 _spec = importlib.util.spec_from_file_location("bump_scope", Path(__file__).parent / "files/scripts/bump-scope.py")
 bump_scope = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(bump_scope)

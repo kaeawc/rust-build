@@ -95,7 +95,7 @@ def main():
     commit = run("git", "rev-parse", "HEAD", cwd=dest).strip()
     fill = values(dest, a.repo, a.about)
     written = {}
-    for src in sorted(p for p in FILES.rglob("*") if p.is_file()):
+    for src in sorted(p for p in FILES.rglob("*") if p.is_file() and "__pycache__" not in p.parts):
         rel = str(src.relative_to(FILES)).removesuffix(".in")
         # `${{ ... }}` is GitHub's, not ours.
         written[rel] = re.sub(r"(?<!\$)\{\{([\w:./-]+)\}\}", fill, src.read_text())
