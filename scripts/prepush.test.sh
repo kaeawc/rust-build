@@ -85,15 +85,30 @@ rm -rf "$broken"
 expect_plan "script-tests repo-rules" normal scripts/prepush.sh
 expect_plan "script-tests repo-rules" normal .githooks/pre-push
 
-# --quick: fmt, host clippy, tests, and still only what the change affects.
-expect_plan "fmt clippy test" quick crates/rb-tls/src/lib.rs Cargo.lock
+# --quick: fmt, `one-unit affected` in front of host clippy and tests, and still only what the
+# change affects.
+expect_plan "fmt affected clippy test" quick crates/rb-tls/src/lib.rs Cargo.lock
 expect_plan "" quick docs/guide.md
-expect_plan "test" quick README.md
+expect_plan "affected test" quick README.md
 
 # --all, or no merge-base ("*"): everything, whatever changed.
 expect_plan "$ALL_STEPS" all README.md
 expect_plan "$ALL_STEPS" normal "*"
-expect_plan "$QUICK_STEPS" quick "*"
+# Without a merge-base one-unit can't tell either: clippy and the tests run.
+expect_plan "${QUICK_STEPS/affected /}" quick "*"
+
+# `one-unit affected` is told to ignore the changed files that no Rust check needs (ci/paths.txt),
+# and only those: a file a test reads is in its crate's `reads`, and a Rust file is never ignored.
+got="$(PREPUSH_BASE=main PREPUSH_CHANGED=$'README.md\ndocs/a guide.md\nscripts/lint.sh\ncrates/rb-core/src/lib.rs\nscripts/ci/changes.sh\nchangelog.d/x.fixed.md' affected_cmd)"
+want="\"\$(scripts/ci/pinned-binary.sh tinkworks/one-unit)\" affected main --ignore docs/a\\ guide.md --ignore scripts/lint.sh --ignore changelog.d/x.fixed.md"
+[[ "$got" == "$want" ]] || fail "affected_cmd: want [$want], got [$got]"
+# Without a prebuilt one-unit for the machine, the step says so and is skipped.
+intel=$(mktemp -d)
+printf '#!/bin/sh\nif [ "$1" = -m ]; then echo x86_64; else echo Darwin; fi\n' >"$intel/uname"
+chmod +x "$intel/uname"
+out="$(PATH="$intel:$PATH" step_missing affected)"
+rm -rf "$intel"
+[[ "$out" == "one-unit not available: "* ]] || fail "affected isn't skipped without a binary: $out"
 
 # Every planned step has a command.
 for step in $ALL_STEPS; do
@@ -151,11 +166,58 @@ step_missing() { [[ "$1" == one ]] && echo "tool not installed"; return 0; }
 out="$(run_plan "one")" || fail "a skipped step failed the gate"
 grep -q '^prepush: one skipped (tool not installed)$' <<<"$out" || fail "no skip line: $out"
 
+# `one-unit affected`, stubbed: 0 skips clippy and test; 1 and 2 stop the gate; 125, any other
+# code and a missing binary run clippy and test, and are never a pass on their own.
+step_cmd() {
+  case "$1" in
+    affected) echo "echo 'one-unit: affected said $AFFECTED_SAYS'; exit $AFFECTED_RC" ;;
+    clippy) echo "echo clippy-ran; exit $CLIPPY_RC" ;;
+    test) echo "echo test-ran" ;;
+  esac
+}
+step_missing() { return 0; }
+affected_run() { # rc of affected, of clippy -> the gate's output; its exit code in $rc
+  rc=0
+  out="$(AFFECTED_RC=$1 CLIPPY_RC=$2 AFFECTED_SAYS="exit $1" run_plan "affected clippy test")" || rc=$?
+}
+affected_run 0 1
+[[ "$rc" == 0 ]] || fail "affected 0: want exit 0, got $rc: $out"
+grep -q '^prepush: affected ok [0-9.]*s$' <<<"$out" || fail "affected 0: no ok line: $out"
+grep -q '^prepush: clippy skipped (one-unit affected passed)$' <<<"$out" || fail "affected 0: clippy not skipped: $out"
+grep -q '^prepush: test skipped (one-unit affected passed)$' <<<"$out" || fail "affected 0: test not skipped: $out"
+grep -q -e clippy-ran -e test-ran <<<"$out" && fail "affected 0: clippy or test ran: $out"
+for code in 1 2; do
+  affected_run "$code" 0
+  [[ "$rc" == "$code" ]] || fail "affected $code: want exit $code, got $rc: $out"
+  grep -q "^one-unit: affected said exit $code\$" <<<"$out" || fail "affected $code: its output isn't shown: $out"
+  grep -q '^prepush: affected FAILED [0-9.]*s$' <<<"$out" || fail "affected $code: no FAILED line: $out"
+  grep -q '^rerun: ' <<<"$out" || fail "affected $code: no rerun line: $out"
+  grep -q -e clippy-ran -e test-ran <<<"$out" && fail "affected $code: the gate went on: $out"
+done
+for code in 125 3; do
+  affected_run "$code" 0
+  [[ "$rc" == 0 ]] || fail "affected $code, clippy passing: want exit 0, got $rc: $out"
+  grep -q "^one-unit: affected said exit $code\$" <<<"$out" || fail "affected $code: its reason isn't shown: $out"
+  grep -q "^prepush: affected can't tell (exit $code) [0-9.]*s\$" <<<"$out" || fail "affected $code: no can't-tell line: $out"
+  grep -q '^clippy-ran$' <<<"$out" && fail "affected $code: a passing step's output was printed: $out"
+  grep -q '^prepush: clippy ok ' <<<"$out" || fail "affected $code: clippy didn't run: $out"
+  grep -q '^prepush: test ok ' <<<"$out" || fail "affected $code: test didn't run: $out"
+  affected_run "$code" 1
+  [[ "$rc" == 1 ]] || fail "affected $code, clippy failing: want exit 1, got $rc: $out"
+done
+step_missing() { [[ "$1" == affected ]] && echo "one-unit not available"; return 0; }
+affected_run 0 1
+[[ "$rc" == 1 ]] || fail "no one-unit, clippy failing: want exit 1, got $rc: $out"
+grep -q '^prepush: affected skipped (one-unit not available)$' <<<"$out" || fail "no one-unit: no skip line: $out"
+affected_run 0 0
+[[ "$rc" == 0 ]] || fail "no one-unit, clippy passing: want exit 0, got $rc: $out"
+grep -q '^prepush: test ok ' <<<"$out" || fail "no one-unit: test didn't run: $out"
+
 # End to end: a change no step covers exits at once with nothing run.
 out="$(PREPUSH_CHANGED='' bash "$here/prepush.sh")" || fail "nothing-to-check run failed"
 [[ "$out" == "prepush: nothing to check (no file this gate covers changed)" ]] || fail "nothing-to-check output: $out"
 out="$(PREPUSH_CHANGED=crates/rb-core/src/lib.rs bash "$here/prepush.sh" --quick --plan | tr '\n' ' ')"
-[[ "$out" == "fmt clippy test " ]] || fail "--quick --plan: $out"
+[[ "$out" == "fmt affected clippy test " ]] || fail "--quick --plan: $out"
 rc=0
 bash "$here/prepush.sh" --quick --all >/dev/null 2>&1 || rc=$?
 [[ "$rc" == 2 ]] || fail "--quick --all: want exit 2, got $rc"

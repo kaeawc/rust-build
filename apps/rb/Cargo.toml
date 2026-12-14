@@ -71,6 +71,30 @@ rb-testkit.workspace = true
 # `cargo binstall rb`: download the release archive instead of compiling. Names and layout match
 # scripts/release/package-cli.sh (`rb-<ver>-<target>/rb`, no `v` in the archive name);
 # scripts/release/check-binstall.sh checks them against every release's archives.
+# What the tests read outside this crate (ci/runtime-reads.txt and e2e's repo_file reads), so
+# `one-unit affected` (scripts/prepush.sh --quick) tests this crate when one of them changes: the
+# documents and tables e2e checks against the code, the release scripts, every crate's sources and
+# every Cargo.toml (the license test).
+[package.metadata.one-unit]
+reads = [
+    "../../.claude/skills/new-tool/files/Cargo.toml",
+    "../../.github/workflows/ci.yml",
+    "../../AGENTS.md",
+    "../../BUILD.bazel", # strip:bazel
+    "../../CONTRIBUTING.md",
+    "../../MODULE.bazel", # strip:bazel
+    "../../README.md",
+    "../../crates",
+    "../../deny.toml",
+    "../../desktop/Cargo.toml", # strip:desktop
+    "../../docker-compose.yml",
+    "../../docs/benchmarks.md",
+    "../../fuzz/Cargo.toml", # strip:fuzz
+    "../../scripts/leak-check.sh",
+    "../../scripts/release",
+    "../../tools",
+]
+
 [package.metadata.binstall]
 pkg-url = "{ repo }/releases/download/v{ version }/rb-{ version }-{ target }.tar.gz"
 bin-dir = "rb-{ version }-{ target }/{ bin }{ binary-ext }"

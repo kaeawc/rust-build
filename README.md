@@ -236,7 +236,9 @@ and the unsafe-boundary check, then `cargo shear`, clippy (default and `--all-fe
 tests, plus `cargo deny` when a manifest, `Cargo.lock` or `deny.toml` changed. Tests also run for
 the files they read, such as this one. It prints a `start` line before each step and its wall time
 after, stops at the first failure with that step's output and a `rerun:` command, and ends with the
-slowest steps. `--quick` keeps fmt, clippy and tests; `--plan` lists the steps without running them.
+slowest steps. `--quick` keeps fmt, clippy and tests, and runs `one-unit affected` first: clippy for
+the changed crates and their users, tests for the changed crates. Clippy and tests of the whole
+workspace run only when it can't tell. `--plan` lists the steps without running them.
 <!-- strip:web begin -->
 It adds the ts-rs drift check when a DTO crate changed, and `make web-test` for `web/`.
 <!-- strip:web end -->

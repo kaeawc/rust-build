@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # The pre-push gate: CI's own commands, fastest first, only the ones your change can affect,
 # stopping at the first failure. Usage: scripts/prepush.sh [--quick] [--all] [--plan] [--attest]
-#   --quick  fmt, host clippy and tests only (still change-aware)
+#   --quick  fmt, host clippy and tests only (still change-aware): `one-unit affected` first, and
+#            clippy and the tests of the whole workspace only when it can't tell or isn't there
 #   --all    every step, whatever changed (what `make ci` runs)
 #   --plan   print the steps it would run, run nothing
 #   --attest check HEAD in a clean worktree of the commit, sign the result into refs/attest/<sha>
@@ -30,7 +31,7 @@ desktop-clippy desktop-test # strip:desktop
 "
 QUICK_STEPS="fmt
 fmt-desktop # strip:desktop
-clippy test"
+affected clippy test"
 # Checks of CI's `static` job that run only there, each with the reason. Every other check of that
 # job is a step above (static_checks), and scripts/prepush.test.sh compares the two lists with the
 # workflow, so a check added to one side alone fails it.
@@ -48,6 +49,7 @@ step_cmd() {
     # rustfmt directly (not cargo fmt) so the desktop workspace's Rune git dep isn't fetched. # strip:desktop
     fmt-desktop) echo "rustfmt --check --edition 2024 desktop/src/main.rs" ;; # strip:desktop
     script-tests) echo "bash scripts/prepush.test.sh" ;;
+    affected) affected_cmd ;;
     # --all only: its findings depend on the installed tools' versions (pins: ci/tools.txt).
     lint-scripts) echo "scripts/lint.sh" ;;
     unsafe) echo "scripts/check-unsafe.sh" ;;
@@ -86,6 +88,11 @@ static_checks() {
 step_missing() {
   case "$1" in
     deny) command -v cargo-deny >/dev/null 2>&1 || echo "cargo-deny not installed: make tools" ;;
+    # Any failure to get it (no prebuilt binary, a failed download, a wrong SHA-256) only costs time:
+    # clippy and the tests of the whole workspace run instead.
+    affected)
+      "$PREPUSH_DIR/ci/pinned-binary.sh" tinkworks/one-unit >/dev/null 2>&1 ||
+        echo "one-unit not available: scripts/ci/pinned-binary.sh tinkworks/one-unit" ;;
     unsafe)
       if ! python3 -c 'import tomllib' 2>/dev/null; then
         echo "needs python 3.11 or newer on PATH"
@@ -101,6 +108,21 @@ step_missing() {
     web) command -v bun >/dev/null 2>&1 || echo "bun not installed" ;; # strip:web
   esac
   return 0
+}
+
+# --quick's first check: `one-unit affected` (pinned in ci/tools.txt) lints the changed crates and
+# their users and tests the changed crates, on the dev profile. A changed file that no Rust check
+# needs (ci/paths.txt) is passed as `--ignore`; one that a crate's tests read is in that crate's
+# `[package.metadata.one-unit] reads`. Exit 0 skips clippy and test, 1 and 2 stop the gate, and
+# 125 (it can't tell) or any other code runs them as before: never a pass.
+affected_cmd() {
+  local cmd path needs
+  cmd="\"\$(scripts/ci/pinned-binary.sh tinkworks/one-unit)\" affected $(printf %q "${PREPUSH_BASE:-origin/main}")"
+  while IFS=$'\t' read -r path needs; do
+    [[ -n "$path" && " $needs " != *" rust "* ]] || continue
+    cmd="$cmd --ignore $(printf %q "$path")"
+  done < <(changed_files | "$PREPUSH_DIR/ci/changes.sh" --needs)
+  echo "$cmd"
 }
 
 # Files that differ from the base: committed since the merge-base, uncommitted, untracked.
@@ -159,6 +181,11 @@ plan_steps() {
   steps="$ALL_STEPS"
   [[ "$mode" == quick ]] && steps="$QUICK_STEPS"
   for step in $steps; do
+    if [[ "$step" == affected ]]; then
+      # Without a merge-base it can't tell either.
+      [[ "$all" == 0 && ("$rust" == 1 || "$test" == 1) ]] && echo "$step"
+      continue
+    fi
     if [[ "$all" == 1 ]]; then echo "$step"; continue; fi
     case "$step" in
       test) [[ "$rust" == 1 || "$test" == 1 ]] && echo "$step" ;;
@@ -225,6 +252,16 @@ run_step() {
   start="$(now_ms)"
   bash -c "$cmd" >"$log" 2>&1 || rc=$?
   elapsed=$(($(now_ms) - start))
+  TIMINGS="${TIMINGS}${elapsed} ${step}"$'\n'
+  if [[ "$step" == affected && "$rc" != 0 && "$rc" != 1 && "$rc" != 2 ]]; then
+    # 125, or a code one-unit doesn't document: no answer, so the checks it stands for run.
+    grep '^one-unit: ' "$log" | tail -n 20 || true
+    timing_line "$step" "can't tell (exit $rc)" "$elapsed"
+    echo "prepush: clippy and test check the whole workspace instead"
+    rm -f "$log"
+    return 0
+  fi
+  [[ "$step" == affected && "$rc" == 0 ]] && AFFECTED=pass
   if [[ "$rc" == 0 ]]; then
     timing_line "$step" ok "$elapsed"
   else
@@ -233,7 +270,6 @@ run_step() {
     echo "rerun: $cmd"
   fi
   rm -f "$log"
-  TIMINGS="${TIMINGS}${elapsed} ${step}"$'\n'
   return "$rc"
 }
 
@@ -241,12 +277,17 @@ run_step() {
 run_plan() {
   local plan="$1" step why rc=0 start
   TIMINGS=""
+  AFFECTED=""
   if [[ -z "$plan" ]]; then
     echo "prepush: nothing to check (no file this gate covers changed)"
     return 0
   fi
   start="$(now_ms)"
   for step in $plan; do
+    if [[ "$AFFECTED" == pass && ("$step" == clippy || "$step" == test) ]]; then
+      echo "prepush: $step skipped (one-unit affected passed)"
+      continue
+    fi
     why="$(step_missing "$step")"
     if [[ -n "$why" ]]; then
       echo "prepush: $step skipped ($why)"
