@@ -6,8 +6,10 @@
     .claude/skills/new-tool/releases.py pin DIR          # copy this template's pins into a tool's ci/
     .claude/skills/new-tool/releases.py table            # which of the tools each repository uses
 
-`release/` holds RELEASING.md and the release workflow. `add` fills in this template's action pins; the
-tool must pin release-plan (its `plan` job runs it through scripts/pinned-binary.sh).
+`release/` holds RELEASING.md and the release workflow; `files/scripts/bump-scope.py` goes with them, the
+check CI runs on the release's bump pull request. `add` fills in this template's action pins; the tool must
+pin release-plan (its `pick` job runs it through scripts/pinned-binary.sh), and its ci.yml must have the
+`scope` job that runs bump-scope.py, so the bump pull request can merge while main is red.
 `check` ignores pins, which Dependabot raises in each repository on its own, and lists every file that
 differs; it needs `gh`. Without REPO it looks at the tools in TOOLS.
 
@@ -26,7 +28,12 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
 RELEASE = Path(__file__).resolve().parent / "release"
-FILES = {"RELEASING.md": "RELEASING.md", "release.yml": ".github/workflows/release.yml"}
+# Where each file comes from, here, and where it goes in a tool.
+FILES = {
+    RELEASE / "RELEASING.md": "RELEASING.md",
+    RELEASE / "release.yml": ".github/workflows/release.yml",
+    RELEASE.parent / "files/scripts/bump-scope.py": "scripts/bump-scope.py",
+}
 # Every tool with releases.
 TOOLS = (
     "tinkworks/ci-setup",
@@ -52,7 +59,7 @@ def pins():
 
 
 def cannot_plan(has_pinned_binary, tools_txt):
-    """Why release.yml can't run in a tool, or None: its `plan` job runs the release-plan that
+    """Why release.yml can't run in a tool, or None: its `pick` job runs the release-plan that
     scripts/pinned-binary.sh downloads at the version ci/tools.txt pins. `tools_txt` is None without one."""
     if not has_pinned_binary:
         return "no scripts/pinned-binary.sh"
@@ -62,15 +69,28 @@ def cannot_plan(has_pinned_binary, tools_txt):
     return None
 
 
+def cannot_bump(ci_yml):
+    """Why the release's bump pull request couldn't merge while main is red, or None: the tool's ci.yml has to
+    judge it by its own diff (the template's `scope` job). `ci_yml` is None without one."""
+    if ci_yml is None:
+        return "no .github/workflows/ci.yml"
+    if "scripts/bump-scope.py" not in ci_yml:
+        return "no `scope` job in ci.yml: copy it from the template's files/.github/workflows/ci.yml"
+    return None
+
+
 def add(dest):
     if not (dest / "Cargo.toml").is_file():
         sys.exit(f"releases: {dest} isn't a tool: no Cargo.toml")
     tools = dest / "ci/tools.txt"
     if why := cannot_plan((dest / "scripts/pinned-binary.sh").is_file(), tools.read_text() if tools.is_file() else None):
         sys.exit(f"releases: release.yml runs the pinned release-plan, and {dest} has {why}")
+    ci = dest / ".github/workflows/ci.yml"
+    if why := cannot_bump(ci.read_text() if ci.is_file() else None):
+        sys.exit(f"releases: the release's bump pull request needs ci.yml to judge it alone, and {dest} has {why}")
     known = pins()
     for src, rel in FILES.items():
-        text = re.sub(r"\{\{action:([\w./-]+)\}\}", lambda m: m[1] + known[m[1]], (RELEASE / src).read_text())
+        text = re.sub(r"\{\{action:([\w./-]+)\}\}", lambda m: m[1] + known[m[1]], src.read_text())
         (dest / rel).parent.mkdir(parents=True, exist_ok=True)
         (dest / rel).write_text(text)
         print(f"wrote {dest / rel}")
@@ -93,7 +113,7 @@ def check(repos):
     different = False
     for repo in repos:
         for src, path in FILES.items():
-            want = re.sub(r"\{\{action:([\w./-]+)\}\}", r"\1", (RELEASE / src).read_text())
+            want = re.sub(r"\{\{action:([\w./-]+)\}\}", r"\1", src.read_text())
             got = on_main(repo, path)
             have = None if got is None else re.sub(PIN, "", got)
             if have == want:
