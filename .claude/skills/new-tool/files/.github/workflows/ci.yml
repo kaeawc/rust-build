@@ -36,7 +36,7 @@ env:
 
 jobs:
   # The Release workflow's bump pull request (branch release-bump) only moves versions after a release, and
-  # holds the release lock until it merges: when its diff is only that (scripts/bump-scope.py), the build
+  # holds the release lock until it merges: when its diff is only that (`release-plan scope`), the build
   # is skipped, so a red main can't hold the lock. Anything else in it is a full run.
   scope:
     if: github.event_name == 'pull_request' && github.head_ref == 'release-bump' && github.event.pull_request.head.repo.full_name == github.repository
@@ -49,17 +49,29 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 2 # the pull request merged into main, and that main
-      # main's copy of the script, never the pull request's: the diff it judges can't change the judge. A main
-      # without one yet is a full run.
+          fetch-tags: true # the released tag's binary.json
+      # main's pinned release-plan (its ci/tools.txt, ci/tools.sha256 and scripts/pinned-binary.sh), never the
+      # pull request's: the diff it judges can't change the judge. A main without one that has `scope` yet is a
+      # full run. A tool with an action (binary.json and scripts/pin-binary.sh on main) may change binary.json
+      # only to the released tag's copy, the highest vX.Y.Z; any other tool not at all.
       - id: scope
         run: |
           set -euo pipefail
-          if ! script=$(git show HEAD^1:scripts/bump-scope.py 2>/dev/null); then
-            echo "main has no scripts/bump-scope.py yet: a full run"
-            echo "only=false" >>"$GITHUB_OUTPUT"
-            exit 0
+          full() { echo "$*: a full run"; echo "only=false" >>"$GITHUB_OUTPUT"; exit 0; }
+          main="$RUNNER_TEMP/main"
+          mkdir -p "$main/ci" "$main/scripts"
+          for f in ci/tools.txt ci/tools.sha256 scripts/pinned-binary.sh; do
+            git show "HEAD^1:$f" >"$main/$f" 2>/dev/null || full "main has no $f yet"
+          done
+          grep -q '^release-plan ' "$main/ci/tools.txt" || full "main pins no release-plan yet"
+          plan=$(PINNED_DIR="$RUNNER_TEMP/tools" bash "$main/scripts/pinned-binary.sh" tinkworks/release-plan)
+          "$plan" scope --help >/dev/null 2>&1 || full "main's release-plan has no scope yet (0.4.0 has)"
+          args=(scope --base HEAD^1 --head HEAD)
+          if git cat-file -e HEAD^1:binary.json 2>/dev/null && git cat-file -e HEAD^1:scripts/pin-binary.sh 2>/dev/null; then
+            released=$(git tag --list 'v*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1 || true)
+            if [[ -n "$released" ]]; then args+=(--binary-json "$released:binary.json"); fi
           fi
-          python3 -I -c "$script" HEAD^1 HEAD >>"$GITHUB_OUTPUT"
+          "$plan" "${args[@]}" | tee -a "$GITHUB_OUTPUT"
 
   rust:
     needs: scope
