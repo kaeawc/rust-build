@@ -1,8 +1,9 @@
-# Bazel and BuildBuddy
+# Bazel and grotz
 
 A second way to build and test the workspace, next to Cargo. Bazel reuses the result of any
-compile, lint or test whose inputs haven't changed, and BuildBuddy shares those results between
-pull requests, main and your machine, and runs the rest on its own machines.
+compile, lint or test whose inputs haven't changed, and [grotz](https://github.com/tinkworks/grotz), our
+own build machine on Fly.io, shares those results between pull requests, main and your machine, and
+runs the rest.
 
 ```bash
 bazel test //...                    # every crate's unit tests, and the e2e suite
@@ -12,33 +13,35 @@ bazel test //crates/rb-core:unit    # one crate
 
 `bazelisk` (or a `bazel` that reads `.bazelversion`) is the only thing to install.
 
-## Using BuildBuddy
+## Using grotz
 
-Put your API key in `user.bazelrc` at the repository root. Git ignores that file; never commit the
-key.
+Put grotz's address and key in `user.bazelrc` at the repository root. Git ignores that file; never
+commit either: whoever knows the address can wake the machine, and the key lets them build on it.
 
 ```
-build --remote_header=x-buildbuddy-api-key=<key>
-build --bes_header=x-buildbuddy-api-key=<key>
+build:cache --remote_cache=grpcs://<app>.fly.dev
+build:cache --remote_header=x-grotz-key=<key>
+build:rbe --remote_executor=grpcs://<app>.fly.dev
 ```
 
 | Flag | What it does |
 | --- | --- |
-| `--config=cache` | Builds here, sharing results through BuildBuddy's cache |
-| `--config=rbe` | Builds and tests on BuildBuddy's x86_64 Linux machines |
+| `--config=cache` | Builds here, sharing results through grotz's cache |
+| `--config=rbe` | Builds and tests on grotz's x86_64 Linux machine |
 
-CI is `buildbuddy.yaml`: one `bazel` check on every pull request and every commit on main. It
-starts once the repository is linked on BuildBuddy's Workflows page. It isn't part of the required
-`ci` check.
+grotz sleeps after 10 minutes without a build, and the first call wakes it, which takes a few seconds.
+It has one worker with 8 slots, so `--config=rbe` uses `--jobs=8`.
 
-A pull request from a fork runs main's `buildbuddy.yaml` without the API key, so it can't write to the
-shared cache, and the check may fail for lack of one. **Read a fork's `buildbuddy.yaml`, `.bazelrc` and
-`MODULE.bazel` before approving its pull request:** an approving review from someone with write access
-makes BuildBuddy run the fork's own version with the key.
+CI is `.github/workflows/bazel.yml`: one `bazel` check on every pull request and every commit on main,
+with the address and key in the repository secrets `GROTZ_APP` and `GROTZ_KEY`. It isn't part of the
+required `ci` check.
+
+A pull request from a fork gets no secrets, so its `bazel` check builds on GitHub's runner without the
+shared cache, and can't write to it.
 
 ## Is it faster?
 
-On a 4 vCPU machine ([Z1–Z28](benchmarks.md#cargo-and-bazel)), without BuildBuddy's machines, and with
+On a 4 vCPU machine ([Z1–Z28](benchmarks.md#cargo-and-bazel)), without remote machines, and with
 Cargo set up as in CI (not incremental). A plain `cargo t` on your own machine is incremental, so
 Bazel gains less there:
 
