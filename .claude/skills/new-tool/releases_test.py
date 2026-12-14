@@ -42,6 +42,16 @@ class Pinned(unittest.TestCase):
             releases.pinned("repo-rules 0.3.0 -\n", TOOLS_SHA256, ["repo-rules"])
 
 
+class CannotPlan(unittest.TestCase):
+    def test_a_tool_that_pins_release_plan_can_plan(self):
+        self.assertIsNone(releases.cannot_plan(True, "release-plan 0.3.0 -\n"))
+
+    def test_without_pinned_binary_or_a_release_plan_line_it_cannot(self):
+        self.assertIn("pinned-binary.sh", releases.cannot_plan(False, "release-plan 0.3.0 -\n"))
+        self.assertIn("no release-plan", releases.cannot_plan(True, None))
+        self.assertIn("no release-plan", releases.cannot_plan(True, TOOLS_TXT + "# release-plan 0.3.0 -\n"))
+
+
 class Uses(unittest.TestCase):
     def test_a_tools_txt_line(self):
         self.assertEqual(releases.uses([TOOLS_TXT], "repo-rules"), {"0.2.0"})

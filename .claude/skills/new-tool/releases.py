@@ -6,7 +6,8 @@
     .claude/skills/new-tool/releases.py pin DIR          # copy this template's pins into a tool's ci/
     .claude/skills/new-tool/releases.py table            # which of the tools each repository uses
 
-`release/` holds RELEASING.md and the release workflow. `add` fills in this template's action pins.
+`release/` holds RELEASING.md and the release workflow. `add` fills in this template's action pins; the
+tool must pin release-plan (its `plan` job runs it through scripts/pinned-binary.sh).
 `check` ignores pins, which Dependabot raises in each repository on its own, and lists every file that
 differs; it needs `gh`. Without REPO it looks at the tools in TOOLS.
 
@@ -50,9 +51,23 @@ def pins():
     return dict(re.findall(rf"uses: ([\w./-]+)({PIN})", text))
 
 
+def cannot_plan(has_pinned_binary, tools_txt):
+    """Why release.yml can't run in a tool, or None: its `plan` job runs the release-plan that
+    scripts/pinned-binary.sh downloads at the version ci/tools.txt pins. `tools_txt` is None without one."""
+    if not has_pinned_binary:
+        return "no scripts/pinned-binary.sh"
+    names = [line.split()[0] for line in (tools_txt or "").splitlines() if line.split()[:1] and line[0] != "#"]
+    if "release-plan" not in names:
+        return "no release-plan in ci/tools.txt: add its line, then `releases.py pin`"
+    return None
+
+
 def add(dest):
     if not (dest / "Cargo.toml").is_file():
         sys.exit(f"releases: {dest} isn't a tool: no Cargo.toml")
+    tools = dest / "ci/tools.txt"
+    if why := cannot_plan((dest / "scripts/pinned-binary.sh").is_file(), tools.read_text() if tools.is_file() else None):
+        sys.exit(f"releases: release.yml runs the pinned release-plan, and {dest} has {why}")
     known = pins()
     for src, rel in FILES.items():
         text = re.sub(r"\{\{action:([\w./-]+)\}\}", lambda m: m[1] + known[m[1]], (RELEASE / src).read_text())

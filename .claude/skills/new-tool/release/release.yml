@@ -1,7 +1,8 @@
 name: Release
 
 # A push to main whose Cargo.toml version has no `v<version>` tag is a release: build the binaries,
-# create the GitHub release, publish to crates.io. Any other push stops after `plan`. A pull
+# create the GitHub release, publish to crates.io. A version below one that is out fails `plan`
+# (release-plan, pinned in ci/tools.txt). Any other push stops after `plan`. A pull
 # request that touches this file, and a manual run, build everything and publish nothing.
 #
 # Nothing is published unless CI passes at this commit. It runs here, because main's own CI run can
@@ -41,22 +42,29 @@ jobs:
       - uses: {{action:actions/checkout}}
         with:
           persist-credentials: false
+          fetch-depth: 0 # release-plan needs every tag, and refuses a shallow clone
+      # release-plan decides: a push releases a version that has no tag (`--untagged`), and fails on one
+      # that went down. It is the release pinned in ci/tools.txt and ci/tools.sha256, never this commit's
+      # code, so release-plan can release a fix of itself.
       - id: plan
         env:
-          GH_TOKEN: ${{ github.token }}
+          BEFORE: ${{ github.event.before }}
         run: |
           set -euo pipefail
-          package=$(RUSTUP_TOOLCHAIN=stable cargo metadata --no-deps --format-version 1 | jq -c '.packages[0]')
-          name=$(jq -r .name <<<"$package")
-          version=$(jq -r .version <<<"$package")
-          # Fails on an API error, rather than reading it as "no such tag".
-          tagged=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/v$version" \
-            --jq "any(.[]; .ref == \"refs/tags/v$version\")")
+          name=$(RUSTUP_TOOLCHAIN=stable cargo metadata --no-deps --format-version 1 | jq -r '.packages[0].name')
+          plan=$(scripts/pinned-binary.sh tinkworks/release-plan)
+          event=(manual)
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then event=(push --untagged --before "$BEFORE"); fi
+          rc=0
+          decision=$("$plan" "${event[@]}" 2>"$RUNNER_TEMP/err") || rc=$?
+          if ((rc)); then sed 's/^/::error::/' "$RUNNER_TEMP/err"; exit "$rc"; fi
+          field() { sed -n "s/^$1=//p" <<<"$decision"; }
+          version=$(field version)
           release=false
-          if [[ "$GITHUB_EVENT_NAME" == push && "$tagged" == false ]]; then release=true; fi
+          if [[ "$(field mode)" == release ]]; then release=true; fi
           build=$release
           if [[ "$GITHUB_EVENT_NAME" != push ]]; then build=true; fi
-          echo "$name $version: tagged=$tagged build=$build release=$release" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "$name $version: $(field mode), $(field why); build=$build release=$release" | tee -a "$GITHUB_STEP_SUMMARY"
           {
             echo "name=$name"
             echo "version=$version"

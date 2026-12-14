@@ -22,7 +22,7 @@ cd "$dir/my-tool"
 [[ "$(git rev-list --count HEAD)" == 1 ]] || fail "expected one commit"
 ! git grep -nE '(^|[^$])\{\{' || fail "a placeholder is left"
 ! git grep -niE 'rust-build|kaeawc|\brb[-_]' | grep -v 'tinkworks/lock-rules\|tinkworks/repo-rules\|tinkworks/ci-setup[@#]\|dependency-name: tinkworks/ci-setup$' || fail "a trace of the template is left"
-for t in lock-rules repo-rules; do grep -q "^$t " ci/tools.txt || fail "ci/tools.txt doesn't pin $t"; done
+for t in lock-rules release-plan repo-rules; do grep -q "^$t " ci/tools.txt || fail "ci/tools.txt doesn't pin $t"; done
 ! git grep -nE 'uses: ' -- .github | grep -vE '@[0-9a-f]{40} # v?[0-9]' || fail "an action isn't pinned"
 
 # The release files fit what was scaffolded, and have their pins.
