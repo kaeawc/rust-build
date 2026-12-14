@@ -2,7 +2,7 @@
 # Scaffolds a throwaway tool from this commit with the new-tool skill and checks what comes out:
 # nothing of the template is left, no placeholder is unfilled, every pin resolved. With --build it
 # also lints and tests it and runs its CI's repo-rules and lock-rules (a minute, needs the network);
-# without, seconds and no build. First, the skill's own tests (releases_test.py).
+# without, seconds and no build. First, the skill's own tests (releases_test.py, bump-scope.py's too).
 set -euo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd)
 dir=$(mktemp -d)
@@ -28,7 +28,7 @@ for t in lock-rules release-plan repo-rules; do grep -q "^$t " ci/tools.txt || f
 # The release files fit what was scaffolded, and have their pins.
 "$root/.claude/skills/new-tool/releases.py" add "$dir/my-tool" >/dev/null
 ! grep -nE '(^|[^$])\{\{' RELEASING.md .github/workflows/release.yml || fail "a placeholder is left in the release files"
-grep -q '^  workflow_call:$' .github/workflows/ci.yml || fail "release.yml can't call ci.yml"
+grep -q 'scripts/bump-scope.py' .github/workflows/ci.yml || fail "ci.yml can't judge the release's bump pull request alone"
 if command -v actionlint >/dev/null; then actionlint; fi
 
 if [[ "${1:-}" == --build ]]; then

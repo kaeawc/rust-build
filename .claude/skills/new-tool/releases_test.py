@@ -1,10 +1,19 @@
 #!/usr/bin/env python3
 """Tests for releases.py's `pin` and `table`, offline: each way a repository pins a tool, as the
-repositories write them today. Run by scripts/template/new-tool-check.sh."""
+repositories write them today. And for files/scripts/bump-scope.py, which CI runs on the release's bump
+pull request. Run by scripts/template/new-tool-check.sh."""
 
+import importlib.util
+import subprocess
+import tempfile
 import unittest
+from pathlib import Path
 
 import releases
+
+_spec = importlib.util.spec_from_file_location("bump_scope", Path(__file__).parent / "files/scripts/bump-scope.py")
+bump_scope = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(bump_scope)
 
 SHA = "a" * 64
 TOOLS_TXT = """\
@@ -50,6 +59,120 @@ class CannotPlan(unittest.TestCase):
         self.assertIn("pinned-binary.sh", releases.cannot_plan(False, "release-plan 0.3.0 -\n"))
         self.assertIn("no release-plan", releases.cannot_plan(True, None))
         self.assertIn("no release-plan", releases.cannot_plan(True, TOOLS_TXT + "# release-plan 0.3.0 -\n"))
+
+
+class CannotBump(unittest.TestCase):
+    def test_a_ci_yml_with_the_scope_job_can_bump(self):
+        self.assertIsNone(releases.cannot_bump("      - run: python3 -I scripts/bump-scope.py HEAD^1 HEAD\n"))
+
+    def test_without_ci_yml_or_its_scope_job_it_cannot(self):
+        self.assertIn("no .github/workflows/ci.yml", releases.cannot_bump(None))
+        self.assertIn("no `scope` job", releases.cannot_bump("jobs:\n  rust:\n"))
+
+
+MANIFEST = """\
+[package]
+name = "my-tool"
+version = "{}"
+edition = "2024"
+
+[dependencies]
+clap = {{ version = "4" }}
+"""
+LOCK = """\
+version = 4
+
+[[package]]
+name = "clap"
+version = "4.5.0"
+
+[[package]]
+name = "my-tool"
+version = "{}"
+dependencies = [
+ "clap",
+]
+"""
+README = """\
+# my-tool
+
+    cargo binstall my-tool@{}
+
+Answers in under a second.
+"""
+
+
+def bump(path, old, new, status="M", modes=("100644", "100644")):
+    return (status, path, *modes, old, new)
+
+
+class BumpScope(unittest.TestCase):
+    def the_bump(self):
+        return [
+            bump("Cargo.toml", MANIFEST.format("0.4.0"), MANIFEST.format("0.4.1")),
+            bump("Cargo.lock", LOCK.format("0.4.0"), LOCK.format("0.4.1")),
+            bump("README.md", README.format("0.3.0"), README.format("0.4.0")),
+            bump("binary.json", '{"version": "0.3.0"}\n', '{"version": "0.4.0"}\n'),
+            bump("CHANGELOG.md", "", "## 0.4.0\n- a fix\n", status="A"),
+            bump("changelog.d/fix.fixed.md", "- a fix\n", "", status="D"),
+        ]
+
+    def test_only_versions_is_only_a_bump(self):
+        self.assertIsNone(bump_scope.why_not(self.the_bump(), "my-tool"))
+
+    def test_another_file_is_a_full_run(self):
+        changes = [*self.the_bump(), bump("src/main.rs", "fn main() {}\n", "fn main() { evil() }\n")]
+        self.assertIn("src/main.rs", bump_scope.why_not(changes, "my-tool"))
+
+    def test_another_line_in_cargo_toml_is_a_full_run(self):
+        old = MANIFEST.format("0.4.0")
+        for new in (
+            old.replace('clap = { version = "4" }', 'clap = { version = "5" }'),
+            old.replace('version = "0.4.0"', 'version = "0.4.1"') + 'build = "build.rs"\n',
+            old.replace('edition = "2024"', 'version = "9.9.9"'),
+        ):
+            self.assertIn("Cargo.toml", bump_scope.why_not([bump("Cargo.toml", old, new)], "my-tool"))
+
+    def test_another_crate_in_cargo_lock_is_a_full_run(self):
+        old = LOCK.format("0.4.0")
+        new = old.replace('version = "4.5.0"', 'version = "4.6.0"')
+        self.assertIn("Cargo.lock", bump_scope.why_not([bump("Cargo.lock", old, new)], "my-tool"))
+
+    def test_a_readme_line_that_changes_more_than_its_version_is_a_full_run(self):
+        old = README.format("0.3.0")
+        new = old.replace("my-tool@0.3.0", "other@0.4.0")
+        self.assertIn("README.md", bump_scope.why_not([bump("README.md", old, new)], "my-tool"))
+
+    def test_a_mode_change_or_a_new_file_is_a_full_run(self):
+        self.assertIsNotNone(bump_scope.why_not([bump("README.md", "a\n", "a\n", modes=("100644", "100755"))], "my-tool"))
+        self.assertIsNotNone(bump_scope.why_not([bump("Cargo.toml", "", "x", status="A")], "my-tool"))
+        self.assertIsNotNone(bump_scope.why_not([bump("changelog.d/sub/x.md", "", "x", status="A")], "my-tool"))
+
+    def test_nothing_is_not_a_bump(self):
+        self.assertIsNotNone(bump_scope.why_not([], "my-tool"))
+
+    def test_the_script_on_a_git_history(self):
+        script = Path(__file__).parent / "files/scripts/bump-scope.py"
+        with tempfile.TemporaryDirectory(prefix="new-tool-bump-scope-") as d:
+            git = ["git", "-C", d, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false"]
+
+            def commit(files, message):
+                for name, text in files.items():
+                    (Path(d) / name).parent.mkdir(parents=True, exist_ok=True)
+                    (Path(d) / name).write_text(text)
+                subprocess.run([*git, "add", "-A"], check=True)
+                subprocess.run([*git, "commit", "-qm", message], check=True)
+
+            def scope(base, head):
+                out = subprocess.run(["python3", "-I", str(script), base, head], cwd=d, check=True, capture_output=True, text=True)
+                return out.stdout.strip()
+
+            subprocess.run(["git", "init", "-q", d], check=True)
+            commit({"Cargo.toml": MANIFEST.format("0.4.0"), "Cargo.lock": LOCK.format("0.4.0"), "README.md": README.format("0.3.0"), "src/main.rs": "fn main() {}\n"}, "base")
+            commit({"Cargo.toml": MANIFEST.format("0.4.1"), "Cargo.lock": LOCK.format("0.4.1"), "README.md": README.format("0.4.0")}, "bump")
+            self.assertEqual(scope("HEAD^1", "HEAD"), "only=true")
+            commit({"src/main.rs": "fn main() { evil() }\n"}, "more")
+            self.assertEqual(scope("HEAD~2", "HEAD"), "only=false")
 
 
 class Uses(unittest.TestCase):

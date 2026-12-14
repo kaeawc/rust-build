@@ -6,7 +6,7 @@ description: Make a new small Rust command-line tool repository from the rust-bu
 # New tool from the template
 
 `scaffold.py` does the mechanical part: it clones the template, runs `strip.py` and `init.py`, deletes
-everything a one-binary tool doesn't need, and leaves 25 files that build, lint and pass. Its CI runs
+everything a one-binary tool doesn't need, and leaves 26 files that build, lint and pass. Its CI runs
 repo-rules and lock-rules from the first commit, and its release workflow release-plan, at the released
 versions this template pins. You do the part that needs judgment: what the tool answers, its code, and its
 two documents.
@@ -70,11 +70,13 @@ Once someone should install it, and the owner agrees:
 .claude/skills/new-tool/releases.py add ~/path/NAME
 ```
 
-This writes the two files every tool releases with: `RELEASING.md`, the instructions, and
-`.github/workflows/release.yml`. In the same pull request, remove `publish = false` from `Cargo.toml` and link
-`RELEASING.md` from the tool's `AGENTS.md`. Merging it releases the version in `Cargo.toml`, so the owner follows
-"Setting up a new tool" in `RELEASING.md` from before the merge on. Then add the repository to `TOOLS` in
-`releases.py`.
+This writes the files every tool releases with: `RELEASING.md`, the instructions, `.github/workflows/release.yml`,
+and `scripts/bump-scope.py`, which the `scope` job of the tool's `ci.yml` runs on the release's bump pull request
+(`add` refuses a tool whose `ci.yml` has no such job: copy it from `files/`). In the same pull request, remove
+`publish = false` from `Cargo.toml` and link `RELEASING.md` from the tool's `AGENTS.md`. Merging it releases
+nothing: a release is dispatched by hand, from the newest commit of `main` that is green on its own, and needs the
+App's secrets, so the owner follows "Setting up a new tool" in `RELEASING.md` first. Then add the repository to
+`TOOLS` in `releases.py`.
 
 ## Keeping it true
 
@@ -88,10 +90,10 @@ This writes the two files every tool releases with: `RELEASING.md`, the instruct
 - `releases.py table` reads every repository's main with `gh` and prints, for this template and each tool in
   `TOOLS`, the tools it uses (an older version than the latest release says so) and the ones it doesn't yet.
 - A fix every tool needs goes in `files/` too, not only in the tool where you found it.
-- Every tool releases the same way. Change `release/` here, copy it to each tool with `releases.py add`, and run
-  `releases.py check`: it names every tool whose files differ. The `plan` job runs release-plan at the version
-  the tool's `ci/tools.txt` pins (`add` refuses a tool that pins none), a release of it even in release-plan's own
-  repository, so a release-plan that can't start can still publish its fix.
+- Every tool releases the same way. Change `release/` (and `files/scripts/bump-scope.py`) here, copy it to each
+  tool with `releases.py add`, and run `releases.py check`: it names every tool whose files differ. The `pick` job
+  runs release-plan at the version the tool's `ci/tools.txt` pins (`add` refuses a tool that pins none), a release
+  of it even in release-plan's own repository, so a release-plan that can't start can still publish its fix.
 - `scripts/template/new-tool-check.sh --build` runs `releases_test.py`, scaffolds a throwaway tool from the
   current commit, and runs its tests, repo-rules and lock-rules. The `Template` workflow runs it on main, and
   on a PR that changes this skill or `scripts/template/`.
