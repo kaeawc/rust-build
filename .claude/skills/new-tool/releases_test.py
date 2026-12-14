@@ -1,8 +1,12 @@
 #!/usr/bin/env python3
-"""Tests for releases.py's `pin` and `table`, offline: each way a repository pins a tool, as the
+"""Tests for releases.py's `pin`, `add` and `table`, offline: each way a repository pins a tool, as the
 repositories write them today. Run by scripts/template/new-tool-check.sh."""
 
+import contextlib
+import io
+import tempfile
 import unittest
+from pathlib import Path
 
 import releases
 
@@ -43,13 +47,66 @@ class Pinned(unittest.TestCase):
 
 
 class CannotPlan(unittest.TestCase):
-    def test_a_tool_that_pins_release_plan_can_plan(self):
-        self.assertIsNone(releases.cannot_plan(True, "release-plan 0.3.0 -\n"))
+    def test_a_tool_that_pins_release_plan_0_4_or_later_can_plan(self):
+        self.assertIsNone(releases.cannot_plan(True, "release-plan 0.4.0 -\n"))
+        self.assertIsNone(releases.cannot_plan(True, TOOLS_TXT + "release-plan           1.0.0     -\n"))
 
     def test_without_pinned_binary_or_a_release_plan_line_it_cannot(self):
-        self.assertIn("pinned-binary.sh", releases.cannot_plan(False, "release-plan 0.3.0 -\n"))
+        self.assertIn("pinned-binary.sh", releases.cannot_plan(False, "release-plan 0.4.0 -\n"))
         self.assertIn("no release-plan", releases.cannot_plan(True, None))
-        self.assertIn("no release-plan", releases.cannot_plan(True, TOOLS_TXT + "# release-plan 0.3.0 -\n"))
+        self.assertIn("no release-plan", releases.cannot_plan(True, TOOLS_TXT + "# release-plan 0.4.0 -\n"))
+
+    def test_a_release_plan_without_lock_pick_and_bump_cannot(self):
+        for line in ("release-plan 0.3.0 -\n", "release-plan 0.3.9 -\n", "release-plan\n", "release-plan latest\n"):
+            with self.subTest(line=line):
+                self.assertIn("0.4.0 or later", releases.cannot_plan(True, line))
+
+
+class CannotBump(unittest.TestCase):
+    def test_the_templates_ci_yml_can_bump(self):
+        ci = Path(__file__).parent / "files/.github/workflows/ci.yml"
+        self.assertIsNone(releases.cannot_bump(ci.read_text()))
+
+    def test_without_ci_yml_or_its_scope_job_it_cannot(self):
+        self.assertIn("no .github/workflows/ci.yml", releases.cannot_bump(None))
+        self.assertIn("no `scope` job", releases.cannot_bump("jobs:\n  rust:\n"))
+        # The scope job before release-plan had `scope`.
+        self.assertIn("no `scope` job", releases.cannot_bump("          script=$(git show HEAD^1:scripts/bump-scope.py)\n"))
+
+
+class Add(unittest.TestCase):
+    def test_writes_the_release_files_and_removes_bump_scope(self):
+        ci = (Path(__file__).parent / "files/.github/workflows/ci.yml").read_text()
+        with tempfile.TemporaryDirectory(prefix="new-tool-add-") as d:
+            tool = Path(d)
+            files = {
+                "Cargo.toml": '[package]\nname = "my-tool"\nversion = "0.1.0"\n',
+                "ci/tools.txt": "release-plan 0.4.0 -\n",
+                "scripts/pinned-binary.sh": "",
+                "scripts/bump-scope.py": "",
+                ".github/workflows/ci.yml": ci,
+            }
+            for rel, text in files.items():
+                (tool / rel).parent.mkdir(parents=True, exist_ok=True)
+                (tool / rel).write_text(text)
+            with contextlib.redirect_stdout(io.StringIO()):
+                releases.add(tool)
+            self.assertFalse((tool / "scripts/bump-scope.py").exists())
+            workflow = (tool / ".github/workflows/release.yml").read_text()
+            self.assertNotIn("{{", workflow.replace("${{", ""))
+            self.assertIn('"release: run $GITHUB_RUN_ID"', workflow)
+            self.assertTrue((tool / "RELEASING.md").is_file())
+
+    def test_refuses_a_tool_on_an_older_release_plan(self):
+        with tempfile.TemporaryDirectory(prefix="new-tool-add-") as d:
+            tool = Path(d)
+            (tool / "ci").mkdir()
+            (tool / "scripts").mkdir()
+            (tool / "Cargo.toml").write_text('[package]\nname = "my-tool"\n')
+            (tool / "ci/tools.txt").write_text("release-plan 0.3.0 -\n")
+            (tool / "scripts/pinned-binary.sh").write_text("")
+            with self.assertRaises(SystemExit):
+                releases.add(tool)
 
 
 class Uses(unittest.TestCase):

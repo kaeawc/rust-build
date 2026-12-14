@@ -75,7 +75,7 @@ projects.
 ## 3. Release ready tools
 
 First run `.claude/skills/new-tool/releases.py check`, and name every tool whose release files differ in your last
-message. Don't change them there: merging a change to `release.yml` can release a version. Then run
+message. Don't change them there: the release workflow is the owner's. Then run
 `.claude/skills/new-tool/releases.py table`, and name every repository that pins a tool older than its latest
 release, or at a commit.
 
@@ -84,17 +84,17 @@ The owner wants a tool released without being asked once it is ready and has pro
 release doesn't:
 
 1. Skip the tool, and say why in your last message, when one of these holds:
-   - A release pull request is open in its repository that isn't the loop's own. A tool's session opened
-     it, and it waits for the owner. Never merge or change it.
-   - The version in main's `Cargo.toml` isn't the latest release's. A release was started and didn't
-     finish, and the next push could publish it. Tell the owner first of all.
+   - Its release files differ from the template's: it doesn't release by dispatch yet.
+   - The branch `release-in-progress` exists, or the version in main's `Cargo.toml` isn't above the latest
+     release's: a release hasn't finished. If it was the loop's own and only its bump pull request
+     (`release-bump`) is left, merge that as in section 5 and go on to the next tool; anything else, tell
+     the owner first of all.
    - Since the latest release, a `dogfood-release-*` pull request was closed without merging and has no
      `<!-- dogfood-closed -->` comment by the owner's account. The owner closed it: propose nothing for
      this tool until the owner asks or makes a release.
 
-   Before any of these, finish an open revert from step 7: merge it as in section 5. Finish an open release
-   of the loop's own only if step 5 still holds. Whenever the loop closes one, it first comments
-   `<!-- dogfood-closed -->` and the reason.
+   Whenever the loop closes one of its pull requests, it first comments `<!-- dogfood-closed -->` and the
+   reason.
 2. Read every commit from the latest release to main. It is a speed release when one of them explains a
    gain and each keeps the commands, flags, output, exit codes, files written and what is checked as they
    were, and changes no dependency, permission or release workflow. Any other version touching a
@@ -108,24 +108,20 @@ release doesn't:
    Run each twice, when the machine isn't busy. All runs must name the same commit, the one you read up
    to. One command has to be `faster` both times, and every other `faster` or `same`. `slower`,
    `differs` or no verdict on any of them ends it: never leave a command out to get a release.
-4. From that commit, on a branch `dogfood-release-<version>` in the tool's repository, change only the
-   version, to the next patch version: in `Cargo.toml`, in `Cargo.lock`, and where the README pins it.
-   Open a pull request with `<!-- dogfood-pr -->`, the measured commit and all output of step 3 in its
-   description: what the version caught or saved.
-5. Merge it as in section 5, with two differences. The reviewer gets the whole diff from the last release
-   to the measured commit, the conditions in steps 2 and 3, and the version change, not the version change
-   alone. And right before merging, step 1 must still hold and main must still be the measured commit. If
-   it moved, close the pull request and start over in a later pass.
-6. Right after merging, check that the merge commit's parent is the measured commit. If it isn't, the merge
-   holds a commit nobody reviewed for a release: cancel the release run at once, never rerun it, revert as
-   in step 7 and tell the owner.
-7. The tool's release workflow does the rest: CI, binaries, and crates.io through trusted publishing. Wait
-   for it to end. Never run `cargo publish`, and never touch a token. If it fails, rerun the failed jobs of
-   that same run once. If it fails again:
-   - Without a tag, revert the version change at once, on a branch `dogfood-revert-<version>` with
-     `<!-- dogfood-pr -->`. Until that merges, any later push can publish the version with commits nobody
-     reviewed for it. Tell the owner.
-   - With a tag, the GitHub release is out and only crates.io is missing. Don't revert. Tell the owner.
+   The commit you read up to is the one the release will tag: the newest commit of main whose own `ci.yml`
+   push run passed (`RELEASING.md`, "What a release does").
+4. A fresh subagent, given the whole diff from the last release to the measured commit and the conditions
+   in steps 2 and 3, not your reasoning, reviews it and finds nothing blocking.
+5. Right before dispatching, step 1 must still hold and the measured commit must still be the one the
+   release will pick. Dispatch `gh workflow run release.yml -R <tool> -f require=<measured commit>` and read
+   its `pick` job's summary: if its C isn't the measured commit, cancel the run at once (before the tag
+   nothing is out, and the lock goes) and start over in a later pass.
+6. The release does the rest: binaries, the tag, crates.io through trusted publishing, and the bump pull
+   request. Wait for it to end. Never run `cargo publish`, and never touch a token. If it fails, rerun the
+   failed jobs of that same run once. If it fails again, tell the owner: without a tag nothing is out and
+   the lock is gone; with a tag, the next dispatch finishes that release.
+7. Comment on the bump pull request with `<!-- dogfood-pr -->`, the measured commit and all output of step
+   3: what the version caught or saved. Then merge it as in section 5.
 8. When crates.io has the version, raise the version rust-build pins, with the numbers.
 
 ## 4. Land one large improvement
@@ -143,8 +139,8 @@ release doesn't:
 
 ## 5. Merge
 
-Merge the loop's own pull request, here or a release in a tool's repository, without asking when both
-hold:
+Merge the loop's own pull request, here or the bump pull request of its release in a tool's repository,
+without asking when both hold:
 
 - `ci` is green on its last commit;
 - a fresh subagent, given the diff and not your reasoning, reviewed that commit and found nothing

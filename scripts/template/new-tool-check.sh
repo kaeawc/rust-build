@@ -28,7 +28,8 @@ for t in lock-rules release-plan repo-rules; do grep -q "^$t " ci/tools.txt || f
 # The release files fit what was scaffolded, and have their pins.
 "$root/.claude/skills/new-tool/releases.py" add "$dir/my-tool" >/dev/null
 ! grep -nE '(^|[^$])\{\{' RELEASING.md .github/workflows/release.yml || fail "a placeholder is left in the release files"
-grep -q '^  workflow_call:$' .github/workflows/ci.yml || fail "release.yml can't call ci.yml"
+grep -q 'scope --base HEAD^1 --head HEAD' .github/workflows/ci.yml || fail "ci.yml can't judge the release's bump pull request alone"
+[[ ! -e scripts/bump-scope.py ]] || fail "scripts/bump-scope.py is left: release-plan scope replaced it"
 if command -v actionlint >/dev/null; then actionlint; fi
 
 if [[ "${1:-}" == --build ]]; then

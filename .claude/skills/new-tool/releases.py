@@ -6,10 +6,12 @@
     .claude/skills/new-tool/releases.py pin DIR          # copy this template's pins into a tool's ci/
     .claude/skills/new-tool/releases.py table            # which of the tools each repository uses
 
-`release/` holds RELEASING.md and the release workflow. `add` fills in this template's action pins; the
-tool must pin release-plan (its `plan` job runs it through scripts/pinned-binary.sh).
+`release/` holds RELEASING.md and the release workflow. `add` fills in this template's action pins; the tool
+must pin release-plan 0.4.0 or later (the workflow runs its `lock`, `pick` and `bump` through
+scripts/pinned-binary.sh), and its ci.yml must have the `scope` job that runs `release-plan scope`, so the bump
+pull request can merge while main is red. It removes scripts/bump-scope.py, which `scope` replaced.
 `check` ignores pins, which Dependabot raises in each repository on its own, and lists every file that
-differs; it needs `gh`. Without REPO it looks at the tools in TOOLS.
+differs, or is left over; it needs `gh`. Without REPO it looks at the tools in TOOLS.
 
 This template's `ci/tools.txt` and `ci/tools.sha256` are the one place a tool's version and SHA-256s are
 pinned. `pin` rewrites a tool's own `ci/tools.txt` and `ci/tools.sha256` from them, for the tools its
@@ -26,7 +28,17 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
 RELEASE = Path(__file__).resolve().parent / "release"
-FILES = {"RELEASING.md": "RELEASING.md", "release.yml": ".github/workflows/release.yml"}
+# Where each file comes from, here, and where it goes in a tool.
+FILES = {
+    RELEASE / "RELEASING.md": "RELEASING.md",
+    RELEASE / "release.yml": ".github/workflows/release.yml",
+}
+# What an older template wrote, and a tool no longer has.
+GONE = ("scripts/bump-scope.py",)
+# The release-plan the workflow needs: the first with `lock`, `pick`, `bump` and `scope`.
+PLAN_SINCE = (0, 4, 0)
+# What the `scope` job of ci.yml runs.
+SCOPE = "scope --base HEAD^1 --head HEAD"
 # Every tool with releases.
 TOOLS = (
     "tinkworks/ci-setup",
@@ -52,13 +64,29 @@ def pins():
 
 
 def cannot_plan(has_pinned_binary, tools_txt):
-    """Why release.yml can't run in a tool, or None: its `plan` job runs the release-plan that
-    scripts/pinned-binary.sh downloads at the version ci/tools.txt pins. `tools_txt` is None without one."""
+    """Why release.yml can't run in a tool, or None: it runs the release-plan that scripts/pinned-binary.sh
+    downloads at the version ci/tools.txt pins, 0.4.0 or later. `tools_txt` is None without one."""
     if not has_pinned_binary:
         return "no scripts/pinned-binary.sh"
-    names = [line.split()[0] for line in (tools_txt or "").splitlines() if line.split()[:1] and line[0] != "#"]
-    if "release-plan" not in names:
+    versions = [
+        line.split()[1:2] for line in (tools_txt or "").splitlines()
+        if line.split()[:1] == ["release-plan"] and line[0] != "#"
+    ]
+    if not versions:
         return "no release-plan in ci/tools.txt: add its line, then `releases.py pin`"
+    m = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)", "".join(versions[0]))
+    if not m or tuple(map(int, m.groups())) < PLAN_SINCE:
+        return f"release-plan {''.join(versions[0]) or '(no version)'} in ci/tools.txt, which has no `lock`, `pick` or `bump`: `releases.py pin` it to 0.4.0 or later"
+    return None
+
+
+def cannot_bump(ci_yml):
+    """Why the release's bump pull request couldn't merge while main is red, or None: the tool's ci.yml has to
+    judge it by its own diff (the template's `scope` job). `ci_yml` is None without one."""
+    if ci_yml is None:
+        return "no .github/workflows/ci.yml"
+    if SCOPE not in ci_yml:
+        return "no `scope` job that runs `release-plan scope` in ci.yml: copy it from the template's files/.github/workflows/ci.yml"
     return None
 
 
@@ -68,12 +96,19 @@ def add(dest):
     tools = dest / "ci/tools.txt"
     if why := cannot_plan((dest / "scripts/pinned-binary.sh").is_file(), tools.read_text() if tools.is_file() else None):
         sys.exit(f"releases: release.yml runs the pinned release-plan, and {dest} has {why}")
+    ci = dest / ".github/workflows/ci.yml"
+    if why := cannot_bump(ci.read_text() if ci.is_file() else None):
+        sys.exit(f"releases: the release's bump pull request needs ci.yml to judge it alone, and {dest} has {why}")
     known = pins()
     for src, rel in FILES.items():
-        text = re.sub(r"\{\{action:([\w./-]+)\}\}", lambda m: m[1] + known[m[1]], (RELEASE / src).read_text())
+        text = re.sub(r"\{\{action:([\w./-]+)\}\}", lambda m: m[1] + known[m[1]], src.read_text())
         (dest / rel).parent.mkdir(parents=True, exist_ok=True)
         (dest / rel).write_text(text)
         print(f"wrote {dest / rel}")
+    for rel in GONE:
+        if (dest / rel).is_file():
+            (dest / rel).unlink()
+            print(f"removed {dest / rel}")
 
 
 def on_main(repo, path):
@@ -93,7 +128,7 @@ def check(repos):
     different = False
     for repo in repos:
         for src, path in FILES.items():
-            want = re.sub(r"\{\{action:([\w./-]+)\}\}", r"\1", (RELEASE / src).read_text())
+            want = re.sub(r"\{\{action:([\w./-]+)\}\}", r"\1", src.read_text())
             got = on_main(repo, path)
             have = None if got is None else re.sub(PIN, "", got)
             if have == want:
@@ -103,6 +138,10 @@ def check(repos):
             if have is not None:
                 sys.stdout.writelines(difflib.unified_diff(
                     want.splitlines(True), have.splitlines(True), "the template's", f"{repo}'s", n=1))
+        for path in GONE:
+            if on_main(repo, path) is not None:
+                different = True
+                print(f"{repo}: {path} is left over: `releases.py add` removes it")
     if different:
         sys.exit(1)
     print(f"releases: {len(repos)} tools release the same way")
