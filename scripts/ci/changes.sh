@@ -113,7 +113,7 @@ ci_blocks() {
 # block list, a flow list over several lines, another indentation) is `*`: that job counts as
 # needing every job.
 ci_needs() {
-  awk -F'\t' -v q="'" '$1 != "-" && $2 ~ /^[ \t]*needs:/ {
+  awk -F'\t' -v q="'" '$1 != "-" && $2 ~ ("^[ \t]*[\"" q "]?needs[\"" q "]?[ \t]*:") {
     v = $2; sub(/#.*/, "", v); gsub(q, "", v); gsub(/"/, "", v)
     if (v !~ /^    needs:/) { print $1 "\t*"; next }
     sub(/^    needs:/, "", v); gsub(/[ \t]/, "", v)

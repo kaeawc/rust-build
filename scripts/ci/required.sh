@@ -61,7 +61,7 @@ jobs_of() {
     ind == "" { match($0, /^ */); ind = substr($0, 1, RLENGTH) }
     index($0, ind) != 1 || substr($0, length(ind) + 1, 1) == " " { next }
     {
-      line = substr($0, length(ind) + 1); key = line; sub(/:.*/, "", key)
+      line = substr($0, length(ind) + 1); key = line; sub(/:.*/, "", key); gsub(q, "", key); gsub(/"/, "", key); sub(/[ \t]+$/, "", key)
       val = line; sub(/^[^:]*:[ \t]*/, "", val); sub(/[ \t]+#.*/, "", val); gsub(q, "", val); gsub(/"/, "", val)
       if (key == "name") name = val
       else if (key == "if") cond = val

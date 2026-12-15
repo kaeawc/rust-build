@@ -119,12 +119,18 @@ fn is_id(s: &str) -> bool {
     !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
 }
 
+/// Whether `line`'s key is `needs`, quoted or with space before the colon too.
+fn is_needs(line: &str) -> bool {
+    let key = line.split_once(':').map(|(k, _)| k.trim_matches([' ', '\t']));
+    key.is_some_and(|k| k.trim_matches(['"', '\'']) == "needs")
+}
+
 /// The jobs `job` needs in `lines`. It reads only a `needs:` at four spaces with one id or a whole
 /// `[a, b]` on its line; any other `needs:` line is `*`, needing every job.
 fn needs(lines: &[(Owner, &str)], job: &str) -> Vec<String> {
     let mut out = Vec::new();
     for (o, line) in lines {
-        if *o != Owner::Job(job.to_owned()) || !line.trim_start_matches([' ', '\t']).starts_with("needs:") {
+        if *o != Owner::Job(job.to_owned()) || !is_needs(line) {
             continue;
         }
         let v: String = line.split('#').next().unwrap_or("").chars().filter(|c| !matches!(c, '"' | '\'')).collect();
@@ -229,6 +235,8 @@ mod tests {
         let lint = ("  lint:\n", "  lint:\n    timeout-minutes: 5\n");
         let flow = after(CI, "    needs: static\n", "    needs: [test,\n      static]\n");
         assert_eq!(edit(&flow, lint.0, lint.1), jobs(&["ci", "lint", "semver"]), "a flow list over two lines");
+        let quoted = after(CI, "    needs: static\n", "    \"needs\": [static, lint]\n");
+        assert_eq!(edit(&quoted, lint.0, lint.1), jobs(&["ci", "lint", "semver"]), "a quoted needs key");
         let deep = after(CI, "    needs: static\n", "      needs: static\n");
         assert_eq!(edit(&deep, lint.0, lint.1), jobs(&["ci", "lint", "semver"]), "needs at six spaces");
         assert_eq!(
