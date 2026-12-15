@@ -71,8 +71,9 @@ Once someone should install it, and the owner agrees:
 ```
 
 This writes the files every tool releases with: `RELEASING.md`, the instructions, and `.github/workflows/release.yml`,
-which runs release-plan's `lock`, `pick` and `bump` (`add` refuses a tool that pins release-plan below 0.4.0: `pin`
-it). The `scope` job of the tool's `ci.yml` runs `release-plan scope` on the release's bump pull request (`add`
+which runs release-plan's `gather`, `lock`, `pick`, `bump --open-pr` and `publish-crate` (`add` refuses a tool that
+pins release-plan below 0.4.4: `pin` it). The `scope` job of the tool's `ci.yml` runs `release-plan scope` on the
+release's bump pull request (`add`
 refuses a tool whose `ci.yml` has no such job: copy it from `files/`), and `add` removes the `scripts/bump-scope.py`
 that job used to run. In the same pull request, remove
 `publish = false` from `Cargo.toml` and link `RELEASING.md` from the tool's `AGENTS.md`. Merging it releases
@@ -94,7 +95,7 @@ App's secrets, so the owner follows "Setting up a new tool" in `RELEASING.md` fi
 - A fix every tool needs goes in `files/` too, not only in the tool where you found it.
 - Every tool releases the same way. Change `release/` here, copy it to each tool with `releases.py add`, and run
   `releases.py check`: it names every tool whose files differ. The workflow and the `scope` job run release-plan
-  at the version the tool's `ci/tools.txt` pins (`add` refuses a tool that pins none, or one below 0.4.0), a release
+  at the version the tool's `ci/tools.txt` pins (`add` refuses a tool that pins none, or one below 0.4.4), a release
   of it even in release-plan's own repository, so a release-plan that can't start can still publish its fix.
 - `scripts/template/new-tool-check.sh --build` runs `releases_test.py`, scaffolds a throwaway tool from the
   current commit, and runs its tests, repo-rules and lock-rules. The `Template` workflow runs it on main, and
