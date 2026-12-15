@@ -26,8 +26,7 @@ TEMPLATE = "https://github.com/tinkworks/rust-build.git"
 KEEP = (
     ".shellcheckrc",
     "CLAUDE.md",
-    "LICENSE-APACHE",
-    "LICENSE-MIT",
+    "LICENSE-FSL.md",
     "rust-toolchain.toml",
     "rustfmt.toml",
     "scripts/ci/pinned-binary.sh",
