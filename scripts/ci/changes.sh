@@ -92,8 +92,9 @@ CI_YML=.github/workflows/ci.yml
 CI_YML_READERS="test"
 
 # ci_blocks: each line of a workflow on stdin, after the block it belongs to and a tab: the job id
-# for the lines of `jobs.<id>` (comment and blank lines just above a job key are that job's), `-`
-# for the rest, `?` for a line at a job key's indentation that isn't one.
+# for the lines of `jobs.<id>` (comment and blank lines indented two spaces or less just above a job
+# key are that job's; a deeper one, the end of a `run: |` script, stays with its own job), `-` for
+# the rest, `?` for a line at a job key's indentation that isn't one.
 ci_blocks() {
   awk '
     function flush(to,   i) { for (i = 1; i <= n; i++) print to "\t" held[i]; n = 0 }
@@ -101,18 +102,23 @@ ci_blocks() {
     !jobs { print "-\t" $0; if ($0 ~ /^jobs:[ \t]*(#.*)?$/) jobs = 1; next }
     /^[^ #]/ { flush(owner()); jobs = 0; id = ""; print "-\t" $0; next }
     /^  [A-Za-z0-9_-]+:[ \t]*(#.*)?$/ { id = $0; sub(/^  /, "", id); sub(/:.*/, "", id); flush(id); print id "\t" $0; next }
-    /^[ \t]*(#.*)?$/ { held[++n] = $0; next }
+    /^ ?(#.*)?$/ || /^  (#.*)?$/ { held[++n] = $0; next }
     /^  [^ ]/ { flush(owner()); print "?\t" $0; next }
     { flush(owner()); print owner() "\t" $0 }
     END { flush(owner()) }'
 }
 
-# ci_needs: from block lines on stdin, "<job>\t<a job it needs>" per need; `*` for a block list
-# (`needs:` on its own line), which this doesn't read: such a job counts as needing every job.
+# ci_needs: from block lines on stdin, "<job>\t<a job it needs>" per need. It reads only a
+# `needs:` at four spaces with one id or a whole `[a, b]` on its line; any other `needs:` line (a
+# block list, a flow list over several lines, another indentation) is `*`: that job counts as
+# needing every job.
 ci_needs() {
-  awk -F'\t' -v q="'" '$1 != "-" && $2 ~ /^    needs:/ {
-    v = $2; sub(/^    needs:/, "", v); sub(/#.*/, "", v); gsub(/\[/, "", v); gsub(/\]/, "", v); gsub(/[ \t"]/, "", v); gsub(q, "", v)
-    if (v == "") { print $1 "\t*"; next }
+  awk -F'\t' -v q="'" '$1 != "-" && $2 ~ /^[ \t]*needs:/ {
+    v = $2; sub(/#.*/, "", v); gsub(q, "", v); gsub(/"/, "", v)
+    if (v !~ /^    needs:/) { print $1 "\t*"; next }
+    sub(/^    needs:/, "", v); gsub(/[ \t]/, "", v)
+    if (v ~ /^\[[A-Za-z0-9_,-]*\]$/) { gsub(/\[/, "", v); gsub(/\]/, "", v) }
+    else if (v !~ /^[A-Za-z0-9_-]+$/) { print $1 "\t*"; next }
     n = split(v, a, ","); for (i = 1; i <= n; i++) if (a[i] != "") print $1 "\t" a[i] }'
 }
 
@@ -149,8 +155,10 @@ ci_jobs_touched() {
   for id in $touched; do echo "$id"; done | LC_ALL=C sort
 }
 
-# Whether a workflow's text has a YAML anchor, alias or merge key.
-ci_anchors() { grep -qE '(:|^[[:space:]]*-|\[|,)[[:space:]]+[&*][A-Za-z0-9_-]+|<<:' <<<"$1"; }
+# Whether a workflow's text may have a YAML anchor, alias or merge key: a `&` or `*` word at a
+# line's start or after a space, `:`, `[`, `{` or `,`. Script text that looks so (`cmd &x`) only
+# makes every job run.
+ci_anchors() { grep -qE '(^|[[:space:]]|[:[{,])[&*][A-Za-z0-9_-]|<<:' <<<"$1"; }
 
 # Sets CI_YML_OUT=1 when ci.yml is no input of the job running this: a pull request's job of ci.yml
 # ($GITHUB_WORKFLOW_REF, $GITHUB_JOB: GitHub sets both) that doesn't read the file and whose block,

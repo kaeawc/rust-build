@@ -218,7 +218,7 @@ has "$(cat "$tmp/issues/11/body")" "## CI is red" "race: report on the older"
 
 # A workflow that runs only on a schedule (#249): no push run at all, its latest scheduled run red.
 # It is red on main, its report is posted, and once a scheduled run passes the issue closes.
-sed -i.bak 's/^      - Hosts # a comment$/&\n      - Nightly (x) # strip:x/' "$tmp/explain-red.yml"
+sed -i.bak 's/^      - Hosts # a comment$/&\n      - Nightly (x)/' "$tmp/explain-red.yml"
 echo '{"workflows": [{"name": "CI", "id": 7}, {"name": "Hosts", "id": 8}, {"name": "Nightly (x)", "id": 10}]}' >"$j/workflows"
 echo '{"name": "Nightly (x)", "workflow_id": 10, "created_at": "2026-12-08T00:00:00Z", "html_url": "https://github.com/o/r/actions/runs/3"}' >"$j/run-nightly"
 echo '{"workflow_runs": []}' >"$j/none"

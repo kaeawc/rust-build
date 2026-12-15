@@ -360,12 +360,12 @@ has "$out" "Nothing merged since the last green scheduled run" "same commit, inf
 has "$out" "<!-- explain-red verdict: CI outside-or-flaky $m4 -->" "same commit, verdict"
 ran 0 "same commit, inferred"
 # A workflow dispatch.sh doesn't take: rerun it with "Run workflow"; a pull request never ran it.
-sed 's#ci.yml#desktop.yml#; s/"CI"/"Desktop (nightly)"/' "$j/run-schedule" >"$j/run-desktop"
-routes "repos/o/r/actions/runs/1" run-desktop "repos/o/r/actions/runs/1/jobs*" jobs-windows
+sed 's#ci.yml#nightly.yml#; s/"CI"/"Nightly (x)"/' "$j/run-schedule" >"$j/run-nightly"
+routes "repos/o/r/actions/runs/1" run-nightly "repos/o/r/actions/runs/1/jobs*" jobs-windows
 out=$(explain EXPLAIN_RED_CHECK="$COUNT"'false')
-has "$out" "## Desktop (nightly) is red on main: [scheduled run 1]" "desktop header"
-has "$out" "\"Run workflow\" on a branch at the merge (dispatch.sh doesn't take desktop)" "desktop rerun"
-has "$out" "#3 never ran Desktop (nightly): its checks were CI. Desktop (nightly) runs only on a schedule" "desktop never ran"
+has "$out" "## Nightly (x) is red on main: [scheduled run 1]" "nightly header"
+has "$out" "\"Run workflow\" on a branch at the merge (dispatch.sh doesn't take nightly)" "nightly rerun"
+has "$out" "#3 never ran Nightly (x): its checks were CI. Nightly (x) runs only on a schedule" "nightly never ran"
 routes
 
 # The check for a failed job, from its log or its step.

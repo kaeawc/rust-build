@@ -65,7 +65,7 @@ fn blocks(text: &str) -> Vec<(Owner, &str)> {
             id = Some(key.to_owned());
             out.extend(held.drain(..).map(|h| (owner(&id), h)));
             out.push((owner(&id), line));
-        } else if blank_or_comment(line) {
+        } else if held_for_next(line) {
             held.push(line);
         } else if line.strip_prefix("  ").is_some_and(|l| !l.starts_with(' ')) {
             out.extend(held.drain(..).map(|h| (owner(&id), h)));
@@ -79,6 +79,13 @@ fn blocks(text: &str) -> Vec<(Owner, &str)> {
     out
 }
 
+/// A blank or comment line indented two spaces or less (`^ ?(#.*)?$|^  (#.*)?$`): it belongs to the
+/// next job key if one follows. A deeper one (the end of a `run: |` script) stays with its job.
+fn held_for_next(line: &str) -> bool {
+    let rest = line.trim_start_matches(' ');
+    line.len() - rest.len() <= 2 && (rest.is_empty() || rest.starts_with('#'))
+}
+
 /// Spaces and tabs, then nothing or a comment (`^[ \t]*(#.*)?$`).
 fn blank_or_comment(s: &str) -> bool {
     let t = s.trim_start_matches([' ', '\t']);
@@ -89,52 +96,50 @@ fn blank_or_comment(s: &str) -> bool {
 fn job_key(line: &str) -> Option<&str> {
     let rest = line.strip_prefix("  ")?;
     let (id, after) = rest.split_once(':')?;
-    let ok = !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
-    (ok && blank_or_comment(after)).then_some(id)
+    (is_id(id) && blank_or_comment(after)).then_some(id)
 }
 
-/// Whether `text` has a YAML anchor, alias or merge key, as `ci_anchors` greps for them.
+/// Whether `text` may have a YAML anchor, alias or merge key, as `ci_anchors` greps for them: a `&`
+/// or `*` word at a line's start or after whitespace, `:`, `[`, `{` or `,`; or `<<:`. Script text
+/// that looks so only makes every job run.
 fn anchors(text: &str) -> bool {
     text.lines().any(|line| {
-        if line.contains("<<:") {
-            return true;
-        }
         let b = line.as_bytes();
-        let lead_dash = line.trim_start_matches([' ', '\t']).starts_with('-');
-        (0..b.len()).any(|i| {
-            let mark = matches!(b[i], b'&' | b'*') && b.get(i + 1).is_some_and(|c| c.is_ascii_alphanumeric() || *c == b'_' || *c == b'-');
-            if !mark {
-                return false;
-            }
-            // One or more spaces or tabs before the mark, and before those `:`, `[`, `,` or the
-            // line's leading `-`.
-            let mut j = i;
-            while j > 0 && matches!(b[j - 1], b' ' | b'\t') {
-                j -= 1;
-            }
-            if j == i {
-                return false;
-            }
-            let before = j.checked_sub(1).map(|k| b[k]);
-            matches!(before, Some(b':' | b'[' | b','))
-                || (before == Some(b'-') && lead_dash && line[..j].trim_start_matches([' ', '\t']) == "-")
-        })
+        line.contains("<<:")
+            || (0..b.len()).any(|i| {
+                matches!(b[i], b'&' | b'*')
+                    && b.get(i + 1).is_some_and(|c| c.is_ascii_alphanumeric() || *c == b'_' || *c == b'-')
+                    && i.checked_sub(1).is_none_or(|k| b[k].is_ascii_whitespace() || matches!(b[k], b':' | b'[' | b'{' | b','))
+            })
     })
 }
 
-/// The jobs `job` needs in `lines`, `*` for a block list.
+/// Whether `s` is a job id (`[A-Za-z0-9_-]+`).
+fn is_id(s: &str) -> bool {
+    !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+}
+
+/// The jobs `job` needs in `lines`. It reads only a `needs:` at four spaces with one id or a whole
+/// `[a, b]` on its line; any other `needs:` line is `*`, needing every job.
 fn needs(lines: &[(Owner, &str)], job: &str) -> Vec<String> {
     let mut out = Vec::new();
     for (o, line) in lines {
-        if *o != Owner::Job(job.to_owned()) {
+        if *o != Owner::Job(job.to_owned()) || !line.trim_start_matches([' ', '\t']).starts_with("needs:") {
             continue;
         }
-        let Some(v) = line.strip_prefix("    needs:") else { continue };
-        let v: String = v.split('#').next().unwrap_or("").chars().filter(|c| !matches!(c, '[' | ']' | ' ' | '\t' | '"' | '\'')).collect();
-        if v.is_empty() {
+        let v: String = line.split('#').next().unwrap_or("").chars().filter(|c| !matches!(c, '"' | '\'')).collect();
+        let Some(rest) = v.strip_prefix("    needs:") else {
             out.push("*".to_owned());
-        } else {
-            out.extend(v.split(',').filter(|s| !s.is_empty()).map(str::to_owned));
+            continue;
+        };
+        let rest: String = rest.chars().filter(|c| !matches!(c, ' ' | '\t')).collect();
+        let list = rest.strip_prefix('[').and_then(|r| r.strip_suffix(']'));
+        match list {
+            Some(l) if l.chars().all(|c| c == ',' || is_id(&c.to_string())) => {
+                out.extend(l.split(',').filter(|s| !s.is_empty()).map(str::to_owned));
+            }
+            None if is_id(&rest) => out.push(rest),
+            _ => out.push("*".to_owned()),
         }
     }
     out
@@ -212,6 +217,27 @@ mod tests {
         assert_eq!(touched(CI, &after(CI, "  static:\n", "  \"static\":\n")), Touched::All, "a quoted key");
         assert_eq!(touched(CI, &after(CI, "  static:\n", "  static: {}\n")), Touched::All, "a flow mapping");
         assert_eq!(touched(CI, ""), Touched::All, "a deleted file");
+    }
+
+    /// Review of #272: an anchor or alias alone on its line, a `needs:` it can't read, and a comment
+    /// that ends a job's script just above the next key.
+    #[test]
+    fn what_review_found() {
+        let edit = |old: &str, from: &str, to: &str| touched(old, &after(old, from, to));
+        assert_eq!(edit(CI, "  static:\n", "  static:\n    env:\n      &e\n      B: 1\n"), Touched::All, "an anchor alone");
+        assert_eq!(edit(CI, "  static:\n", "  static:\n    timeout-minutes:\n      *t\n"), Touched::All, "an alias alone");
+        let lint = ("  lint:\n", "  lint:\n    timeout-minutes: 5\n");
+        let flow = after(CI, "    needs: static\n", "    needs: [test,\n      static]\n");
+        assert_eq!(edit(&flow, lint.0, lint.1), jobs(&["ci", "lint", "semver"]), "a flow list over two lines");
+        let deep = after(CI, "    needs: static\n", "      needs: static\n");
+        assert_eq!(edit(&deep, lint.0, lint.1), jobs(&["ci", "lint", "semver"]), "needs at six spaces");
+        assert_eq!(
+            edit(CI, "  lint:\n", "        # the end of static's script\n  lint:\n"),
+            jobs(&["ci", "semver", "static"]),
+            "a deep comment"
+        );
+        assert_eq!(edit(CI, "  lint:\n", "  # above lint\n  lint:\n"), jobs(&["ci", "lint"]), "a comment at two spaces");
+        assert!(!anchors("run: a && b 2>&1 | grep '*.rs'"), "script text the real ci.yml has");
     }
 
     #[test]

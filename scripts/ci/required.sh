@@ -12,7 +12,9 @@
 #   - it runs on `pull_request` and `merge_group`, neither filtered by `paths:` or `paths-ignore:`,
 #     and a `types:` on `pull_request` keeps opened, synchronize and reopened;
 #   - the job runs whatever the jobs it needs did: with `needs:`, its `if:` is `always()` or
-#     `!cancelled()` (no other condition, which could skip it); without, it has no `if:`.
+#     `!cancelled()` (no other condition, which could skip it); without, it has no `if:`. Its keys
+#     are read at whatever indentation the job uses, and it has no `continue-on-error`;
+#   - it needs every other job of the workflow, but those OUTSIDE lists with a reason.
 # A workflow that only some changes need stays path-filtered and unrequired, or decides in a first
 # step and reports success (scripts/ci/changes.sh).
 set -euo pipefail
@@ -42,29 +44,55 @@ triggers() {
     END { out() }' "$1"
 }
 
-# Its jobs, one line each, tab-separated: id, check name (`name:`, else the id), has needs (0/1),
-# `if:` (or -).
+# Its jobs, one line each, tab-separated: id, check name (`name:`, else the id), the jobs it needs
+# (comma-separated; `-` none; `?` a `needs:` this doesn't read: only one id or a whole `[a, b]` on
+# its line), `if:` (or -), `continue-on-error:` (or -). A job's keys are read at the indentation of
+# its first line, whatever it is. A line at a job key's indentation that isn't one is a job `?`.
 jobs_of() {
-  awk '
-    function out() { if (id != "") printf "%s\t%s\t%d\t%s\n", id, (name == "" ? id : name), needs, (cond == "" ? "-" : cond) }
+  awk -v q="'" '
+    function out() { if (id != "") printf "%s\t%s\t%s\t%s\t%s\n", id, (name == "" ? id : name), (needs == "" ? "-" : needs), (cond == "" ? "-" : cond), (coe == "" ? "-" : coe) }
     /^jobs:/ { in_jobs = 1; next }
-    in_jobs && /^[^ #]/ { exit }
-    in_jobs && /^  [A-Za-z0-9_-]+:[ \t]*(#.*)?$/ { out(); id = $0; sub(/^  /, "", id); sub(/:.*/, "", id); name = ""; needs = 0; cond = ""; next }
-    in_jobs && /^    name: / { name = $0; sub(/^    name: */, "", name); sub(/ +#.*/, "", name); gsub(/^["\x27]|["\x27]$/, "", name) }
-    in_jobs && /^    needs:/ { needs = 1 }
-    in_jobs && /^    if: / { cond = $0; sub(/^    if: */, "", cond); sub(/ +#.*/, "", cond) }
+    !in_jobs { next }
+    /^[^ #]/ { exit }
+    /^  [A-Za-z0-9_-]+:[ \t]*(#.*)?$/ { out(); id = $0; sub(/^  /, "", id); sub(/:.*/, "", id); name = ""; needs = ""; cond = ""; coe = ""; ind = ""; next }
+    /^[ \t]*(#.*)?$/ { next }
+    /^  [^ ]/ { out(); id = "?"; name = "?"; needs = ""; cond = ""; coe = ""; ind = ""; next }
+    id == "" { next }
+    ind == "" { match($0, /^ */); ind = substr($0, 1, RLENGTH) }
+    index($0, ind) != 1 || substr($0, length(ind) + 1, 1) == " " { next }
+    {
+      line = substr($0, length(ind) + 1); key = line; sub(/:.*/, "", key)
+      val = line; sub(/^[^:]*:[ \t]*/, "", val); sub(/[ \t]+#.*/, "", val); gsub(q, "", val); gsub(/"/, "", val)
+      if (key == "name") name = val
+      else if (key == "if") cond = val
+      else if (key == "continue-on-error") coe = val
+      else if (key == "needs") {
+        gsub(/[ \t]/, "", val)
+        if (val ~ /^\[[A-Za-z0-9_,-]*\]$/) { gsub(/\[/, "", val); gsub(/\]/, "", val); needs = val }
+        else if (val ~ /^[A-Za-z0-9_-]+$/) needs = val
+        else needs = "?"
+      }
+    }
     END { out() }' "$1"
 }
+
+# Jobs deliberately left out of a required job's needs: "<workflow file>:<job>", each with its reason.
+# - ci.yml:cache-prune: it prunes caches after a main push; a failed prune doesn't judge the merge.
+OUTSIDE=(ci.yml:cache-prune)
 
 for f in "$dir"/*.yml "$dir"/*.yaml; do
   [[ -f "$f" ]] || continue
   w=${f##*/}
   posts=()
-  while IFS=$'\t' read -r id name needs cond; do
+  all=$(jobs_of "$f")
+  if grep -q $'^?\t' <<<"$all"; then
+    bad "$w: a line at a job key's indentation isn't a plain \`<id>:\`: can't tell which jobs post a required check"
+  fi
+  while IFS=$'\t' read -r id name needs cond coe; do
     for r in "${required[@]}"; do
       [[ "$name" == "$r" ]] || continue
       posts+=("$name")
-      if ((needs)); then
+      if [[ "$needs" != - ]]; then
         case "$cond" in
           'always()' | '${{ always() }}' | '!cancelled()' | '${{ !cancelled() }}') ;;
           *) bad "$w: job $id posts the required check $name and needs other jobs, but its if: is ${cond/#-/missing}: a failed need would skip it, and a skipped check counts as passing. Make it \`if: always()\`" ;;
@@ -72,8 +100,21 @@ for f in "$dir"/*.yml "$dir"/*.yaml; do
       elif [[ "$cond" != - ]]; then
         bad "$w: job $id posts the required check $name, but its if: ($cond) can skip it, and a skipped check counts as passing"
       fi
+      [[ "$coe" == - || "$coe" == false ]] || bad "$w: job $id posts the required check $name with continue-on-error: $coe: its failure wouldn't fail the run"
+      if [[ "$needs" == '?' ]]; then
+        bad "$w: job $id posts the required check $name, and its needs: can't be read: write it as one line, \`needs: [a, b]\`"
+        continue
+      fi
+      # Every other job feeds the verdict, unless OUTSIDE says why not.
+      while IFS=$'\t' read -r other _; do
+        [[ "$other" != "$id" && ",$needs," != *",$other,"* && " ${OUTSIDE[*]} " != *" $w:$other "* ]] || continue
+        bad "$w: job $id posts the required check $name but doesn't need $other: its failure wouldn't turn the check red. Add it to needs:, or to OUTSIDE with a reason"
+      done <<<"$all"
     done
-  done < <(jobs_of "$f")
+  done <<<"$all"
+  for o in "${OUTSIDE[@]}"; do
+    [[ "${o%%:*}" != "$w" ]] || grep -q "^${o#*:}"$'\t' <<<"$all" || bad "OUTSIDE names $o, which $w doesn't have"
+  done
   ((${#posts[@]})) || continue
   t=$(triggers "$f")
   for ev in pull_request merge_group; do

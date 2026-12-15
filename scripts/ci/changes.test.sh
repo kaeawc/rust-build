@@ -190,10 +190,10 @@ job static "$ref" "rust=true release=false" "code changed too"
 d=$repo/ci-jobs
 mkdir "$d"
 cp "$repo/.github/workflows/ci.yml" "$d/old"
-touched() { # <sed script> <want> <why>
-  local got
-  sed "$1" "$d/old" >"$d/new"
-  got=$("$repo/scripts/ci/changes.sh" --ci-jobs "$d/old" "$d/new" | paste -sd' ' -)
+touched() { # <sed script> <want> <why>; OLD: the old version (default $d/old)
+  local got old=${OLD:-$d/old}
+  sed "$1" "$old" >"$d/new"
+  got=$("$repo/scripts/ci/changes.sh" --ci-jobs "$old" "$d/new" | paste -sd' ' -)
   if [[ "$got" != "$2" ]]; then
     echo "FAIL: --ci-jobs ($3) -> [$got], want [$2]" >&2
     fail=1
@@ -209,6 +209,17 @@ touched 's/^      - run: scripts\/ci\/changes.sh$/      - run: *x/' "*" "an alia
 touched 's/^  static:$/  "static":/' "*" "a quoted job key"
 touched 's/^  lint:$/  lint: # the linter/' "ci lint" "a comment after a key"
 touched 's/^  test:$/  tests:/' "ci test tests" "a renamed job"
+# An anchor or alias alone on its line (#272).
+touched 's/^  static:$/&\n    env:\n      \&e\n      B: 1/' "*" "an anchor at a line's start"
+touched 's/^  static:$/&\n    timeout-minutes:\n      *t/' "*" "an alias at a line's start"
+# A `needs:` it can't read (a flow list over two lines, another indentation) needs every job.
+sed 's/^    needs: static$/    needs: [test,\n      static]/' "$d/old" >"$d/old2"
+OLD=$d/old2 touched 's/^  lint:$/&\n    timeout-minutes: 5/' "ci lint semver" "a flow list over two lines"
+sed 's/^    needs: static$/      needs: static/' "$d/old" >"$d/old2"
+OLD=$d/old2 touched 's/^  lint:$/&\n    timeout-minutes: 5/' "ci lint semver" "needs at six spaces"
+# A comment ending a job's script, just above the next key, is that job's; one at two spaces is the next's.
+touched 's/^  lint:$/        # the end of static'"'"'s script\n&/' "ci semver static" "a deep comment above a key"
+touched 's/^  lint:$/  # above lint\n&/' "ci lint" "a comment at two spaces above a key"
 
 # The real ci.yml reads as blocks: no anchors, nothing it can't place, and an edit inside one job's
 # block touches that job, and those that need it, only.

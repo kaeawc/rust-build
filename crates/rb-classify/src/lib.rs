@@ -207,6 +207,11 @@ mod tests {
             edit("a quoted key", "\n  lint:\n", "\n  \"lint\":\n"),
             edit("a renamed job", "\n  lint:\n", "\n  linter:\n"),
             edit("a trailing blank line", "\n  test:\n", "\n\n  test:\n"),
+            edit("an anchor alone", "\n  lint:\n", "\n  lint:\n    env:\n      &e\n      B: 1\n"),
+            edit("an alias alone", "\n  lint:\n", "\n  lint:\n    timeout-minutes:\n      *t\n"),
+            edit("needs over two lines", "\n  ci:\n", "\n  ci:\n    needs: [lint,\n      test]\n"),
+            edit("needs at six spaces", "\n  ci:\n", "\n  ci:\n      needs: lint\n"),
+            edit("a deep comment above a job", "\n  lint:\n", "\n        # the end of a script\n  lint:\n"),
             ("nothing".to_owned(), real.clone()),
             ("deleted".to_owned(), String::new()),
         ]);
