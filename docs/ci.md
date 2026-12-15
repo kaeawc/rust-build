@@ -17,6 +17,8 @@ How CI is laid out, what a red main means and how to forward-fix it.
   inputs change: the release scripts, the manifests, the e2e tests and their support, and the files
   `test` runs them with (`scripts/leak-check.sh`, `scripts/ci/recover.sh`, `ci/tools.txt`) (benchmarks L18).
   The release tests copy the scripts into a throwaway workspace, so the changelog is not an input.
+  The filter is one line, `scripts/ci/changes.sh --skip-release-tests`, and `scripts/prepush.sh`
+  applies it to its own test run on the same rule (not with `--all`); a bare `cargo t` runs them all.
   A test takes one of those names only if it runs a release script (an e2e test checks it).
   `crates/rb-classify` holds the same rules in
   Rust (a test fails when the two disagree on any tracked path) and audits the files code reads

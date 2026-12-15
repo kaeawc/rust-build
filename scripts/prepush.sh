@@ -8,7 +8,8 @@
 #   --attest check HEAD in a clean worktree of the commit, sign the result into refs/attest/<sha>
 #            (key: $RB_ATTEST_KEY; docs/attest.md); --publish REMOTE also pushes that ref on a pass
 # Changed files: everything since the merge-base with $PREPUSH_BASE (default origin/main), plus
-# uncommitted and untracked files. Prose no test reads runs nothing. Each step prints a whole
+# uncommitted and untracked files. Prose no test reads runs nothing. As on a pull request, the e2e
+# release-script tests run only when one of their inputs changed (or with --all). Each step prints a whole
 # "start" line before it runs (a hung step is named) and its wall time after; a failure prints the
 # step's output and a one-line `rerun:` command. Installed as the pre-push hook by
 # scripts/install-hooks.sh; skip it once with `git push --no-verify`.
@@ -63,7 +64,7 @@ step_cmd() {
     types) echo "make types-check" ;; # strip:web
     test)
       if command -v cargo-nextest >/dev/null 2>&1; then
-        echo "cargo nextest run --locked --cargo-profile ci --profile ci"
+        echo "cargo nextest run --locked --cargo-profile ci --profile ci$(release_filter)"
       else
         echo "cargo test --locked --profile ci"
       fi ;;
@@ -115,7 +116,8 @@ step_missing() {
 # needs (ci/paths.txt) is passed as `--ignore`; one that a crate's tests read is in that crate's
 # `[package.metadata.one-unit] reads`. Exit 0 skips clippy and test, 1 and 2 stop the gate, and
 # 125 (it can't tell) or any other code runs them as before: never a pass. Its limits: dependents'
-# tests don't run, and tests run under `cargo test`, not nextest, so no leak or hang timeout.
+# tests don't run, and tests run under `cargo test`, not nextest, so no leak or hang timeout and no
+# filter: a change to rb runs the e2e release-script tests too (one-unit 0.3.0 takes no test filter).
 affected_cmd() {
   local cmd path needs
   # one-unit runs cargo without --locked, so a stale Cargo.lock is refused first: the failure
@@ -126,6 +128,22 @@ affected_cmd() {
     cmd="$cmd --ignore $(printf %q "$path")"
   done < <(changed_files | "$PREPUSH_DIR/ci/changes.sh" --needs)
   echo "$cmd"
+}
+
+# CI's filter that leaves out the e2e release-script tests (` -E <expr>`, from
+# scripts/ci/changes.sh --skip-release-tests), when no changed file is an input of theirs (`release`
+# in ci/paths.txt), as CI's `test` job decides on a pull request. Nothing, so they run, with --all
+# (MODE), without a merge-base, or when changes.sh can't answer.
+release_filter() {
+  local paths out expr
+  [[ "${MODE:-normal}" != all ]] || return 0
+  paths="$(changed_files)"
+  [[ $'\n'"$paths"$'\n' != *$'\n*\n'* ]] || return 0
+  out="$(NO_KANI=1 "$PREPUSH_DIR/ci/changes.sh" --stdin <<<"$paths" 2>/dev/null)" || return 0
+  [[ $'\n'"$out"$'\n' == *$'\nrelease=false\n'* ]] || return 0
+  expr="$("$PREPUSH_DIR/ci/changes.sh" --skip-release-tests 2>/dev/null)" || return 0
+  [[ -n "$expr" ]] || return 0
+  printf ' -E %q' "$expr"
 }
 
 # Files that differ from the base: committed since the merge-base, uncommitted, untracked.
@@ -250,6 +268,8 @@ slowest_summary() {
 run_step() {
   local step="$1" cmd start rc=0 log elapsed
   cmd="$(step_cmd "$step")"
+  [[ "$step" != test || "$cmd" != *" -E "* ]] ||
+    echo "prepush: test leaves out the release-script tests: none of their inputs changed (--all runs them)"
   echo "prepush: $step ... start"
   log="$(mktemp)"
   start="$(now_ms)"
@@ -388,6 +408,8 @@ main() {
       *) echo "prepush: unknown argument: $arg (try --help)" >&2; return 2 ;;
     esac
   done
+  # The tests' filter reads it (release_filter).
+  MODE="$mode"
   cd "$(git rev-parse --show-toplevel)"
   # A push from a linked worktree runs this hook with GIT_DIR set. Left in place, the tests' `git
   # init`, `commit` and `tag` in scratch directories would write to this repository instead.

@@ -6,6 +6,7 @@
 #   EVENT=pull_request scripts/ci/changes.sh   # PR checkout (fetch-depth: 2): diffs HEAD^1..HEAD
 #   scripts/ci/changes.sh --stdin < paths      # classify a list of paths (tests)
 #   scripts/ci/changes.sh --needs < paths      # each path and the checks ci/paths.txt names for it
+#   scripts/ci/changes.sh --skip-release-tests # the nextest filter that leaves out the release tests
 #
 # Prints and appends to $GITHUB_OUTPUT:
 #   rust=true|false   the Rust jobs' steps
@@ -16,6 +17,9 @@
 # Anything but a pull request (push to main, merge queue, dispatch, schedule) runs everything.
 # Which path needs which is in ci/paths.txt. The release-script tests run on a PR only when
 # something they read or run changed (`release` there).
+# With release=false, CI's `test` job and scripts/prepush.sh run nextest with the filter
+# `--skip-release-tests` prints, which leaves them out (one copy of it: apps/rb/tests/e2e.rs checks it
+# against the names it covers).
 # Kani is the exception, because installing it takes over a minute. A PR and the merge queue never run
 # it. A push to main runs it for the crates its last commit changed; the nightly Properties workflow
 # runs every harness, which covers the commits a coalesced run skipped. A dispatch runs every harness,
@@ -96,6 +100,14 @@ classify() {
   done
   printf 'rust=%s\ntla=%s\nloom=%s\nkani=%s\nrelease=%s\n' "$rust" "$tla" "$loom" "$kani" "$release"
 }
+
+# A nextest filterset: every test but the e2e release-script tests, which take one of these name
+# prefixes (and only they do: apps/rb/tests/e2e.rs, RELEASE_TEST_PREFIXES).
+RELEASE_TESTS_SKIPPED='not (binary(e2e) & test(/^(changelog_|first_publish_|publish_|release_|set_version_)/))'
+if [[ "${1:-}" == --skip-release-tests ]]; then
+  echo "$RELEASE_TESTS_SKIPPED"
+  exit
+fi
 
 load_rules
 if [[ "${1:-}" == --stdin ]]; then

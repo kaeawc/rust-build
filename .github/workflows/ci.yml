@@ -482,12 +482,14 @@ jobs:
       # (one a test orphaned, which nextest's leak-timeout can't see once it lets go of the output).
       # The e2e release-script tests, the slowest, run on a pull request only when something they
       # read changed (`release` in scripts/ci/changes.sh); main runs them all. A new one takes a
-      # name this filter matches (apps/rb/tests/e2e.rs says which).
+      # name this filter matches (apps/rb/tests/e2e.rs says which). scripts/prepush.sh skips them
+      # with the same filter, from the same place.
       - if: steps.changes.outputs.rust == 'true'
         run: |
           filter=()
           if [[ "$RELEASE" == false ]]; then
-            filter=(-E 'not (binary(e2e) & test(/^(changelog_|first_publish_|publish_|release_|set_version_)/))')
+            skip=$(scripts/ci/changes.sh --skip-release-tests)
+            filter=(-E "$skip")
           fi
           scripts/leak-check.sh scripts/ci/recover.sh cargo nextest run --locked --cargo-profile ci --profile ci "${filter[@]}"
         env:
