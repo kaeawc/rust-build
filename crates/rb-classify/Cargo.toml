@@ -23,3 +23,34 @@ tear-pbt.workspace = true
 
 [lints]
 workspace = true
+
+# What the tests read outside this crate (ci/runtime-reads.txt), so `one-unit affected`
+# (scripts/prepush.sh --quick) tests this crate when one of them changes: the path rules and
+# changes.sh, what CI's Rust jobs run, and every Rust source the read audit scans.
+[package.metadata.one-unit]
+reads = [
+    "../../.github/actions/toolchain/action.yml",
+    "../../.github/workflows/ci.yml",
+    "../../apps",
+    "../../ci/paths.txt",
+    "../../ci/runtime-reads.txt",
+    "../../ci/tools.sha256",
+    "../../ci/tools.txt",
+    "../../crates",
+    "../../desktop", # strip:desktop
+    "../../scripts/ci/actionlint.sh",
+    "../../scripts/ci/changes.sh",
+    "../../scripts/ci/flaky.sh",
+    "../../scripts/ci/recover.sh",
+    "../../scripts/ci/stale-base.py",
+    "../../scripts/ci/target-cap.sh",
+    "../../scripts/ci/tools.sh",
+    "../../scripts/ci/vm-tools.sh",
+    "../../scripts/ci/workspace-cache.sh",
+    "../../scripts/cloud-env-setup.sh",
+    "../../scripts/cross-clippy.sh",
+    "../../scripts/low-disk.sh",
+    "../../scripts/stub-cc.sh",
+    "../../scripts/verify.sh",
+    "../../tools",
+]
