@@ -133,10 +133,11 @@ affected_cmd() {
 # CI's filter that leaves out the e2e release-script tests (` -E <expr>`, from
 # scripts/ci/changes.sh --skip-release-tests), when no changed file is an input of theirs (`release`
 # in ci/paths.txt), as CI's `test` job decides on a pull request. Nothing, so they run, with --all
-# (MODE), without a merge-base, or when changes.sh can't answer.
+# (MODE), under --attest (ATTEST: the signed statement names `test`, not what it left out), without a
+# merge-base, or when changes.sh can't answer.
 release_filter() {
   local paths out expr
-  [[ "${MODE:-normal}" != all ]] || return 0
+  [[ "${MODE:-normal}" != all && "${ATTEST:-0}" != 1 ]] || return 0
   paths="$(changed_files)"
   [[ $'\n'"$paths"$'\n' != *$'\n*\n'* ]] || return 0
   out="$(NO_KANI=1 "$PREPUSH_DIR/ci/changes.sh" --stdin <<<"$paths" 2>/dev/null)" || return 0
@@ -410,6 +411,7 @@ main() {
   done
   # The tests' filter reads it (release_filter).
   MODE="$mode"
+  ATTEST="$attest"
   cd "$(git rev-parse --show-toplevel)"
   # A push from a linked worktree runs this hook with GIT_DIR set. Left in place, the tests' `git
   # init`, `commit` and `tag` in scratch directories would write to this repository instead.

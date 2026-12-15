@@ -112,7 +112,7 @@ rm -rf "$intel"
 
 # Every planned step has a command.
 for step in $ALL_STEPS; do
-  step_cmd "$step" >/dev/null || fail "no command for $step"
+  PREPUSH_CHANGED="" step_cmd "$step" >/dev/null || fail "no command for $step"
 done
 
 # The tests leave out the e2e release-script tests with CI's own filter (changes.sh
@@ -130,6 +130,7 @@ for mode in normal quick; do
   [[ "$(filter_of "$mode" apps/rb/src/main.rs)" == "$want_filter" ]] || fail "$mode, rb only: release tests not left out"
   [[ "$(filter_of "$mode" crates/rb-core/src/lib.rs README.md docs/ci.md)" == "$want_filter" ]] || fail "$mode, crates and prose: release tests not left out"
 done
+[[ -z "$(ATTEST=1 filter_of normal apps/rb/src/main.rs)" ]] || fail "--attest left the release tests out"
 for input in scripts/release/publish.sh apps/rb/tests/e2e.rs Cargo.lock ci/paths.txt scripts/ci/changes.sh .github/workflows/ci.yml; do
   [[ -z "$(filter_of normal apps/rb/src/main.rs "$input")" ]] || fail "$input changed, release tests still left out"
 done
