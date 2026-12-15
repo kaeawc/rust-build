@@ -8,12 +8,14 @@
 //! - [`reads`]: files code reads from the checkout, and the audit that fails when a change to one
 //!   could skip the job that runs its reader.
 //! - [`trace`]: the files tests really read, from an strace log of a run, checked against those.
+//! - [`workflow`]: which jobs of `ci.yml` an edit to it is an input of (#249).
 
 pub mod event;
 pub mod git;
 pub mod reads;
 pub mod rules;
 pub mod trace;
+pub mod workflow;
 
 use rules::{Formal, Rules};
 use std::path::Path;
@@ -169,6 +171,80 @@ mod tests {
         let (known, _) = audit_checkout(&root).unwrap_or_else(|e| panic!("{e}"));
         let missing: Vec<&String> = used.iter().filter(|p| !known.iter().any(|r| r.input == reads::Input::Path((*p).clone()))).collect();
         assert!(missing.is_empty(), "declare these in {}: {missing:?}", reads::DECLARED);
+    }
+
+    /// `changes.sh --ci-jobs` and [`workflow::touched`] agree on which jobs an edit of ci.yml is an
+    /// input of: an edit inside each job's block of the real ci.yml, outside every block, and the
+    /// shapes either may read differently (anchors, block lists, keys it can't read, comments). And
+    /// changes.sh treats the same jobs as reading the file.
+    #[cfg(unix)]
+    #[test]
+    fn ci_jobs_agree_with_changes_sh() {
+        let root = repo_root();
+        let real = std::fs::read_to_string(root.join(workflow::CI_YML)).expect("read ci.yml");
+        let script = std::fs::read_to_string(root.join("scripts/ci/changes.sh")).expect("read changes.sh");
+        let readers = script.lines().find_map(|l| l.strip_prefix("CI_YML_READERS=")).expect("changes.sh sets CI_YML_READERS");
+        assert_eq!(readers.trim_matches('"'), workflow::READERS.join(" "), "the jobs that read ci.yml");
+
+        let (_, jobs) = real.split_once("\njobs:\n").expect("ci.yml has jobs");
+        let ids: Vec<&str> =
+            jobs.lines().filter_map(|l| l.strip_prefix("  ")?.strip_suffix(':').filter(|id| !id.starts_with([' ', '#']))).collect();
+        assert!(ids.len() >= 5, "found ci.yml's jobs: {ids:?}");
+        let mut edits: Vec<(String, String)> = ids
+            .iter()
+            .map(|id| (format!("{id}'s block"), real.replacen(&format!("\n  {id}:\n"), &format!("\n  {id}:\n    # an edit\n"), 1)))
+            .collect();
+        let edit = |why: &str, from: &str, to: &str| {
+            assert!(real.contains(from), "{why}: ci.yml has {from:?}");
+            (why.to_owned(), real.replacen(from, to, 1))
+        };
+        edits.extend([
+            edit("env", "\nenv:\n", "\nenv:\n  NEW: 1\n"),
+            edit("a comment above a job", "\n  lint:\n", "\n  # above lint\n  lint:\n"),
+            edit("an anchor", "\n  lint:\n", "\n  lint:\n    timeout-minutes: &t 5\n"),
+            edit("an alias", "\n  lint:\n", "\n  lint:\n    timeout-minutes: *t\n"),
+            edit("a block list", "\n  ci:\n", "\n  ci:\n    needs:\n      - lint\n"),
+            edit("a quoted key", "\n  lint:\n", "\n  \"lint\":\n"),
+            edit("a renamed job", "\n  lint:\n", "\n  linter:\n"),
+            edit("a trailing blank line", "\n  test:\n", "\n\n  test:\n"),
+            edit("an anchor alone", "\n  lint:\n", "\n  lint:\n    env:\n      &e\n      B: 1\n"),
+            edit("an alias alone", "\n  lint:\n", "\n  lint:\n    timeout-minutes:\n      *t\n"),
+            edit("needs over two lines", "\n  ci:\n", "\n  ci:\n    needs: [lint,\n      test]\n"),
+            edit("needs at six spaces", "\n  ci:\n", "\n  ci:\n      needs: lint\n"),
+            edit("a deep comment above a job", "\n  lint:\n", "\n        # the end of a script\n  lint:\n"),
+            ("nothing".to_owned(), real.clone()),
+            ("deleted".to_owned(), String::new()),
+        ]);
+        let scratch = rb_testkit::Scratch::new("classify-ci-jobs");
+        let old = scratch.path().join("old.yml");
+        std::fs::write(&old, &real).expect("write old");
+        let mut diffs = Vec::new();
+        for (i, (why, new_text)) in edits.iter().enumerate() {
+            let new = scratch.path().join(format!("new{i}.yml"));
+            std::fs::write(&new, new_text).expect("write new");
+            #[expect(clippy::disallowed_methods, reason = "runs changes.sh itself, to compare with the port")]
+            let out = std::process::Command::new("bash")
+                .arg(root.join("scripts/ci/changes.sh"))
+                .args(["--ci-jobs".as_ref(), old.as_os_str(), new.as_os_str()])
+                .output()
+                .expect("run changes.sh");
+            assert!(out.status.success(), "{why}: changes.sh failed: {}", String::from_utf8_lossy(&out.stderr));
+            let sh = String::from_utf8_lossy(&out.stdout).into_owned();
+            let rs = workflow::touched(&real, new_text).render();
+            if sh != rs {
+                diffs.push(format!("{why}: changes.sh [{}], rb-classify [{}]", sh.trim().replace('\n', " "), rs.trim().replace('\n', " ")));
+            }
+        }
+        assert!(diffs.is_empty(), "the scoping disagrees:\n{}", diffs.join("\n"));
+        // Each job's own edit touches it: an edit is never lost.
+        for (id, (_, new_text)) in ids.iter().zip(&edits) {
+            match workflow::touched(&real, new_text) {
+                workflow::Touched::All => {
+                    panic!("an edit inside {id}'s block touched every job: ci.yml has something the scoping can't read")
+                }
+                workflow::Touched::Jobs(hit) => assert!(hit.contains(*id), "an edit inside {id}'s block didn't touch it: {hit:?}"),
+            }
+        }
     }
 
     #[test]

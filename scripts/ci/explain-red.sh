@@ -1,17 +1,22 @@
 #!/usr/bin/env bash
 # Explains a red run on main (#170): which merge broke it, or that nothing in the repository did,
-# and why the pull request was green. Writes a Markdown report to stdout, progress to stderr.
+# and why the pull request was green. Writes a Markdown report to stdout, progress to stderr. A run
+# of a push to main, or a scheduled run (#249: a workflow that runs only nightly goes red with no
+# push, and its range is every merge since its last green scheduled run).
 #
 #   REPO=owner/name scripts/ci/explain-red.sh <run-id>
 #   scripts/ci/explain-red.sh command <job> <step> <log>   the check it would run for a failed job
 #   scripts/ci/explain-red.sh replay <workflow.yml> <job>  its environment, or why it can't rerun it
 #
 # Run from a clone with main's history (fetch-depth 0). It explains only a run of a push to main of
-# this repository, at a commit on origin/main: it runs that commit's code, so never anyone else's.
+# this repository or a scheduled run (on the default branch), at a commit on origin/main: it runs
+# that commit's code, so never anyone else's.
 # It reruns only the jobs in REPLAYABLE below, with the environment their workflow file gives them
 # at the red commit; any other job (a service, features, a matrix, another host) is inferred.
 # The steps:
-#   1. Run the failed check on the last commit the same workflow passed on main. If it fails there
+#   1. Run the failed check on the last commit the same workflow passed on main, in a run of the same
+#      event (a scheduled run's last green scheduled run, at the red commit itself when nothing
+#      merged since). If it fails there
 #      too (for tests: the same tests fail), stop: something outside the repository changed (an
 #      advisory, a runner, a service). If it can't run there (exit 126/127, a package cargo doesn't
 #      find, tests that fail before any test runs: the check came in the range), it counts as passing.
@@ -228,18 +233,22 @@ wf_path=$(jq -r .path "$work/run.json")
 wf_file=$(sed -E 's#.*/##; s#\.ya?ml$##' <<<"$wf_path")
 run_url="https://github.com/$REPO/actions/runs/$RUN"
 
-# Only a push to this repository's main, at a commit on main: the checks run that commit's code.
+# Only a push to this repository's main or a scheduled run (GitHub runs those on the default
+# branch), at a commit on main: the checks run that commit's code.
 event=$(jq -r .event "$work/run.json")
 from=$(jq -r '.head_repository.full_name // ""' "$work/run.json")
-if [[ "$event" != push || "$branch" != main || "$from" != "$REPO" ]]; then
-  die "refused: run $RUN is a $event of $from:$branch, not a push to $REPO's main"
+if [[ ("$event" != push && "$event" != schedule) || "$branch" != main || "$from" != "$REPO" ]]; then
+  die "refused: run $RUN is a $event of $from:$branch, not a push to $REPO's main or a scheduled run"
 fi
+# What the report calls its runs: "scheduled run" or "run".
+run_kind=run
+[[ "$event" != schedule ]] || run_kind="scheduled run"
 git fetch -q origin +refs/heads/main:refs/remotes/origin/main 2>/dev/null || say "can't fetch origin/main: using the clone's"
 if ! { git cat-file -e "$red^{commit}" 2>/dev/null && git merge-base --is-ancestor "$red" origin/main; }; then
   die "refused: the run's commit $red is not on origin/main in this clone"
 fi
 
-echo "## $wf_name is red on $branch: [run $RUN]($run_url)"
+echo "## $wf_name is red on $branch: [$run_kind $RUN]($run_url)"
 echo
 echo "Red commit: $(short "$red") $(subject "$red")"
 
@@ -299,11 +308,12 @@ cut -d $'\x1f' -f1 "$work/failed" | while read -r id; do cat "$work/log.$id"; do
 excerpt "$work/all.log" 200 >"$work/key.log"
 all_tests=$(grep -v '^$' <<<"$all_tests" | LC_ALL=C sort -u || true)
 
-# The last run of this workflow on main that passed, at an ancestor of the red commit.
+# The last run of this workflow on main that passed, of the same event, at an ancestor of the red
+# commit. A scheduled run's may be at the red commit itself: nothing merged between the two nights.
 green="" green_run=""
-api "repos/$REPO/actions/workflows/$wf_id/runs?branch=$branch&event=push&status=success&created=%3C$red_at&per_page=100" >"$work/runs.json"
+api "repos/$REPO/actions/workflows/$wf_id/runs?branch=$branch&event=$event&status=success&created=%3C$red_at&per_page=100" >"$work/runs.json"
 while IFS=$'\t' read -r gid gsha gat; do
-  [[ "$gat" < "$red_at" && "$gsha" != "$red" ]] || continue
+  [[ "$gat" < "$red_at" && ("$gsha" != "$red" || "$event" == schedule) ]] || continue
   git cat-file -e "$gsha^{commit}" 2>/dev/null || continue
   git merge-base --is-ancestor "$gsha" "$red" || continue
   green=$gsha green_run=$gid
@@ -311,14 +321,14 @@ while IFS=$'\t' read -r gid gsha gat; do
 done < <(jq -r '.workflow_runs | sort_by(.created_at) | reverse | .[] | [.id, .head_sha, .created_at] | @tsv' "$work/runs.json")
 if [[ -z "$green" ]]; then
   echo
-  echo "No earlier green run of $wf_name on $branch at an ancestor of the red commit: nothing to compare with."
+  echo "No earlier green $run_kind of $wf_name on $branch at an ancestor of the red commit: nothing to compare with."
   verdict="no-green $red"
   exit 0
 fi
 git rev-list --first-parent --reverse "$green..$red" >"$work/merges"
 n=$(wc -l <"$work/merges" | tr -d ' ')
 echo
-echo "Last green: $(short "$green") $(subject "$green") ([run $green_run](https://github.com/$REPO/actions/runs/$green_run)). Merges since: $n."
+echo "Last green: $(short "$green") $(subject "$green") ([$run_kind $green_run](https://github.com/$REPO/actions/runs/$green_run)). Merges since: $n."
 echo
 while read -r m; do echo "- $(short "$m") $(subject "$m")"; done <"$work/merges"
 
@@ -419,6 +429,11 @@ if ((${#checks[@]})); then
     block "$work/at.$red" 10
     verdict="cant-run $red"
     exit 0
+  elif ((at == 1 && n == 0)); then
+    echo "It passed at $(short "$green") and fails there now, with nothing merged since: **something outside the repository changed**, or the failure is flaky. No merge is to blame."
+    block "$work/at.$red" 15
+    verdict="outside-or-flaky $red"
+    exit 0
   elif ((at == 1)); then
     # Bisect: merges[lo] passes (-1 is the green commit), merges[hi] fails. A merge where the
     # check or its package isn't there yet, or where other tests fail, counts as passing: main's
@@ -457,7 +472,11 @@ else
   echo
   for x in "${not_here[@]+"${not_here[@]}"}"; do echo "- Inferred, not rerun: $x."; done
   echo
-  if ((n == 1)); then
+  if ((n == 0)); then
+    echo "Nothing merged since the last green $run_kind, at the same commit: **something outside the repository changed** (an advisory, a tool, a service, the runner), or the failure is flaky. No merge is to blame."
+    verdict="outside-or-flaky $red"
+    exit 0
+  elif ((n == 1)); then
     culprit=$(cat "$work/merges") how="the only merge in the range"
   else
     while read -r _ t; do
@@ -466,10 +485,16 @@ else
       if [[ -n "$m" ]]; then culprit=$m how="added the failed test \`${t##*::}\`"; break; fi
     done <<<"$all_tests"
   fi
-  if [[ -n "$culprit" ]]; then
-    echo "Inferred from the history: $(short "$culprit") $(subject "$culprit") ($how). Run the job at the merges to confirm: \`scripts/ci/dispatch.sh $wf_file <job> <sha>\`."
+  # How to run the job at a merge: dispatch.sh, when it knows the workflow.
+  if grep -qxF -- "$wf_file" <<<"$("$(dirname "$0")/dispatch.sh" --workflows 2>/dev/null)"; then
+    rerun="\`scripts/ci/dispatch.sh $wf_file <job> <sha>\`"
   else
-    echo "Can't tell which of the $n merges without running the job at them: \`scripts/ci/dispatch.sh $wf_file <job> <sha>\` (docs/ci.md)."
+    rerun="\"Run workflow\" on a branch at the merge (dispatch.sh doesn't take $wf_file)"
+  fi
+  if [[ -n "$culprit" ]]; then
+    echo "Inferred from the history: $(short "$culprit") $(subject "$culprit") ($how). Run the job at the merges to confirm: $rerun."
+  else
+    echo "Can't tell which of the $n merges without running the job at them: $rerun (docs/ci.md)."
     verdict="unknown $green..$red"
     exit 0
   fi
@@ -498,7 +523,8 @@ pr_run=$(jq -r --arg w "$wf_name" '[.workflow_runs[] | select(.name == $w and ((
   | sort_by(.created_at) | last | if . == null then empty else [.id, .created_at] | @tsv end' "$work/pr-runs.json")
 if [[ -z "$pr_run" ]]; then
   ran=$(jq -r '[.workflow_runs[] | select(.event | startswith("pull_request")) | .name] | unique | join(", ")' "$work/pr-runs.json")
-  echo "- #$pr never ran $wf_name: its checks were ${ran:-none}. $wf_name runs only after a merge, so this is the first time the change met it."
+  if [[ "$event" == schedule ]]; then when="on a schedule"; else when="after a merge"; fi
+  echo "- #$pr never ran $wf_name: its checks were ${ran:-none}. $wf_name runs only $when, so this is the first time the change met it."
   exit 0
 fi
 IFS=$'\t' read -r pr_run_id pr_run_at <<<"$pr_run"

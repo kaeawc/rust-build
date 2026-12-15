@@ -121,5 +121,113 @@ event push "rust=true kani=proved release=true" "code moved out of a Kani crate"
 git -C "$repo" mv docs/moved.md docs/again.md
 commit "docs moved"
 event pull_request "rust=false kani= release=false" "a document moved within docs/"
+
+# An edit to ci.yml, scoped by job block (#249): what a pull request's job of ci.yml runs.
+mkdir -p "$repo/.github/workflows"
+cat >"$repo/.github/workflows/ci.yml" <<'EOF'
+on:
+  pull_request:
+env:
+  A: 1
+jobs:
+  # Everything that builds nothing.
+  static:
+    runs-on: ubuntu-latest
+    steps:
+      - run: scripts/ci/changes.sh
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - run: scripts/ci/changes.sh
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - run: scripts/ci/changes.sh
+  semver:
+    needs: static
+    runs-on: ubuntu-latest
+  ci:
+    needs: [static, lint, test, semver]
+    runs-on: ubuntu-latest
+EOF
+commit "a ci.yml"
+ref=o/r/.github/workflows/ci.yml@refs/pull/1/merge
+# job <job> <workflow ref> <want> <why>: what EVENT=pull_request runs in that job of that workflow.
+job() {
+  local got
+  got=$(GITHUB_OUTPUT='' GITHUB_JOB=$1 GITHUB_WORKFLOW_REF=$2 EVENT=pull_request "$repo/scripts/ci/changes.sh" 2>/dev/null |
+    grep -E '^(rust|release)=' | paste -sd' ' -)
+  if [[ "$got" != "$3" ]]; then
+    echo "FAIL: job $1 of ${2:-no workflow} ($4) -> $got, want $3" >&2
+    fail=1
+  fi
+}
+edit() { # <sed script> <message>: commits ci.yml edited
+  sed -i.bak "$1" "$repo/.github/workflows/ci.yml" && rm "$repo/.github/workflows/ci.yml.bak"
+  commit "$2"
+}
+edit 's/^  static:$/&\n    timeout-minutes: 5/' "static's block"
+job static "$ref" "rust=true release=true" "its own block"
+job lint "$ref" "rust=false release=false" "another job's block"
+job test "$ref" "rust=true release=true" "test runs the tests that read ci.yml"
+job lint "" "rust=true release=true" "not known to be ci.yml"
+job lint "o/r/.github/workflows/hosts.yml@refs/pull/1/merge" "rust=true release=true" "another workflow's job of that name"
+job "" "$ref" "rust=true release=true" "no job id"
+edit 's/^  # Everything that builds nothing.$/  # Everything that builds nothing, in one job./' "a comment above static"
+job static "$ref" "rust=true release=true" "the comment above its key"
+job lint "$ref" "rust=false release=false" "a comment above another job"
+edit 's/^  A: 1$/  A: 2/' "env"
+job lint "$ref" "rust=true release=true" "env: every job"
+edit 's/^  lint:$/&\n    timeout-minutes: 5/' "lint's block"
+job lint "$ref" "rust=true release=true" "its own block"
+job static "$ref" "rust=false release=false" "another job's block"
+# A path besides ci.yml still counts as ever.
+echo '// edit' >>"$repo/apps/none/src/main.rs"
+edit 's/^  lint:$/&\n    # x/' "lint's block, and code"
+job static "$ref" "rust=true release=false" "code changed too"
+
+# ci_jobs_touched: the jobs that need a touched one; anchors, a block list of needs, a key it can't read.
+d=$repo/ci-jobs
+mkdir "$d"
+cp "$repo/.github/workflows/ci.yml" "$d/old"
+touched() { # <sed script> <want> <why>; OLD: the old version (default $d/old)
+  local got old=${OLD:-$d/old}
+  sed "$1" "$old" >"$d/new"
+  got=$("$repo/scripts/ci/changes.sh" --ci-jobs "$old" "$d/new" | paste -sd' ' -)
+  if [[ "$got" != "$2" ]]; then
+    echo "FAIL: --ci-jobs ($3) -> [$got], want [$2]" >&2
+    fail=1
+  fi
+}
+touched '' "" "no edit"
+touched 's/^  static:$/&\n    timeout-minutes: 5/' "ci semver static" "semver and ci need static"
+touched 's/^  semver:$/&\n    timeout-minutes: 5/' "ci semver" "ci needs semver"
+touched 's/^  ci:$/&\n    timeout-minutes: 5/' "ci" "nothing needs ci"
+touched 's/^  lint:$/&\n    timeout-minutes: 5/; s/^    needs: static$/    needs:\n      - static/' "ci lint semver" "a block list of needs"
+touched 's/^  static:$/&\n    timeout-minutes: \&t 5/' "*" "an anchor, even in one block"
+touched 's/^      - run: scripts\/ci\/changes.sh$/      - run: *x/' "*" "an alias"
+touched 's/^  static:$/  "static":/' "*" "a quoted job key"
+touched 's/^  lint:$/  lint: # the linter/' "ci lint" "a comment after a key"
+touched 's/^  test:$/  tests:/' "ci test tests" "a renamed job"
+# An anchor or alias alone on its line (#272).
+touched 's/^  static:$/&\n    env:\n      \&e\n      B: 1/' "*" "an anchor at a line's start"
+touched 's/^  static:$/&\n    timeout-minutes:\n      *t/' "*" "an alias at a line's start"
+# A `needs:` it can't read (a flow list over two lines, another indentation) needs every job.
+sed 's/^    needs: static$/    needs: [test,\n      static]/' "$d/old" >"$d/old2"
+OLD=$d/old2 touched 's/^  lint:$/&\n    timeout-minutes: 5/' "ci lint semver" "a flow list over two lines"
+sed 's/^    needs: static$/      needs: static/' "$d/old" >"$d/old2"
+OLD=$d/old2 touched 's/^  lint:$/&\n    timeout-minutes: 5/' "ci lint semver" "needs at six spaces"
+# A comment ending a job's script, just above the next key, is that job's; one at two spaces is the next's.
+touched 's/^  lint:$/        # the end of static'"'"'s script\n&/' "ci semver static" "a deep comment above a key"
+touched 's/^  lint:$/  # above lint\n&/' "ci lint" "a comment at two spaces above a key"
+
+# The real ci.yml reads as blocks: no anchors, nothing it can't place, and an edit inside one job's
+# block touches that job, and those that need it, only.
+real=$here/../../.github/workflows/ci.yml
+[[ -z "$("$here/changes.sh" --ci-jobs "$real" "$real")" ]] || { echo "FAIL: ci.yml against itself touches a job" >&2; fail=1; }
+cp "$real" "$d/old"
+touched 's/^  lint:$/&\n    # x/' "cache-prune ci lint" "the real ci.yml's lint"
+touched 's/^  test:$/&\n    # x/' "cache-prune ci test" "the real ci.yml's test"
+touched 's/^  static:$/&\n    # x/' "ci semver static" "the real ci.yml's static"
 [[ $fail == 0 ]] && echo "changes.sh: ok"
 exit $fail
