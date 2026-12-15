@@ -17,13 +17,12 @@ doctest = false
 workspace = true
 
 [features]
-postgres = ["rb-db/postgres"]
+postgres = ["dep:rb-db", "rb-db/postgres"]
 # `rb_jobs::conformance`: the Store contract suite, for running against other stores (e2e).
 conformance = []
 
 [dependencies]
 rb-core.workspace = true
-rb-db.workspace = true
 prometheus-client.workspace = true
 ring.workspace = true
 serde.workspace = true
@@ -31,6 +30,7 @@ serde_json.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 tracing.workspace = true
+rb-db = { workspace = true, optional = true }
 
 # docs.rs: document every feature, with feature badges on gated items.
 [package.metadata.docs.rs]

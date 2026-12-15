@@ -18,8 +18,9 @@ workspace = true
 
 [features]
 otel = ["rb-telemetry/otel"]
-postgres = ["rb-db/postgres", "rb-jobs/postgres"]
-valkey = ["rb-db/valkey"]
+postgres = ["dep:rb-db", "rb-db/postgres", "rb-jobs/postgres"]
+# Nothing here uses the cache: only passes the feature on when `postgres` brings in rb-db.
+valkey = ["rb-db?/valkey"]
 # strip:web begin
 # TypeScript bindings for the web UI's API types (`make types`); never part of a normal build.
 ts = ["dep:ts-rs", "rb-core/ts", "rb-tokens/ts"]
@@ -32,7 +33,7 @@ http.workspace = true
 hyper.workspace = true
 hyper-util.workspace = true
 rb-core.workspace = true
-rb-db.workspace = true
+rb-db = { workspace = true, optional = true }
 rb-jobs.workspace = true
 rb-telemetry.workspace = true
 rb-tls.workspace = true

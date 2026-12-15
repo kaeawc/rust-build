@@ -12,7 +12,7 @@ COPY web/ ./
 RUN bun run build
 
 # strip:web end
-FROM rust:1.99.1-slim-bookworm AS build
+FROM rust:1.100.1-slim-bookworm AS build
 # `dist` (thin LTO, 1 CGU) for shipping; `--build-arg PROFILE=release` for quick local images.
 ARG PROFILE=dist
 # What releases ship: OpenTelemetry, Postgres, Valkey and the web UI. `--build-arg FEATURES=` for none.
