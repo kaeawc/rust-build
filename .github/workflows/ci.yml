@@ -250,6 +250,7 @@ jobs:
       # before anything runs in it, so the verifier is built from the head's checkout alone (no
       # parent directory's .cargo/config.toml), as in a job of its own.
       - id: attest-checkout
+        timeout-minutes: 3
         if: ${{ !cancelled() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && runner.environment == 'github-hosted' }}
         continue-on-error: true
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -259,6 +260,7 @@ jobs:
           fetch-depth: 0
           path: attest-head
       - id: attest
+        timeout-minutes: 3
         if: ${{ !cancelled() && steps.attest-checkout.outcome == 'success' }}
         continue-on-error: true
         run: |
@@ -273,6 +275,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
       # The toolchain the head pins: the one this job has, unless main moved it since the PR branched.
       - name: attest verify
+        timeout-minutes: 10
         if: ${{ !cancelled() && steps.attest.outputs.verify == 'true' }}
         continue-on-error: true
         working-directory: ${{ runner.temp }}/attest-head

@@ -41,7 +41,8 @@ CI policy, so it runs full CI itself (see below).
 
 ## What PR CI checks
 
-The first steps of the `cross` job after its checkout, before any of the branch's code runs, in `ci.yml` (`scripts/ci/attest.sh`) run on every PR whose branch
+The first steps of the `cross` job after its checkout, before any of the branch's code runs, in
+`ci.yml` (`scripts/ci/attest.sh`) run on every PR whose branch
 lives in this repository, on a GitHub-hosted runner. Forks never get the attested path. They check
 out the PR's head in a directory of its own, outside the job's checkout of the merge, so the verifier
 is built from the head alone, as when it had a job of its own (until #167). They:
