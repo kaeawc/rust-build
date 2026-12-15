@@ -213,8 +213,8 @@ jobs:
           # shellcheck disable=SC2086 # one argument per crate
           scripts/verify.sh --require kani $CRATES
 
-  # The code for macOS and Windows, and the loom tests: a job of their own because `lint` and `test`
-  # decide when a pull request is done, and these don't need what those two build.
+  # The code for macOS and Windows, the loom tests and a pull request's attestation: a job of their own
+  # because `lint` and `test` decide when a pull request is done, and these don't need what those two build.
   cross:
     if: contains(format(',{0},', inputs.jobs || github.event.client_payload.jobs || 'all'), ',cross,') || (inputs.jobs || github.event.client_payload.jobs || 'all') == 'all'
     runs-on: ${{ vars.LINUX_VM_POOL && vars.LINUX_VM_POOL == github.event.pull_request.user.login && vars.LINUX_VM_POOL == github.actor && vars.LINUX_VM_POOL == github.triggering_actor && github.event.pull_request.head.repo.full_name == github.repository && format('vm-{0}-{1}-cross', github.run_id, github.run_attempt) || 'ubuntu-latest' }}
@@ -238,6 +238,58 @@ jobs:
           clean: ${{ runner.environment == 'github-hosted' }}
           ref: ${{ inputs.ref || github.event.client_payload.ref }}
           fetch-depth: 2
+      # Pre-push attestations (docs/attest.md): verifies the gate's signed statement for the PR head
+      # (refs/attest/<sha>) against the base's signer allowlist and the gate's plan for this change, and
+      # says in the summary whether it was verified, absent, not eligible or rejected. Here, not in a job
+      # of its own, because it needs neither `lint`'s nor `test`'s build and every job of a pull request
+      # waits for a runner (#167). Informational for now: these steps never turn `cross` red, and no
+      # job is skipped on their account. Forks get no attested path. On every pull request, Rust or not,
+      # on a GitHub-hosted runner as before (a pool VM skips them).
+      # First in the job: nothing of the pull request's code has run yet on this runner to tamper with it.
+      # The head commit, not the merge: the gate signed the head's tree. Moved out of the workspace
+      # before anything runs in it, so the verifier is built from the head's checkout alone (no
+      # parent directory's .cargo/config.toml), as in a job of its own.
+      - id: attest-checkout
+        timeout-minutes: 3
+        if: ${{ !cancelled() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && runner.environment == 'github-hosted' }}
+        continue-on-error: true
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          path: attest-head
+      - id: attest
+        timeout-minutes: 3
+        if: ${{ !cancelled() && steps.attest-checkout.outcome == 'success' }}
+        continue-on-error: true
+        run: |
+          mv attest-head "$RUNNER_TEMP/attest-head"
+          cd "$RUNNER_TEMP/attest-head"
+          scripts/ci/attest.sh fetch >> "$GITHUB_OUTPUT"
+        env:
+          REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_REF: ${{ github.head_ref }}
+          GH_TOKEN: ${{ github.token }}
+      # The toolchain the head pins: the one this job has, unless main moved it since the PR branched.
+      - name: attest verify
+        timeout-minutes: 10
+        if: ${{ !cancelled() && steps.attest.outputs.verify == 'true' }}
+        continue-on-error: true
+        working-directory: ${{ runner.temp }}/attest-head
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          scripts/ci/attest.sh verify || {
+            echo "::warning title=attest::rejected or not verified: see the run summary"
+            exit 1
+          }
+        env:
+          REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_REF: ${{ github.head_ref }}
       # Docs- or web-only PR: the steps below skip and the check stays green.
       - id: changes
         run: scripts/ci/changes.sh
@@ -371,42 +423,6 @@ jobs:
       - name: No accidental breaking change
         if: steps.label.outputs.check == 'true'
         run: bash scripts/release/publish.sh api
-
-  # Pre-push attestations (docs/attest.md): verifies the gate's signed statement for the PR head
-  # (refs/attest/<sha>) against the base's signer allowlist and the gate's plan for this change, and
-  # says in the summary whether it was verified, absent, not eligible or rejected. Red only on a
-  # rejection. Informational for now: `ci` doesn't need it and no job is skipped on its account.
-  # Forks get no attested path.
-  attest:
-    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          # The head commit, not the merge: the gate signed the head's tree.
-          ref: ${{ github.event.pull_request.head.sha }}
-          fetch-depth: 0
-      - id: fetch
-        run: scripts/ci/attest.sh fetch >> "$GITHUB_OUTPUT"
-        env:
-          REPO: ${{ github.repository }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_REF: ${{ github.head_ref }}
-          GH_TOKEN: ${{ github.token }}
-      - if: steps.fetch.outputs.verify == 'true'
-        uses: ./.github/actions/toolchain
-      - if: steps.fetch.outputs.verify == 'true'
-        run: scripts/ci/attest.sh verify
-        env:
-          REPO: ${{ github.repository }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_REF: ${{ github.head_ref }}
 
   # Tests through nextest: one process per test, parallel across binaries, JUnit output.
   test:

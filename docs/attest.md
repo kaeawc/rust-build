@@ -2,7 +2,7 @@
 
 The pre-push gate can sign what it checked, and PR CI can verify that signature. This is rank 1 of
 [ci-in-one-second.md](research/ci-in-one-second.md): the only way a PR that changes code can get a
-check without running the checks again. Today the `attest` job only reports what it found. Nothing
+check without running the checks again. Today the attestation steps of CI's `cross` job only report what they found. Nothing
 is skipped because of it, and main's CI still runs every job after the merge.
 
 ## What is signed
@@ -41,8 +41,11 @@ CI policy, so it runs full CI itself (see below).
 
 ## What PR CI checks
 
-The `attest` job in `ci.yml` (`scripts/ci/attest.sh`) runs on every PR whose branch lives in this
-repository. Forks never get the attested path. The job:
+The first steps of the `cross` job after its checkout, before any of the branch's code runs, in
+`ci.yml` (`scripts/ci/attest.sh`) run on every PR whose branch
+lives in this repository, on a GitHub-hosted runner. Forks never get the attested path. They check
+out the PR's head in a directory of its own, outside the job's checkout of the merge, so the verifier
+is built from the head alone, as when it had a job of its own (until #167). They:
 
 1. Says **not eligible** and stops for a release PR (`release/*`), or for a PR that changes
    workflows or CI policy: `.github/`, `ci/` (tool pins and the allowlist), `deny.toml`, the
@@ -51,8 +54,9 @@ repository. Forks never get the attested path. The job:
 2. Says **not attested** and stops when there is no `refs/attest/<head sha>`.
 3. Otherwise it runs `rb-attest verify`. It reads the allowlist from the PR's **base**, so a PR can't
    add its own key. It recomputes the key and tools hash from the head's tree. It requires the
-   checks to cover `scripts/prepush.sh --plan` for this PR's change. The job is red, saying which
-   check failed, when any of these hold:
+   checks to cover `scripts/prepush.sh --plan` for this PR's change. The step fails with a warning,
+   and the summary says which check failed, when any of these hold (`cross` stays green: the result
+   is informational for now):
    - the signer is not listed;
    - the signature doesn't match;
    - the tree or the tool pins differ;
@@ -69,7 +73,7 @@ repository. Forks never get the attested path. The job:
 - The key covers the PR's head tree, not the merge with the current base. A base that moved since
   the push is checked only after the merge, by main's CI.
 - The verifier runs from the PR's own checkout, like every `pull_request` job. A PR that touches
-  the verifier, or how it is built, gets no attested path, but the job is only as trustworthy as the
+  the verifier, or how it is built, gets no attested path, but the check is only as trustworthy as the
   PR's own CI. The webhook responder (#106) runs the verifier from trusted code.
 - Who holds keys, one per person or per agent, and who reviews changes to the allowlist are owner
   decisions (#104). The allowlist is empty until then.
