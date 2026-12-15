@@ -112,8 +112,44 @@ rm -rf "$intel"
 
 # Every planned step has a command.
 for step in $ALL_STEPS; do
-  step_cmd "$step" >/dev/null || fail "no command for $step"
+  PREPUSH_CHANGED="" step_cmd "$step" >/dev/null || fail "no command for $step"
 done
+
+# The tests leave out the e2e release-script tests with CI's own filter (changes.sh
+# --skip-release-tests, never a copy) when no input of theirs changed; with --all, without a
+# merge-base or when changes.sh can't answer, they run.
+skip="$("$here/ci/changes.sh" --skip-release-tests)"
+[[ "$skip" == "not (binary(e2e) & "* ]] || fail "changes.sh --skip-release-tests: $skip"
+want_filter=" -E $(printf %q "$skip")"
+filter_of() { # MODE paths... -> release_filter's output
+  local mode="$1"
+  shift
+  MODE="$mode" PREPUSH_CHANGED="$(printf '%s\n' "$@")" release_filter
+}
+for mode in normal quick; do
+  [[ "$(filter_of "$mode" apps/rb/src/main.rs)" == "$want_filter" ]] || fail "$mode, rb only: release tests not left out"
+  [[ "$(filter_of "$mode" crates/rb-core/src/lib.rs README.md docs/ci.md)" == "$want_filter" ]] || fail "$mode, crates and prose: release tests not left out"
+done
+[[ -z "$(ATTEST=1 filter_of normal apps/rb/src/main.rs)" ]] || fail "--attest left the release tests out"
+for input in scripts/release/publish.sh apps/rb/tests/e2e.rs Cargo.lock ci/paths.txt scripts/ci/changes.sh .github/workflows/ci.yml; do
+  [[ -z "$(filter_of normal apps/rb/src/main.rs "$input")" ]] || fail "$input changed, release tests still left out"
+done
+[[ -z "$(filter_of all apps/rb/src/main.rs)" ]] || fail "--all left out the release tests"
+[[ -z "$(filter_of normal "*")" ]] || fail "no merge-base, release tests still left out"
+broken=$(mktemp -d)
+mkdir "$broken/ci"
+printf '#!/bin/sh\nexit 1\n' >"$broken/ci/changes.sh"
+chmod +x "$broken/ci/changes.sh"
+got="$(PREPUSH_DIR="$broken" filter_of normal apps/rb/src/main.rs)"
+rm -rf "$broken"
+[[ -z "$got" ]] || fail "a failing changes.sh still left out the release tests: $got"
+if command -v cargo-nextest >/dev/null 2>&1; then
+  got="$(MODE=normal PREPUSH_CHANGED=apps/rb/src/main.rs step_cmd test)"
+  [[ "$got" == *"$want_filter" ]] || fail "the test step doesn't take the filter: $got"
+  got="$(MODE=normal PREPUSH_CHANGED=scripts/release/publish.sh step_cmd test)"
+  [[ "$got" != *" -E "* ]] || fail "the test step left out the release tests for a release change: $got"
+fi
+grep -qF 'test(/^(' "$here/prepush.sh" && fail "prepush.sh spells out a release-test filter: take it from changes.sh"
 
 # The steps and the `static` job's checks name the same things. The names come from the workflow's
 # `checks=(NAME ...)`, `checks+=(NAME ...)` and `for check in NAMES; do` lines in that job; a check

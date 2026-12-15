@@ -1504,8 +1504,9 @@ fn readme_cannot_link_a_missing_section() {
     check_readme_links("[S1](docs/benchmarks.md#sizes)", &["S1".into()], &["build-loop".into()]);
 }
 
-/// The name prefixes CI's `test` job skips on a pull request that changes none of the release
-/// tests' inputs (`.github/workflows/ci.yml`, `release_tests` in scripts/ci/changes.sh).
+/// The name prefixes CI's `test` job and scripts/prepush.sh skip when a change touches none of the
+/// release tests' inputs (`release` in ci/paths.txt; the filter is `RELEASE_TESTS_SKIPPED` in
+/// scripts/ci/changes.sh).
 const RELEASE_TEST_PREFIXES: &[&str] = &["changelog_", "first_publish_", "publish_", "release_", "set_version_"];
 
 /// What a release-script test calls: the helpers that run a script under scripts/release.
@@ -1554,9 +1555,14 @@ fn only_release_script_tests_take_a_name_the_pull_request_filter_skips() {
         stray.is_empty(),
         "{stray:?} take a release-script test name (skipped on a PR that changes none of their inputs) but run no script under scripts/release: rename them"
     );
-    let ci = repo_file(".github/workflows/ci.yml");
+    let changes = repo_file("scripts/ci/changes.sh");
     let filter = format!("test(/^({})/)", RELEASE_TEST_PREFIXES.join("|"));
-    assert!(ci.contains(&filter), "ci.yml's release-test filter no longer matches RELEASE_TEST_PREFIXES ({filter})");
+    assert!(changes.contains(&filter), "changes.sh's release-test filter no longer matches RELEASE_TEST_PREFIXES ({filter})");
+    // CI takes the filter from there and writes none of its own (scripts/prepush.test.sh checks
+    // the same of prepush.sh).
+    let ci = repo_file(".github/workflows/ci.yml");
+    assert!(ci.contains("changes.sh --skip-release-tests"), "ci.yml no longer takes the release-test filter from changes.sh");
+    assert!(!ci.contains("test(/^("), "ci.yml spells out a release-test filter of its own: take it from changes.sh");
 }
 
 #[test]
@@ -1571,9 +1577,9 @@ fn a_test_named_like_a_release_test_without_the_harness_is_found() {
 
 // scripts/release/publish.sh and set-version.sh (crates.io publishing, README "Releases →
 // crates.io"), run against a throwaway workspace and a local sparse index: no network.
-// CI's `test` job skips the tests named `changelog_`, `first_publish_`, `publish_`, `release_` and
-// `set_version_` on a pull request that changes none of their inputs (`release_tests` in
-// scripts/ci/changes.sh): a release-script test takes one of those names, and no other test does.
+// CI's `test` job and scripts/prepush.sh skip the tests named `changelog_`, `first_publish_`,
+// `publish_`, `release_` and `set_version_` when a change touches none of their inputs (`release` in
+// ci/paths.txt): a release-script test takes one of those names, and no other test does.
 /// A fresh directory for one test, removed when it drops, on a failed assertion too (rb-testkit).
 #[cfg(unix)]
 fn scratch(name: &str) -> rb_testkit::Scratch {
