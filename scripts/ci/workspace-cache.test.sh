@@ -168,7 +168,7 @@ cargo generate-lockfile --offline -q
 git add -A
 git commit -qm one
 # build: what cargo compiled, one package name per line.
-build() { cargo test --offline --no-run 2>&1 | sed -n 's/^ *Compiling \([^ ]*\) .*/\1/p' | sort -u; }
+build() { CARGO_TERM_COLOR=never cargo test --offline --no-run 2>&1 | sed -n 's/^ *Compiling \([^ ]*\) .*/\1/p' | sort -u; }
 fresh() { ws trim >/dev/null && git ls-files -z | xargs -0 touch; }
 [[ "$(build)" == $'demo-app\ndemo-core\ndep' ]] || fail "real: first build"
 ws pack "$tmp/real-entry" >/dev/null || fail "real: pack found nothing in cargo's layout: $(find target -maxdepth 4)"
