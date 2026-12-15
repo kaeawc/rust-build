@@ -355,8 +355,9 @@ restored by ci-setup or `actions/cache/restore` and saved by an explicit `action
 
   **A refused entry**, one that would write outside its paths, is replaced by one whose key ends in `-again`.
 - **The workspace crates** (`lint`, `cross` and `test`): the dependencies' entry leaves them out, so each job
-  rebuilt all of them (benchmarks C6). `scripts/ci/workspace-cache.sh pack` takes the members' files
-  from every profile directory under `target/` (pax tar, which keeps sub-second mtimes), with the
+  rebuilt all of them (benchmarks C6). `scripts/ci/workspace-cache.sh pack` takes the members' unit
+  directories (`build/<package>/<hash>/` since cargo 1.100, #273) from every profile directory
+  under `target/` (pax tar, which keeps sub-second mtimes), with the
   checkout's `git ls-files -s`; the entry is keyed on the job and commit and restored by prefix,
   so a PR gets main's latest. `unpack` extracts it after the dependencies and dates every
   tracked file whose blob matches the entry's commit to 2000-01-01. Files that differ, edits on

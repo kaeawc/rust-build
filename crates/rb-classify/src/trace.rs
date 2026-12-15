@@ -197,12 +197,12 @@ fn quoted_path(args: &str) -> Option<String> {
     Some(format!("/{joined}"))
 }
 
-/// `binary::name` when an `execve` line starts a test: a binary under a `deps` directory run with
+/// `binary::name` when an `execve` line starts a test: a test binary cargo built, run with
 /// `--exact <name>`. The binary's hash suffix is dropped (`e2e-1a2b3c` is `e2e`).
 fn test_name(rest: &str) -> Option<String> {
     let args = rest.strip_prefix("execve(")?;
     let (binary, after) = literal(args)?;
-    if !binary.contains("/deps/") {
+    if !built_by_cargo(&binary) {
         return None;
     }
     let mut list = after.trim_start().strip_prefix(',')?.trim_start().strip_prefix('[')?;
@@ -218,6 +218,17 @@ fn test_name(rest: &str) -> Option<String> {
     let file = binary.rsplit('/').next().unwrap_or(&binary);
     let stem = file.rsplit_once('-').map_or(file, |(s, _)| s);
     Some(format!("{stem}::{name}"))
+}
+
+/// Whether a binary is in one of cargo's unit directories: `<profile>/build/<package>/<hash>/out/`
+/// since cargo 1.100 (#273), `<profile>/deps/` before.
+fn built_by_cargo(binary: &str) -> bool {
+    if binary.contains("/deps/") {
+        return true;
+    }
+    let mut dirs = binary.rsplit('/').skip(1);
+    let (out, hash, _package, build) = (dirs.next(), dirs.next(), dirs.next(), dirs.next());
+    out == Some("out") && build == Some("build") && hash.is_some_and(|h| h.len() == 16 && h.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 
 /// Why a traced read is a finding.
@@ -357,6 +368,11 @@ mod tests {
         assert_eq!(test_name("execve(\"/t/deps/e2e-ab\", [\"e2e\", \"--list\"], 0x0) = 0"), None);
         assert_eq!(test_name("execve(\"/usr/bin/cargo\", [\"cargo\", \"--exact\", \"x\"], 0x0) = 0"), None);
         assert_eq!(test_name("execve(\"/t/deps/e2e\", [\"e2e\", \"--exact\", \"x\"], 0x0) = 0").as_deref(), Some("e2e::x"));
+        // Cargo 1.100's layout (#273): the unit's own out/ directory.
+        let unit = "execve(\"/t/ci/build/rb/0123456789abcdef/out/e2e-0123456789abcdef\", [\"e2e\", \"--exact\", \"x\"], 0x0) = 0";
+        assert_eq!(test_name(unit).as_deref(), Some("e2e::x"));
+        assert_eq!(test_name("execve(\"/t/ci/build/rb/xyz/out/e2e-ab\", [\"e2e\", \"--exact\", \"x\"], 0x0) = 0"), None);
+        assert_eq!(test_name("execve(\"/t/ci/e2e-ab\", [\"e2e\", \"--exact\", \"x\"], 0x0) = 0"), None);
         assert_eq!(quoted_path("AT_FDCWD, \"rel\", O_RDONLY"), None);
         assert_eq!(quoted_path("AT_FDCWD</a/b>, \"../c\", O_RDONLY").as_deref(), Some("/a/c"));
         assert_eq!(quoted_path("3</a>, \"\", AT_EMPTY_PATH"), None);
