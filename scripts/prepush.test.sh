@@ -150,6 +150,27 @@ if command -v cargo-nextest >/dev/null 2>&1; then
   [[ "$got" != *" -E "* ]] || fail "the test step left out the release tests for a release change: $got"
 fi
 grep -qF 'test(/^(' "$here/prepush.sh" && fail "prepush.sh spells out a release-test filter: take it from changes.sh"
+# `one-unit affected` takes the same filter, as `--filterset`, and runs its nextest under the test
+# step's profile; when the release tests run, it gets neither.
+affected_of() { # MODE paths... -> affected_cmd's output
+  local mode="$1"
+  shift
+  MODE="$mode" PREPUSH_BASE=main PREPUSH_CHANGED="$(printf '%s\n' "$@")" affected_cmd
+}
+want="cargo metadata --locked --format-version 1 >/dev/null && NEXTEST_PROFILE=ci \"\$(scripts/ci/pinned-binary.sh tinkworks/one-unit)\" affected main --ignore docs/ci.md --filterset $(printf %q "$skip")"
+got="$(affected_of quick apps/rb/src/main.rs docs/ci.md)"
+[[ "$got" == "$want" ]] || fail "affected, rb only: want [$want], got [$got]"
+for input in scripts/release/publish.sh apps/rb/tests/e2e.rs Cargo.lock; do
+  got="$(affected_of quick apps/rb/src/main.rs "$input")"
+  [[ "$got" != *"--filterset"* && "$got" != *NEXTEST_PROFILE* ]] || fail "$input changed, affected still filters: $got"
+done
+got="$(ATTEST=1 affected_of quick apps/rb/src/main.rs)"
+[[ "$got" != *"--filterset"* ]] || fail "--attest: affected left the release tests out: $got"
+got="$(affected_of quick "*")"
+[[ "$got" != *"--filterset"* ]] || fail "no merge-base: affected left the release tests out: $got"
+# The filter is one shell word to the command: what bash -c hands one-unit is the expression itself.
+args="$(bash -c "set -- ${want#*affected main }; printf '%s\n' \"\$@\"")"
+[[ "$args" == "--ignore"$'\n'"docs/ci.md"$'\n'"--filterset"$'\n'"$skip" ]] || fail "affected's --filterset isn't quoted: $args"
 
 # The steps and the `static` job's checks name the same things. The names come from the workflow's
 # `checks=(NAME ...)`, `checks+=(NAME ...)` and `for check in NAMES; do` lines in that job; a check
@@ -248,6 +269,11 @@ grep -q '^prepush: affected skipped (one-unit not available)$' <<<"$out" || fail
 affected_run 0 0
 [[ "$rc" == 0 ]] || fail "no one-unit, clippy passing: want exit 0, got $rc: $out"
 grep -q '^prepush: test ok ' <<<"$out" || fail "no one-unit: test didn't run: $out"
+# A filtered `one-unit affected` says what it leaves out, as the test step does.
+step_missing() { return 0; }
+step_cmd() { echo "true --filterset x"; }
+out="$(run_plan affected)"
+grep -q '^prepush: affected leaves out the release-script tests: ' <<<"$out" || fail "filtered affected doesn't say so: $out"
 
 # End to end: a change no step covers exits at once with nothing run.
 out="$(PREPUSH_CHANGED='' bash "$here/prepush.sh")" || fail "nothing-to-check run failed"

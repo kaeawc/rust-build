@@ -238,8 +238,9 @@ the files they read, such as this one. It prints a `start` line before each step
 after, stops at the first failure with that step's output and a `rerun:` command, and ends with the
 slowest steps. `--quick` keeps fmt, clippy and tests, and runs `one-unit affected` first: clippy for
 the changed crates and their users, tests for the changed crates. Clippy and tests of the whole
-workspace run only when it can't tell. It runs tests under `cargo test`, so a leaked or hung test is not
-caught as nextest would. `--plan` lists the steps without running them.
+workspace run only when it can't tell. When the release-script tests are left out, it leaves them out
+too and runs the tests under nextest with CI's profile; otherwise it runs them under `cargo test`, so
+a leaked or hung test is not caught as nextest would. `--plan` lists the steps without running them.
 <!-- strip:web begin -->
 It adds the ts-rs drift check when a DTO crate changed, and `make web-test` for `web/`.
 <!-- strip:web end -->
