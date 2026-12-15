@@ -79,15 +79,17 @@ untouched_incremental() {
   done < <(incremental_dirs)
 }
 
-# target/<triple> dirs (a child holds a profile's `.fingerprint`; a host profile dir holds its own)
-# with nothing in them modified since the stamp: a cross target this job didn't build.
+# target/<triple> dirs (a child is a profile dir, with cargo's units in build/<package>/<hash>/,
+# each with a fingerprint/; a host profile dir holds them itself) with nothing in them modified
+# since the stamp: a cross target this job didn't build.
 stale_triples() {
   local d
   [[ -f "$stamp" ]] || return 0
   for d in "$target"/*/; do
     d=${d%/}
-    [[ -d "$d" && ! -L "$d" && ! -e "$d/.fingerprint" ]] || continue
-    compgen -G "$d/*/.fingerprint" >/dev/null || continue
+    [[ -d "$d" && ! -L "$d" ]] || continue
+    ! compgen -G "$d/build/*/*/fingerprint" >/dev/null || continue
+    compgen -G "$d/*/build/*/*/fingerprint" >/dev/null || continue
     [[ -z $(find "$d" -newer "$stamp" -print -quit 2>/dev/null) ]] && echo "$d"
   done
 }

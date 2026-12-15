@@ -191,7 +191,7 @@ step 'error: failed to write x: No space left on device (os error 28)' >/dev/nul
 if STEP_AGAIN=1 step 'error: No space left on device' >/dev/null; then no "no-space, nothing to free: want failure"; fi
 [[ $(cat "$tmp/calls") == step ]] || no "no-space, nothing to free: no retry: $(cat "$tmp/calls")"
 # With target-cap.sh's stamp from the job's setup, a cross target the job didn't build is pruned too.
-mkdir -p "$tmp/target/wasm32-unknown-unknown/debug/.fingerprint"
+mkdir -p "$tmp/target/wasm32-unknown-unknown/debug/build/x/0123456789abcdef/fingerprint"
 head -c 2097152 /dev/zero >"$tmp/target/wasm32-unknown-unknown/debug/blob"
 find "$tmp/target" -exec touch -t 202001010000 {} +
 touch -t 202101010000 "$tmp/target/.target-cap-stamp"

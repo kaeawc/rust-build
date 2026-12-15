@@ -31,24 +31,27 @@ target=${CARGO_TARGET_DIR:-target}
 # Before any artifact: 2000-01-01 UTC.
 old=946684800
 
-# Profile directories: target/<profile> and target/<triple>/<profile>, the ones cargo marks with a
-# .fingerprint directory. Relative to target/.
+# Profile directories: target/<profile> and target/<triple>/<profile>, relative to target/. Since
+# cargo 1.100 each unit has a directory of its own in one of them, build/<package>/<16 hex>/, with
+# its fingerprint/ and its out/ (rlib, rmeta, test or bin executable, build script output); a
+# profile directory is one that holds such a fingerprint/. (Up to 1.99 the units were spread over
+# .fingerprint/, build/ and deps/, which matches nothing here: an empty list fails pack.)
 profiles() {
-  (cd "$target" 2>/dev/null && find . -mindepth 2 -maxdepth 3 -type d -name .fingerprint) | sed 's#/\.fingerprint$##'
+  (cd "$target" 2>/dev/null && find . -mindepth 5 -maxdepth 6 -type d -name fingerprint) \
+    | grep -E '^\./([^/]+/)?[^/]+/build/[^/]+/[0-9a-f]{16}/fingerprint$' \
+    | sed -E 's#/build/[^/]+/[0-9a-f]{16}/fingerprint$##' | sort -u || true
 }
 
-# The members' artifacts in every profile directory, relative to target/.
+# The members' unit directories in every profile directory, relative to target/.
 members() {
   command -v jq >/dev/null || { echo "workspace-cache: jq is required" >&2; exit 1; }
-  # Package names (fingerprint and build dirs) and target names (deps files), hyphens as cargo
-  # writes them: `rb-core-<hash>` in .fingerprint, `librb_core-<hash>.rlib` in deps.
+  # Package names, as cargo names the unit directories: build/rb-core/<hash>.
   local names re
-  names=$(cargo metadata --no-deps --format-version 1 --offline \
-    | jq -r '.packages[] | .name, (.name | gsub("-"; "_")), (.targets[].name | gsub("-"; "_"))' | sort -u) || exit 1
+  names=$(cargo metadata --no-deps --format-version 1 --offline | jq -r '.packages[].name' | sort -u) || exit 1
   re=$(paste -sd'|' - <<<"$names")
   profiles | while read -r p; do
-    (cd "$target" && find "$p/.fingerprint" "$p/build" "$p/deps" -mindepth 1 -maxdepth 1 2>/dev/null) \
-      | grep -E "/(\.fingerprint|build)/($re)-[0-9a-f]{16}\$|/deps/(lib)?($re)-[0-9a-f]{16}(\.[a-z]+)?\$" || true
+    (cd "$target" && find "$p/build" -mindepth 2 -maxdepth 2 -type d 2>/dev/null) \
+      | grep -E "/build/($re)/[0-9a-f]{16}\$" || true
   done
 }
 
@@ -103,7 +106,12 @@ case $mode in
       grep -qE "^$rel(/|\$)" <<<"$keep" || grep -qxF "${rel%/*}" <<<"$keep" || rm -rf "$path"
     done
     while read -r p; do
-      [[ -z "$p" ]] || find "$target/$p" -mindepth 1 -maxdepth 1 ! -name .fingerprint ! -name build ! -name deps -exec rm -rf {} +
+      [[ -z "$p" ]] || {
+        # Only the units: not the uplifted binaries, examples/, incremental/ or the lock files.
+        find "$target/$p" -mindepth 1 -maxdepth 1 ! -name build -exec rm -rf {} +
+        # A member's package directory, empty now.
+        find "$target/$p/build" -mindepth 1 -maxdepth 1 -type d -empty -delete
+      }
     done <<<"$keep"
     echo "workspace-cache: trimmed $target to $(du -sh "$target" | cut -f1) of dependencies"
     ;;

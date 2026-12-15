@@ -209,6 +209,15 @@ has "$out" "<!-- explain-red verdict: CI culprit $m3 -->" "verdict marker"
 out=$(explain GH_TOKEN=secret EXPLAIN_RED_CHECK='[[ -z "${GH_TOKEN:-}${GITHUB_TOKEN:-}" ]] || exit 3; ! grep -q bad state')
 has "$out" "The first failing merge: **$(s "$m3")" "no token in checks"
 
+# A log that names no file:line (a script's own message, #273): the report still finishes.
+printf '%s\n' '2026-12-05T01:02:00.0000000Z workspace-cache: no workspace artifacts under target' \
+  '2026-12-05T01:02:00.0000000Z ##[error]Process completed with exit code 1.' >"$j/log-no-path"
+routes "repos/o/r/actions/jobs/11/logs" log-no-path
+out=$(explain EXPLAIN_RED_CHECK='! grep -q bad state')
+has "$out" "The first failing merge: **$(s "$m3") three (#3)**" "no file:line in the log"
+hasnt "$out" "explain-red failed" "no file:line in the log"
+routes
+
 # A check that isn't there at the green commit (exit 127) counts as passing there, and at the
 # merges before it came in: m3 adds src/test.rs and makes state bad.
 out=$(explain EXPLAIN_RED_CHECK="$COUNT"'[[ -e src/test.rs ]] || exit 127; ! grep -q bad state')

@@ -24,16 +24,16 @@ build() {
   echo 'Signature: 8a477f597d28d172789f06886806bc55' >"$t/CACHEDIR.TAG"
   blob "$t/debug/incremental/old_crate-1/s-a/blob" 3072
   blob "$t/debug/incremental/new_crate-2/s-b/blob" 1024
-  blob "$t/debug/deps/libnew_crate.rlib" 512
-  mkdir -p "$t/debug/.fingerprint"
-  blob "$t/wasm32-unknown-unknown/debug/deps/libx.rlib" 2048
-  mkdir -p "$t/wasm32-unknown-unknown/debug/.fingerprint"
-  blob "$t/aarch64-apple-darwin/ci/deps/liby.rlib" 512
-  mkdir -p "$t/aarch64-apple-darwin/ci/.fingerprint"
+  blob "$t/debug/build/new_crate/0123456789abcdef/out/libnew_crate.rlib" 512
+  mkdir -p "$t/debug/build/new_crate/0123456789abcdef/fingerprint"
+  blob "$t/wasm32-unknown-unknown/debug/build/x/0123456789abcdef/out/libx.rlib" 2048
+  mkdir -p "$t/wasm32-unknown-unknown/debug/build/x/0123456789abcdef/fingerprint"
+  blob "$t/aarch64-apple-darwin/ci/build/y/0123456789abcdef/out/liby.rlib" 512
+  mkdir -p "$t/aarch64-apple-darwin/ci/build/y/0123456789abcdef/fingerprint"
   blob "$t/doc/index.html" 4
   find "$t" -exec touch -t "$old" {} +
   touch -t "$at" "$t/.target-cap-stamp"
-  touch "$t/debug/incremental/new_crate-2" "$t/aarch64-apple-darwin/ci/deps/liby.rlib"
+  touch "$t/debug/incremental/new_crate-2" "$t/aarch64-apple-darwin/ci/build/y/0123456789abcdef/out/liby.rlib"
   : >"$tmp/stderr"
 }
 
@@ -48,7 +48,7 @@ build
 cap enforce 5M || no "incremental: want exit 0"
 [[ ! -e "$t/debug/incremental/old_crate-1" ]] || no "incremental: the untouched crate's dir stays"
 [[ -d "$t/debug/incremental/new_crate-2" ]] || no "incremental: removed the touched crate's dir"
-[[ -d "$t/wasm32-unknown-unknown" && -f "$t/debug/deps/libnew_crate.rlib" ]] || no "incremental: removed more than incremental"
+[[ -d "$t/wasm32-unknown-unknown" && -f "$t/debug/build/new_crate/0123456789abcdef/out/libnew_crate.rlib" ]] || no "incremental: removed more than incremental"
 grep -q "removed 1 incremental dirs" "$tmp/stderr" || no "incremental: says what it did: $(cat "$tmp/stderr")"
 
 # Still over after that: all of incremental/ goes, this job's too, and that is enough: the triples
@@ -56,7 +56,7 @@ grep -q "removed 1 incremental dirs" "$tmp/stderr" || no "incremental: says what
 build
 cap enforce 3584K || no "all incremental: want exit 0"
 [[ ! -e "$t/debug/incremental" ]] || no "all incremental: incremental/ stays, or the touched crate's dir does"
-[[ -d "$t/wasm32-unknown-unknown" && -d "$t/aarch64-apple-darwin" && -f "$t/debug/deps/libnew_crate.rlib" && -d "$t/doc" ]] ||
+[[ -d "$t/wasm32-unknown-unknown" && -d "$t/aarch64-apple-darwin" && -f "$t/debug/build/new_crate/0123456789abcdef/out/libnew_crate.rlib" && -d "$t/doc" ]] ||
   no "all incremental: removed more than incremental/ (not emptied, no triples pruned)"
 grep -q "removed 1 incremental dirs" "$tmp/stderr" || no "all incremental: untouched step first: $(cat "$tmp/stderr")"
 grep -q "removed 1 incremental/ dirs, this job's too" "$tmp/stderr" || no "all incremental: says what it did: $(cat "$tmp/stderr")"
@@ -66,7 +66,7 @@ if grep -q 'emptying' "$tmp/stderr"; then no "all incremental: emptied the dir: 
 build
 cap enforce 2M || no "triples: want exit 0"
 [[ ! -e "$t/wasm32-unknown-unknown" ]] || no "triples: the unbuilt triple stays"
-[[ -d "$t/aarch64-apple-darwin" && -d "$t/debug/deps" && -d "$t/doc" ]] || no "triples: removed a built triple or a profile"
+[[ -d "$t/aarch64-apple-darwin" && -d "$t/debug/build" && -d "$t/doc" ]] || no "triples: removed a built triple or a profile"
 if grep -q 'emptying' "$tmp/stderr"; then no "triples: emptied the dir: $(cat "$tmp/stderr")"; fi
 
 # Still over after all of it: empty the dir, but keep the tag that marks it as cargo's.
