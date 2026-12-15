@@ -87,6 +87,46 @@ python3 -I scripts/ci/pr-wall-time.py --since 2026-12-10 --json
 the first column hides. Run it before and after a change to compare medians; its test
 (`scripts/ci/pr-wall-time.test.sh`) uses saved answers and never calls GitHub.
 
+### Merge queue
+
+The queue waits for every required check of an entry, and `merge_group` takes no `paths:` filter.
+So a workflow that is path-filtered on pull requests either runs on every entry or never posts its
+check there, and the entry waits until it times out. A skipped check is no way out either: GitHub
+counts it as passing (#250). The recipe (#249):
+
+- **A required check runs unconditionally**, on `pull_request` and `merge_group`, with no `paths:`,
+  `paths-ignore:` or narrowed `types:`. Its workflow decides what to do in a first step instead:
+  `ci.yml`'s jobs run `scripts/ci/changes.sh`, skip their steps when nothing they check changed, and
+  report success. The job that posts the check runs whatever its needs did: `if: always()`, and
+  its script turns a failed or cancelled need red.
+- **A workflow only some changes need** (Fuzz, Audit, Miri, devup) stays path-filtered on pull
+  requests and is never required. It doesn't run on `merge_group`; main runs it after the merge, or
+  its schedule does, and a red one is fixed forward ([explain-red](#why-main-is-red-the-explain-red-issue)).
+- **To require such a workflow**, drop its filter and move the decision into a first step, as above.
+  If it must stay filtered, give it a summary job that always runs (`if: always()`, no filter on the
+  workflow) and require that one.
+
+`scripts/ci/required.sh` checks it: for each workflow that posts a required check (`REQUIRED`,
+default `ci`), the triggers and the job's `if:`. It fails on a filter, a missing trigger, or an
+`if:` that could skip the job; its test (`required.test.sh`, in `static`) runs it on the real
+workflows and on one of each mistake. The ruleset itself (which checks are required, whether the
+queue is on) is a repository setting: change `REQUIRED` with it.
+
+### An edit to `ci.yml`
+
+A change to `ci.yml` used to be an input of every job, so every pull request that touched one job's
+block ran them all, and many agents editing different jobs of one file met there anyway. Now an
+edit inside one job's block (`jobs.<id>`, with the comment lines just above its key) is an input of
+that job and of the jobs that `needs:` it, and not of the rest: `changes.sh` compares the file's
+blocks at the merge commit and its base (`ci_jobs_touched`; `--ci-jobs <old> <new>` prints them).
+`test` takes every edit, since the tests read the file (`CI_YML_READERS`). Anything it can't place
+makes the edit an input of every job: a change outside the jobs (`on:`, `env:`, `concurrency:`), a
+YAML anchor or alias anywhere, a job key it doesn't read. So does any run that isn't a pull
+request's job of `ci.yml` (another workflow, `scripts/prepush.sh`). `crates/rb-classify`
+(`workflow.rs`) holds the same rules, and a test runs both over an edit of each real job and the
+shapes they might read differently. To keep conflicts on the file rare: one block per job, no
+anchors, and a new step or comment inside the job it belongs to.
+
 ## Main is red: forward-fix
 
 1. Open the red run's summary. It lists the merges since the last finished run and which jobs
@@ -98,7 +138,8 @@ the first column hides. Run it before and after a change to compare medians; its
    ```
 
    `scripts/ci/dispatch.sh <workflow> <jobs> [ref]` runs any job of `ci`, `web`, `miri`, `hosts`, `reads`,
-   `template` or `strip` alone, at any branch, tag or commit, without a push. It sends a `repository_dispatch` event, which
+   `template` or `strip` alone, at any branch, tag or commit, without a push; the scheduled `properties`,
+   `stress` and `i686` run whole there (`all`). It sends a `repository_dispatch` event, which
    needs only Contents write (what a cloud agent session has); the same inputs (`jobs`, `ref`) are
    on each workflow's "Run workflow" button for `workflow_dispatch` (CI's is on **CI dispatch**,
    [below](#dispatch-has-its-own-workflow)). Dispatched runs get their own
@@ -134,7 +175,8 @@ required check. A workflow that gets a required check moves its dispatch out the
 ### Why main is red: the explain-red issue
 
 Steps 1 and 2 usually run by themselves. When CI, Web, Hosts, Template or Strip fails on a push to
-main, the `explain-red` workflow runs `scripts/ci/explain-red.sh` on the red run and keeps one open
+main, or a scheduled workflow (Audit, Desktop, i686, Miri, Properties, stress) fails its scheduled
+run, the `explain-red` workflow runs `scripts/ci/explain-red.sh` on the red run and keeps one open
 issue, labeled `main-red-explained`, with what it found:
 
 - **The last green commit, again.** It runs the failed check (only the failed tests, for a `test`
@@ -158,8 +200,14 @@ something the script doesn't know, is marked "Inferred, not rerun": the script n
 in the range, or the one that added the failed test, and says it inferred that. So it never calls a
 failure it couldn't rerun flaky. A check it has no command for is reported the same way.
 
-Only a run of a push to this repository's main is explained, at a commit on main: the script
-refuses any other run (a pull request's, a fork's), since it runs the commit's code. The job that
+Only a run of a push to this repository's main, or a scheduled run, is explained, at a commit on
+main: the script refuses any other run (a pull request's, a fork's), since it runs the commit's code.
+A scheduled run has no push to blame (#249): "the last green commit" is that of the workflow's last
+green scheduled run, so the range is every merge since the last green night. When nothing merged
+since, it says so: something outside the repository changed, or the failure is flaky. The issue is
+the same one, and its report names the workflow and the scheduled run; the red list counts a
+workflow's newest push or scheduled run. `interaction-limits` isn't watched: its red run is a
+reminder to renew a setting. The job that
 runs it reads only, and the checks run without the token. A second job,
 `scripts/ci/explain-red-issue.sh`, posts the report as the issue's body, and as a comment when its
 verdict is new (in a comment by the bot; a marker anyone else pastes doesn't count), and posts
@@ -178,7 +226,8 @@ repository, saved API answers, stand-in checks and a fake `gh` that keeps issues
 
 Job ids: `ci`: `static`, `lint`, `cross`, `features`, `test`, `integration`, `coverage`,
 `build`. `web`: `web`, `e2e`. `miri`: `miri`. `hosts`: `macos`, `windows`. `reads`: `reads`.
-`template`: `template`. `strip`: `strip`. Several at once: `static,lint`; everything: `all`.
+`template`: `template`. `strip`: `strip`. `properties`, `stress`, `i686`: `all` only. Several at once:
+`static,lint`; everything: `all`.
 
 The `Hosts` workflow runs the tests on macOS and Windows (CI runs them on Linux and only lints the
 other hosts' `cfg` arms). It isn't part of the `ci` check: a host-only failure is fixed forward.

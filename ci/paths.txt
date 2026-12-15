@@ -33,7 +33,8 @@
 # rb-classify's tests fail when one is missing: `rust_jobs_scripts_are_rust` for what the jobs run,
 # the read audit (and the Reads workflow on main) for what the tests read.
 
-# The CI wiring and the formal checks' runner.
+# The CI wiring and the formal checks' runner. On a pull request, a ci.yml edit is an input only of
+# the jobs whose blocks it touches (changes.sh `ci_yml_scope`, docs/ci.md "An edit to ci.yml").
 .github/workflows/ci.yml        rust release tla loom kani
 .github/workflows/release.yml   rust release
 ci/tools.txt                    rust release tla loom kani

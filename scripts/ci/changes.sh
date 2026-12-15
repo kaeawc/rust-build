@@ -7,6 +7,7 @@
 #   scripts/ci/changes.sh --stdin < paths      # classify a list of paths (tests)
 #   scripts/ci/changes.sh --needs < paths      # each path and the checks ci/paths.txt names for it
 #   scripts/ci/changes.sh --skip-release-tests # the nextest filter that leaves out the release tests
+#   scripts/ci/changes.sh --ci-jobs OLD NEW    # the jobs of ci.yml an edit from OLD to NEW is an input of
 #
 # Prints and appends to $GITHUB_OUTPUT:
 #   rust=true|false   the Rust jobs' steps
@@ -14,7 +15,8 @@
 #   loom=true|false   the loom model tests
 #   kani=<crates>     the crates whose Kani harnesses to run (space-separated; empty: none)
 #   release=true|false  the e2e release-script tests (the slowest e2e tests; `test` skips them when false)
-# Anything but a pull request (push to main, merge queue, dispatch, schedule) runs everything.
+# Anything but a pull request (push to main, merge queue, dispatch, schedule) runs everything. On a
+# pull request, an edit to ci.yml is an input only of the jobs whose blocks it touches (`ci_yml_scope`).
 # Which path needs which is in ci/paths.txt. The release-script tests run on a PR only when
 # something they read or run changed (`release` there).
 # With release=false, CI's `test` job and scripts/prepush.sh run nextest with the filter
@@ -80,10 +82,96 @@ formal() {
   return 0
 }
 
+# An edit to ci.yml is scoped by job block (#249): one inside `jobs.<id>` is an input of that job and
+# of the jobs that `needs:` it (transitively), not of the rest. Anything else in the file (`on:`,
+# `env:`, `concurrency:`), a YAML anchor or alias (one block could change another), or a line at a
+# job's indentation that isn't a plain job key makes it an input of every job: when unsure, run it.
+# crates/rb-classify (src/workflow.rs) holds the same rules, and a test runs both over the same edits.
+CI_YML=.github/workflows/ci.yml
+# The jobs that run code reading ci.yml (rb-classify's and e2e's tests): every edit is their input.
+CI_YML_READERS="test"
+
+# ci_blocks: each line of a workflow on stdin, after the block it belongs to and a tab: the job id
+# for the lines of `jobs.<id>` (comment and blank lines just above a job key are that job's), `-`
+# for the rest, `?` for a line at a job key's indentation that isn't one.
+ci_blocks() {
+  awk '
+    function flush(to,   i) { for (i = 1; i <= n; i++) print to "\t" held[i]; n = 0 }
+    function owner() { return id == "" ? "-" : id }
+    !jobs { print "-\t" $0; if ($0 ~ /^jobs:[ \t]*(#.*)?$/) jobs = 1; next }
+    /^[^ #]/ { flush(owner()); jobs = 0; id = ""; print "-\t" $0; next }
+    /^  [A-Za-z0-9_-]+:[ \t]*(#.*)?$/ { id = $0; sub(/^  /, "", id); sub(/:.*/, "", id); flush(id); print id "\t" $0; next }
+    /^[ \t]*(#.*)?$/ { held[++n] = $0; next }
+    /^  [^ ]/ { flush(owner()); print "?\t" $0; next }
+    { flush(owner()); print owner() "\t" $0 }
+    END { flush(owner()) }'
+}
+
+# ci_needs: from block lines on stdin, "<job>\t<a job it needs>" per need; `*` for a block list
+# (`needs:` on its own line), which this doesn't read: such a job counts as needing every job.
+ci_needs() {
+  awk -F'\t' -v q="'" '$1 != "-" && $2 ~ /^    needs:/ {
+    v = $2; sub(/^    needs:/, "", v); sub(/#.*/, "", v); gsub(/\[/, "", v); gsub(/\]/, "", v); gsub(/[ \t"]/, "", v); gsub(q, "", v)
+    if (v == "") { print $1 "\t*"; next }
+    n = split(v, a, ","); for (i = 1; i <= n; i++) if (a[i] != "") print $1 "\t" a[i] }'
+}
+
+# ci_jobs: from block lines on stdin, one line per job: its id, a tab, and all its lines, joined.
+ci_jobs() {
+  awk -F'\t' '$1 != "-" { t[$1] = t[$1] "\037" substr($0, length($1) + 2) } END { for (j in t) print j "\t" t[j] }' | LC_ALL=C sort
+}
+
+# ci_jobs_touched <old text> <new text>: the jobs of ci.yml an edit from old to new is an input of,
+# one per line and sorted, or `*` for every job.
+ci_jobs_touched() {
+  local a b needs touched grew id d
+  a=$(ci_blocks <<<"$1") b=$(ci_blocks <<<"$2")
+  if grep -q $'^?\t' <<<"$a"$'\n'"$b" || ci_anchors "$1" || ci_anchors "$2" ||
+    [[ "$(grep $'^-\t' <<<"$a")" != "$(grep $'^-\t' <<<"$b")" ]]; then
+    echo '*'
+    return
+  fi
+  # The jobs whose lines differ (or that one version lacks), between spaces.
+  touched=" $(LC_ALL=C comm -3 <(ci_jobs <<<"$a") <(ci_jobs <<<"$b") | sed $'s/^\t//' | cut -f1 | LC_ALL=C sort -u | tr '\n' ' ')"
+  # Then every job that needs a touched one, in either version, until none is added.
+  needs=$({ ci_needs <<<"$a"; ci_needs <<<"$b"; } | LC_ALL=C sort -u)
+  grew=1
+  while ((grew)); do
+    grew=0
+    while IFS=$'\t' read -r id d; do
+      [[ -n "$id" && "$touched" != *" $id "* ]] || continue
+      if [[ ("$d" == '*' && "$touched" =~ [^\ ]) || "$touched" == *" $d "* ]]; then
+        touched+="$id "
+        grew=1
+      fi
+    done <<<"$needs"
+  done
+  for id in $touched; do echo "$id"; done | LC_ALL=C sort
+}
+
+# Whether a workflow's text has a YAML anchor, alias or merge key.
+ci_anchors() { grep -qE '(:|^[[:space:]]*-|\[|,)[[:space:]]+[&*][A-Za-z0-9_-]+|<<:' <<<"$1"; }
+
+# Sets CI_YML_OUT=1 when ci.yml is no input of the job running this: a pull request's job of ci.yml
+# ($GITHUB_WORKFLOW_REF, $GITHUB_JOB: GitHub sets both) that doesn't read the file and whose block,
+# and the blocks it needs, the merge commit left as they were. Anywhere else (another workflow, a
+# local run, a job it can't name) the file is an input of everything.
+ci_yml_scope() {
+  local job=${GITHUB_JOB:-} touched
+  CI_YML_OUT=0
+  [[ "${GITHUB_WORKFLOW_REF:-}" == */"$CI_YML"@* && -n "$job" && " $CI_YML_READERS " != *" $job "* ]] || return 0
+  touched=$(ci_jobs_touched "$(git show "HEAD^1:$CI_YML" 2>/dev/null)" "$(git show "HEAD:$CI_YML" 2>/dev/null)")
+  if [[ "$touched" != '*' ]] && ! grep -qxF -- "$job" <<<"$touched"; then CI_YML_OUT=1; fi
+}
+
 classify() {
   local rust=false tla=false loom=false kani="" release=false path words f
   while IFS= read -r path; do
     [[ -n "$path" ]] || continue
+    if [[ "$path" == "$CI_YML" && "${CI_YML_OUT:-0}" == 1 ]]; then
+      echo "changes.sh: $CI_YML changed outside job $GITHUB_JOB's block and the blocks it needs: not its input" >&2
+      continue
+    fi
     needs_of "$path"
     formal "$path"
     words=$NEEDS
@@ -106,6 +194,13 @@ classify() {
 RELEASE_TESTS_SKIPPED='not (binary(e2e) & test(/^(changelog_|first_publish_|publish_|release_|set_version_)/))'
 if [[ "${1:-}" == --skip-release-tests ]]; then
   echo "$RELEASE_TESTS_SKIPPED"
+  exit
+fi
+
+# The jobs of ci.yml an edit from one version of it to another is an input of (`*`: every job).
+if [[ "${1:-}" == --ci-jobs ]]; then
+  (($# == 3)) || { echo "usage: changes.sh --ci-jobs <old ci.yml> <new ci.yml>" >&2; exit 2; }
+  ci_jobs_touched "$(cat "$2")" "$(cat "$3")"
   exit
 fi
 
@@ -135,6 +230,7 @@ changed() { git -c core.quotePath=false diff --name-only --no-renames HEAD^1 HEA
 if [[ "${EVENT:-}" == pull_request ]]; then
   # A PR checkout is the merge commit; its first parent is the base branch tip. No Kani: nothing
   # looks for harnesses.
+  ci_yml_scope
   out=$(changed | NO_KANI=1 classify)
 else
   case "${EVENT:-}" in

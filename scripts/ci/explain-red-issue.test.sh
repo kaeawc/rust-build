@@ -3,7 +3,8 @@
 # answers the API from saved JSON. Cases: open the issue, one comment per verdict, no issue when the
 # workflow is green again, a newer run of it finished or the run was refused, a verdict marker
 # pasted by someone else than the bot, a failed explain job, the red list read from the runs (not
-# the issue), two jobs that open an issue at once, and closing when nothing is red.
+# the issue), two jobs that open an issue at once, closing when nothing is red, and a workflow that
+# runs only on a schedule.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 tmp=$(mktemp -d)
@@ -214,6 +215,30 @@ issue report 1 "$tmp/r1" success >/dev/null
 [[ "$(open_n)" == 11 ]] || no "race: open: $(open_n), want 11"
 has "$(cat "$tmp/issues/11/body")" "## CI is red" "race: report on the older"
 [[ "$(cat "$tmp/issues/12/state")" == closed ]] || no "race: newer not closed"
+
+# A workflow that runs only on a schedule (#249): no push run at all, its latest scheduled run red.
+# It is red on main, its report is posted, and once a scheduled run passes the issue closes.
+sed -i.bak 's/^      - Hosts # a comment$/&\n      - Nightly (x) # strip:x/' "$tmp/explain-red.yml"
+echo '{"workflows": [{"name": "CI", "id": 7}, {"name": "Hosts", "id": 8}, {"name": "Nightly (x)", "id": 10}]}' >"$j/workflows"
+echo '{"name": "Nightly (x)", "workflow_id": 10, "created_at": "2026-12-08T00:00:00Z", "html_url": "https://github.com/o/r/actions/runs/3"}' >"$j/run-nightly"
+echo '{"workflow_runs": []}' >"$j/none"
+echo '{"workflow_runs": [{"id": 3, "conclusion": "failure", "created_at": "2026-12-08T00:00:00Z"}, {"id": 2, "conclusion": "success", "created_at": "2026-12-07T00:00:00Z"}]}' >"$j/nightly-red"
+echo '{"workflow_runs": [{"id": 4, "conclusion": "success", "created_at": "2026-12-09T00:00:00Z"}, {"id": 3, "conclusion": "failure", "created_at": "2026-12-08T00:00:00Z"}]}' >"$j/nightly-green"
+nightly() { # <schedule runs>
+  state green green
+  printf '%s\n' "repos/o/r/actions/runs/[34] json/run-nightly" "repos/o/r/actions/workflows/10/runs*event=push* json/none" \
+    "repos/o/r/actions/workflows/10/runs*event=schedule* json/$1" | cat - "$tmp/routes" >"$tmp/routes.x"
+  mv "$tmp/routes.x" "$tmp/routes"
+}
+nightly nightly-red
+printf '%s\n' '## Nightly (x) is red on main: [scheduled run 3]' '' '<!-- explain-red verdict: Nightly (x) culprit abc -->' >"$tmp/r7"
+out=$(issue report 3 "$tmp/r7" success)
+hasnt "$out" "not red on main" "scheduled red"
+has "$(cat "$tmp/issues/11/body")" "Red on main now: Nightly (x)." "scheduled in the red list"
+has "$(cat "$tmp/issues/11/body")" "scheduled run 3" "scheduled report"
+nightly nightly-green
+out=$(issue close 4)
+has "$out" "Closed #11." "scheduled green closes"
 
 [[ ! -e "$tmp/failed" ]] || exit 1
 echo "explain-red-issue.test.sh: ok"

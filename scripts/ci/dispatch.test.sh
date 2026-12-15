@@ -89,7 +89,7 @@ while read -r scope want; do
 done < <(perms "$wf/ci.yml")
 
 # 3. Every event type dispatch.sh sends has its workflow.
-types=$(sed -n '/^case "\$workflow" in/,/^esac/p' "$here/dispatch.sh" | sed -nE 's/^  ([a-z][a-z |-]*)\) ;;.*/\1/p' | tr '|' '\n' | tr -d ' ')
+types=$("$here/dispatch.sh" --workflows)
 [[ -n "$types" ]] || bad "found no event type in dispatch.sh"
 for t in $types; do
   grep -lE "^    types: \[$t\]" "$wf"/*.yml >/dev/null || bad "dispatch.sh sends \`$t\`, which no workflow takes"

@@ -7,7 +7,8 @@
 # merge, the merge that added the test), the environment it copies from the workflow (and the real
 # ci.yml's jobs it reruns or not), no green run, why the pull request was green
 # (never ran the workflow, skipped the job, failed and merged anyway, older main, nothing changed
-# underneath, no pull request), and the runs it refuses or can't finish.
+# underneath, no pull request), the runs it refuses or can't finish, and a scheduled run (its range
+# from the last green scheduled run, none merged since, a workflow dispatch.sh doesn't take).
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 tmp=$(mktemp -d)
@@ -329,6 +330,43 @@ out=$(explain EXPLAIN_RED_CHECK="$COUNT"'false')
 has "$out" "Merges since: 1." "one merge"
 has "$out" "Inferred from the history: $(s "$m4") four (#4) (the only merge in the range)" "one merge culprit"
 ran 0 "one merge"
+
+# A scheduled run (#249): explained like a push, its range from the last green scheduled run.
+sed 's/"push"/"schedule"/' "$j/run" >"$j/run-schedule"
+routes "repos/o/r/actions/runs/1" run-schedule
+out=$(explain EXPLAIN_RED_CHECK="$COUNT"'! grep -q bad state')
+has "$out" "## CI is red on main: [scheduled run 1]" "scheduled header"
+has "$out" "Last green: $(s "$c0") base ([scheduled run 100]" "scheduled green run"
+has "$out" "The first failing merge: **$(s "$m3") three (#3)**" "scheduled bisect"
+ran 4 "scheduled bisect"
+# It asked for the green runs of a schedule, not of a push.
+printf '%s\n' "repos/o/r/actions/runs/1 json/run-schedule" "repos/o/r/actions/workflows/7/runs*event=push* json/runs" \
+  "repos/o/r/actions/workflows/7/runs*event=schedule* json/runs-none" >"$tmp/routes.x"
+cat "$tmp/routes" >>"$tmp/routes.x" && mv "$tmp/routes.x" "$tmp/routes"
+out=$(explain EXPLAIN_RED_CHECK="$COUNT"'true')
+has "$out" "No earlier green scheduled run of CI on main" "scheduled: only scheduled runs count"
+# The last green night was at the red commit itself: nothing merged, so nothing to bisect.
+echo "{\"workflow_runs\": [{\"id\": 104, \"head_sha\": \"$m4\", \"created_at\": \"2026-12-04T23:00:00Z\"}]}" >"$j/runs-same"
+routes "repos/o/r/actions/runs/1" run-schedule "repos/o/r/actions/workflows/7/runs*" runs-same
+out=$(explain EXPLAIN_RED_CHECK="$COUNT"'echo "error: the runner changed"; exit 1')
+has "$out" "Merges since: 0." "same commit, range"
+has "$out" "**something outside the repository changed**" "same commit, fails at green"
+ran 1 "same commit, fails at green"
+out=$(explain EXPLAIN_RED_CHECK="$COUNT"'true')
+has "$out" "**the failure doesn't reproduce**" "same commit, passes"
+routes "repos/o/r/actions/runs/1" run-schedule "repos/o/r/actions/workflows/7/runs*" runs-same "repos/o/r/actions/runs/1/jobs*" jobs-windows
+out=$(explain EXPLAIN_RED_CHECK="$COUNT"'false')
+has "$out" "Nothing merged since the last green scheduled run" "same commit, inferred"
+has "$out" "<!-- explain-red verdict: CI outside-or-flaky $m4 -->" "same commit, verdict"
+ran 0 "same commit, inferred"
+# A workflow dispatch.sh doesn't take: rerun it with "Run workflow"; a pull request never ran it.
+sed 's#ci.yml#desktop.yml#; s/"CI"/"Desktop (nightly)"/' "$j/run-schedule" >"$j/run-desktop"
+routes "repos/o/r/actions/runs/1" run-desktop "repos/o/r/actions/runs/1/jobs*" jobs-windows
+out=$(explain EXPLAIN_RED_CHECK="$COUNT"'false')
+has "$out" "## Desktop (nightly) is red on main: [scheduled run 1]" "desktop header"
+has "$out" "\"Run workflow\" on a branch at the merge (dispatch.sh doesn't take desktop)" "desktop rerun"
+has "$out" "#3 never ran Desktop (nightly): its checks were CI. Desktop (nightly) runs only on a schedule" "desktop never ran"
+routes
 
 # The check for a failed job, from its log or its step.
 cmd() { "$here/explain-red.sh" command "$1" "$2" "$3"; }

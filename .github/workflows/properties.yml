@@ -20,6 +20,9 @@ on:
         description: "Branch, tag or full commit SHA to check out (default: the workflow's ref)"
         required: false
         type: string
+  # A red night bisected at a commit: `scripts/ci/dispatch.sh properties all <sha>` (docs/ci.md).
+  repository_dispatch:
+    types: [properties]
 
 concurrency:
   group: properties-${{ github.run_id }}
@@ -42,7 +45,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          ref: ${{ inputs.ref }}
+          ref: ${{ inputs.ref || github.event.client_payload.ref }}
       - uses: ./.github/actions/toolchain
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
@@ -73,7 +76,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          ref: ${{ inputs.ref }}
+          ref: ${{ inputs.ref || github.event.client_payload.ref }}
       - uses: ./.github/actions/toolchain
       # No rust-cache: the loom build is small, and Kani builds with its own toolchain.
       - name: TLA+ (every config)

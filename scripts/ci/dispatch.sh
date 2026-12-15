@@ -5,6 +5,7 @@
 # "Run workflow" button.
 #
 #   scripts/ci/dispatch.sh <workflow> <jobs> [ref]
+#   scripts/ci/dispatch.sh --workflows      the workflows it takes, one per line
 #
 #   workflow  the event type the workflow listens for, then its job ids:
 #               ci      static,lint,cross,features,test,integration,coverage,build
@@ -15,6 +16,9 @@
 #               hosts   macos,windows
 #               strip   strip
 #               template template
+#             The workflows that run on a schedule, so a red night can be bisected (#249); each
+#             runs whole, so their jobs are "all":
+#               properties stress i686
 #   jobs      comma-separated job ids without spaces, or "all"
 #   ref       branch, tag or commit; default: main. A local commit is expanded to its full SHA.
 #
@@ -22,6 +26,10 @@
 set -euo pipefail
 
 usage() { sed -n '/^#   scripts/,/^# Repository/p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+if [[ "${1:-}" == --workflows ]]; then
+  sed -n '/^case "\$workflow" in/,/^esac/p' "$0" | sed -nE 's/^  ([a-z0-9][a-z0-9 |-]*)\) .*/\1/p' | tr '|' '\n' | tr -d ' '
+  exit 0
+fi
 [[ $# -ge 2 && $# -le 3 ]] || usage
 workflow=$1 jobs=$2 ref=${3:-main}
 
@@ -29,9 +37,11 @@ case "$workflow" in
   ci | hosts | reads | strip | template) ;;
   web) ;; # strip:web
   miri) ;; # strip:boundary-example
+  properties | stress | i686) whole=1 ;;
   *) echo "unknown workflow: $workflow" >&2; usage ;;
 esac
 [[ "$jobs" =~ ^[a-z0-9_-]+(,[a-z0-9_-]+)*$ ]] || { echo "jobs: comma-separated ids, no spaces" >&2; exit 2; }
+[[ -z "${whole:-}" || "$jobs" == all ]] || { echo "$workflow runs whole: jobs must be all" >&2; exit 2; }
 
 if full=$(git rev-parse --verify --quiet "$ref^{commit}" 2>/dev/null) && [[ "$ref" =~ ^[0-9a-f]{7,39}$ ]]; then
   ref=$full

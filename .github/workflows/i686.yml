@@ -8,9 +8,18 @@ on:
   schedule:
     - cron: "41 5 * * 1"
   workflow_dispatch:
+    inputs:
+      ref:
+        description: "Branch, tag or full commit SHA to check out (default: the workflow's ref)"
+        required: false
+        type: string
+  # A red week bisected at a commit: `scripts/ci/dispatch.sh i686 all <sha>` (docs/ci.md).
+  repository_dispatch:
+    types: [i686]
 
+# A dispatched run gets a group of its own: it never cancels the scheduled run, nor another dispatch.
 concurrency:
-  group: i686-${{ github.ref }}
+  group: i686-${{ contains(fromJSON('["workflow_dispatch","repository_dispatch"]'), github.event_name) && github.run_id || github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -30,6 +39,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          ref: ${{ inputs.ref || github.event.client_payload.ref }}
       - uses: ./.github/actions/toolchain
       - run: rustup target add i686-unknown-linux-gnu
       # 32-bit libc and the gcc -m32 runtime: the test binaries link, and ring's C compiles.

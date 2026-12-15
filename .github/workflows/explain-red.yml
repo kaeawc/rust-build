@@ -1,10 +1,15 @@
-# When a workflow fails on a push to main, find out why and keep one open issue saying so (#170):
+# When a workflow fails on a push to main, or in a scheduled run (#249), find out why and keep one
+# open issue saying so (#170):
 # whether the failed check also fails on the last green commit (something outside changed), the
 # first merge it fails at, and why that pull request was green. scripts/ci/explain-red.sh does the
 # work; docs/ci.md, "Why main is red". Closes the issue when every workflow passes on main again.
-# Manual run (Actions tab, on main): explain one run of a push to main by its id.
+# Manual run (Actions tab, on main): explain one run of a push to main, or a scheduled one, by its id.
+# A workflow that runs only on a schedule has no push to blame: its range is every merge since its
+# last green scheduled run. Not watched: interaction-limits, whose red run is a reminder to renew a
+# setting, not a regression.
 #
-# Only runs of a push to this repository's main start anything: pull request runs are filtered out
+# Only runs of a push to this repository's main, or scheduled runs (GitHub runs them on the default
+# branch), start anything: pull request runs are filtered out
 # by `branches:` and the jobs' `if:` (a fork's branch may be called main too). The job that runs
 # the repository's code reads only, and runs main's commits only (explain-red.sh refuses others).
 # The jobs that write the issue run explain-red-issue.sh from main and post the report as text.
@@ -17,12 +22,19 @@ on:
       - Strip
       - Template
       - Web # strip:web
+      # Scheduled.
+      - Audit
+      - Desktop (nightly) # strip:desktop
+      - i686
+      - Miri # strip:boundary-example
+      - Properties
+      - stress
     types: [completed]
     branches: [main]
   workflow_dispatch:
     inputs:
       run:
-        description: "A failed run of a push to main (id)"
+        description: "A failed run of a push to main, or a failed scheduled run (id)"
         required: true
         type: string
 permissions: {}
@@ -31,13 +43,13 @@ permissions: {}
 # explained. Everything else (a green run, a manual one) gets a group of its own: no other run can
 # replace a red one, and closing the issue never waits for a bisect.
 concurrency:
-  group: explain-red-${{ github.event_name == 'workflow_run' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.conclusion == 'failure' && format('wf-{0}', github.event.workflow_run.workflow_id) || github.run_id }}
+  group: explain-red-${{ github.event_name == 'workflow_run' && contains(fromJSON('["push","schedule"]'), github.event.workflow_run.event) && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.conclusion == 'failure' && format('wf-{0}', github.event.workflow_run.workflow_id) || github.run_id }}
   cancel-in-progress: false
 jobs:
   explain:
     if: >-
       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
-      (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'push' &&
+      (github.event_name == 'workflow_run' && contains(fromJSON('["push","schedule"]'), github.event.workflow_run.event) &&
        github.event.workflow_run.head_branch == 'main' &&
        github.event.workflow_run.head_repository.full_name == github.repository &&
        github.event.workflow_run.conclusion == 'failure')
@@ -124,7 +136,7 @@ jobs:
 
   # A workflow passed on main: close the issue when none is red any more, else say what still is.
   close:
-    if: github.event_name == 'workflow_run' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.conclusion == 'success'
+    if: github.event_name == 'workflow_run' && contains(fromJSON('["push","schedule"]'), github.event.workflow_run.event) && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

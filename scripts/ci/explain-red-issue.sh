@@ -12,8 +12,8 @@
 # close: closes the issue when no workflow is red on main.
 #
 # Which workflows are red is read from GitHub every time, never from the issue: for each workflow
-# explain-red.yml watches, the conclusion of its latest finished push run on main (cancelled and
-# skipped runs don't count). So jobs of different workflows running at once need no lock and can't
+# explain-red.yml watches, the conclusion of its latest finished push or scheduled run on main,
+# whichever is newer (cancelled and skipped runs don't count; #249). So jobs of different workflows running at once need no lock and can't
 # lose a workflow; two that open an issue at the same moment keep the older and close the newer.
 set -euo pipefail
 
@@ -34,7 +34,18 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
 # The workflows explain-red.yml lists under `workflows:`.
-watched() { sed -n '/^ *workflows:$/,/^ *types:/s/^ *- \([A-Za-z0-9 _-]*[A-Za-z0-9]\).*$/\1/p' "$WORKFLOW_FILE"; }
+watched() { sed -n '/^ *workflows:$/,/^ *types:/s/^ *- \([A-Za-z0-9 _()-]*[A-Za-z0-9)]\).*$/\1/p' "$WORKFLOW_FILE"; }
+
+# latest <workflow id> <filter>: "<created_at>\t<conclusion>\t<id>" of the newest finished run on main
+# of a push or a schedule (one query each: the API takes one event) that <filter> (jq) keeps; empty
+# when there is none.
+latest() {
+  local ev
+  for ev in push schedule; do
+    "$GH" api "repos/$GH_REPO/actions/workflows/$1/runs?branch=main&event=$ev&status=completed&per_page=20" \
+      --jq "[.workflow_runs[] | select($2)] | first // empty | [(.created_at // \"\"), .conclusion, (.id // \"\" | tostring)] | @tsv"
+  done | LC_ALL=C sort -r | head -n 1
+}
 
 # The watched workflows red on main now, comma-separated and sorted.
 red_now() {
@@ -43,9 +54,8 @@ red_now() {
   while read -r wf; do
     id=$(jq -r --arg n "$wf" '[.workflows[] | select(.name == $n) | .id] | first // empty' "$tmp/workflows")
     [[ -n "$id" ]] || continue
-    c=$("$GH" api "repos/$GH_REPO/actions/workflows/$id/runs?branch=main&event=push&status=completed&per_page=20" \
-      --jq '[.workflow_runs[] | .conclusion | select(. != "cancelled" and . != "skipped")] | first // "none"')
-    case "$c" in
+    c=$(latest "$id" '.conclusion != "cancelled" and .conclusion != "skipped"' | cut -f2)
+    case "${c:-none}" in
       success | neutral | none) ;;
       *) echo "$wf" ;;
     esac
@@ -70,7 +80,7 @@ dedupe() {
 red_line() { echo "Red on main now: $1. The issue closes when they pass."; }
 
 cmd_report() {
-  local run=$1 file=$2 result=$3 url=${4:-} wf red zw verdict num mine prev at newest
+  local run=$1 file=$2 result=$3 url=${4:-} wf red zw verdict num mine prev at newest newest_at newest_id
   [[ "$run" =~ ^[0-9]+$ ]] || { say "bad run id: $run"; exit 1; }
   if [[ -f "$file" ]] && grep -q '^\*\*explain-red failed\*\*: refused' "$file"; then
     echo "explain-red refused run $run: no issue."
@@ -84,13 +94,13 @@ cmd_report() {
     echo "$wf is not red on main now (red: ${red:-none}): no issue."
     return 0
   fi
-  # A newer failed push run of the same workflow on main: this report is stale (that run gets its
-  # own). Only failures count, the runs that are explained: a newer run that ended another way
-  # (timed out, startup failure) must not drop the only report while main is red.
-  newest=$("$GH" api "repos/$GH_REPO/actions/workflows/$(jq -r .workflow_id "$tmp/run")/runs?branch=main&event=push&status=completed&per_page=20" \
-    --jq '[.workflow_runs[] | select(.conclusion == "failure")] | first // {} | [(.id // "" | tostring), (.created_at // "")] | @tsv')
-  if [[ "${newest%%$'\t'*}" != "$run" && "${newest#*$'\t'}" > "$at" ]]; then
-    echo "A newer run of $wf on main finished (${newest%%$'\t'*}): run $run's report is stale, no issue."
+  # A newer failed push or scheduled run of the same workflow on main: this report is stale (that
+  # run gets its own). Only failures count, the runs that are explained: a newer run that ended
+  # another way (timed out, startup failure) must not drop the only report while main is red.
+  newest=$(latest "$(jq -r .workflow_id "$tmp/run")" '.conclusion == "failure"')
+  newest_at=$(cut -f1 <<<"$newest") newest_id=$(cut -f3 <<<"$newest")
+  if [[ "$newest_id" != "$run" && "$newest_at" > "$at" ]]; then
+    echo "A newer run of $wf on main finished ($newest_id): run $run's report is stale, no issue."
     return 0
   fi
   # Plain text: at most 60 000 bytes, and no @mention reaches anyone.
