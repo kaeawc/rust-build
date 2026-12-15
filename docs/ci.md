@@ -15,7 +15,7 @@ How CI is laid out, what a red main means and how to forward-fix it.
   ([verification.md](verification.md#placement)), and `test` runs the e2e release-script tests
   (`changelog_*`, `first_publish_*`, `publish_*`, `release_*`, `set_version_*`) only when their
   inputs change: the release scripts, the manifests, the e2e tests and their support, and the files
-  `test` runs them with (`scripts/leak-check.sh`, `scripts/ci/recover.sh`, `ci/tools.txt`) (benchmarks L18).
+  `test` runs them with (`scripts/leak-check.sh`, `scripts/ci/ci-setup.sh`, `ci/tools.txt`) (benchmarks L18).
   The release tests copy the scripts into a throwaway workspace, so the changelog is not an input.
   The filter is one line, `scripts/ci/changes.sh --skip-release-tests`, and `scripts/prepush.sh`
   applies it to its own test run on the same rule (not with `--all`); a bare `cargo t` runs them all.
@@ -343,7 +343,7 @@ restored by ci-setup or `actions/cache/restore` and saved by an explicit `action
   `Cargo.lock`, and every `Cargo.toml` and `.cargo/config.toml`. When one of them changes, but not the toolchain, a
   run starts from the nearest entry (a `partial`), and main's next run saves a new one. Runs after a changed profile
   then rebuild nothing ([C33](benchmarks.md#ci-wall-time)).
-  `.github/actions/save-setup` saves it, and first runs `scripts/ci/workspace-cache.sh trim`, which leaves only the
+  `.github/actions/save-setup` saves it, and first runs `scripts/ci/ci-setup.sh workspace-cache trim`, which leaves only the
   dependencies' artifacts in `target/`.
   **An entry saved after a `partial` keeps the crates built before the change**, so it grows until the toolchain
   changes ([ci-setup#17](https://github.com/tinkworks/ci-setup/issues/17)). To start over, delete the entries, and
@@ -355,7 +355,7 @@ restored by ci-setup or `actions/cache/restore` and saved by an explicit `action
 
   **A refused entry**, one that would write outside its paths, is replaced by one whose key ends in `-again`.
 - **The workspace crates** (`lint`, `cross` and `test`): the dependencies' entry leaves them out, so each job
-  rebuilt all of them (benchmarks C6). `scripts/ci/workspace-cache.sh pack` takes the members' unit
+  rebuilt all of them (benchmarks C6). `scripts/ci/ci-setup.sh workspace-cache pack` takes the members' unit
   directories (`build/<package>/<hash>/` since cargo 1.100, #273) from every profile directory
   under `target/` (pax tar, which keeps sub-second mtimes), with the
   checkout's `git ls-files -s`; the entry is keyed on the job and commit and restored by prefix,
@@ -367,7 +367,7 @@ restored by ci-setup or `actions/cache/restore` and saved by an explicit `action
   `.cargo/` or toolchain file skips the entry (a full workspace build, as before). The gain
   depends on the PR: an edit in `apps/rb` rebuilds one crate, one in `rb-core` all of them
   (benchmarks L15). One entry per main push and job. After such a push, `ci.yml`'s
-  `cache-prune` job deletes the entries they supersede (`scripts/ci/cache-prune.sh`, which groups
+  `cache-prune` job deletes the entries they supersede (`scripts/ci/ci-setup.sh prune --caches --delete`, which groups
   keys without the SHA as the daily `Audit` sweep does and keeps the newest), so they don't wait a
   day and push the dependency entries out.
 <!-- strip:web begin -->
@@ -382,16 +382,16 @@ restored by ci-setup or `actions/cache/restore` and saved by an explicit `action
 Budget: 8 GB of GitHub's 10 GB per repository (past 10 GB it evicts the least recently used
 entries, CI's own included). The daily `Audit` workflow's `cache` job deletes superseded entries,
 older copies of a key whose lockfile hash moved on, then fails above the budget with a table of
-groups by size (`scripts/ci/cache-budget.sh`). Over budget: drop or narrow the biggest group's
+groups by size (`scripts/ci/ci-setup.sh prune --caches`). Over budget: drop or narrow the biggest group's
 `shared-key` sharing, or save it from fewer jobs.
 
 ## A broken target dir
 
 An odd build failure is often a broken cache, not broken code, and `cargo clean` pays a full cold
 rebuild to fix it. Most broken caches have a known signature and a narrow fix.
-`scripts/ci/recover.sh <command>` runs a cargo step, matches a failure's stderr against the table,
+`scripts/ci/ci-setup.sh recover -- <command>` runs a cargo step, matches a failure's stderr against the table,
 applies that row's fix once, says what it did, and retries once. CI wraps the clippy, doc and test
-steps in it. Locally: `scripts/ci/recover.sh cargo clippy --all-targets`; `--classify <stderr`
+steps in it. Locally: `scripts/ci/ci-setup.sh recover -- cargo clippy --all-targets`; `--classify <stderr`
 only names the signature.
 
 | Signature | Fix | Retry |
@@ -400,7 +400,7 @@ only names the signature.
 | an ICE or panic mentioning `rustc_incremental` or the dep graph; "failed to write bytecode" | delete every profile's `incremental/` | once |
 | `E0463` can't find crate for `core`/`std` | none: `rustup target add <triple>` is missing | never |
 | rustdoc "invalid template", a `trait.impl` file, or a failure to modify `doc/` (simee #1507: a truncated `trait.impl` JS file) | delete `target/doc` and `target/*/doc` | once |
-| "No space left on device" | prune every `incremental/`, and each `target/<triple>/` this job didn't build (needs `target-cap.sh stamp` at setup); report free space | only if that freed space |
+| "No space left on device" | prune every `incremental/`, and each `target/<triple>/` this job didn't build (needs `ci-setup prune --stamp` at setup); report free space | only if that freed space |
 | "Blocking waiting for file lock" | none: report who holds the lock, never delete it | never |
 
 Anything else, an ordinary compile error or a failing test, fails as it would have: retrying it
@@ -416,10 +416,10 @@ retry, and so does a full disk, with nothing to prune. They apply to local and
 A runner that keeps one target dir between jobs (a self-hosted machine, `CARGO_INCREMENTAL=1`)
 needs a size cap, and a cap that empties the whole dir costs the next job a cold rebuild. On
 simee's runners most of such a dir was `incremental/` state for crates the last job never
-compiled (simee#3232). `scripts/ci/target-cap.sh` caps it narrowly:
+compiled (simee#3232). `scripts/ci/ci-setup.sh prune --cap` caps it narrowly:
 
-- `target-cap.sh stamp` at job setup marks when the job started.
-- `target-cap.sh enforce 60G` at job end does nothing under the cap. Over it, it goes in this
+- `ci-setup prune --stamp` at job setup marks when the job started.
+- `ci-setup prune --cap 60G` at job end does nothing under the cap. Over it, it goes in this
   order, measuring after each step and stopping once under the cap: remove each crate's
   `incremental/` dir the job didn't touch; remove all of `incremental/`, this job's too; remove
   each `target/<triple>/` the job didn't build. Only if still over does it empty the dir. On
@@ -429,11 +429,11 @@ compiled (simee#3232). `scripts/ci/target-cap.sh` caps it narrowly:
 
 Without a stamp it can't tell what the job touched or built, so it skips the first and last of
 those steps: over the cap it removes all of `incremental/`, then empties the dir if that wasn't
-enough. `target-cap.sh` removes
+enough. The prune removes
 nothing through a symlink, outside the target dir, or from a dir without cargo's `CACHEDIR.TAG`.
 "Touched" is a modification time after the stamp, so a file system with coarse times may count a
-crate compiled in the stamp's first second as untouched. `target-cap.sh`, `recover.sh` and their
-tests run under macOS's own bash 3.2 (no `mapfile`, `${x^^}` or bare empty-array expansion).
+crate compiled in the stamp's first second as untouched. `ci-setup prune --cap` (with `--stale-triples`
+to list the triples) and `ci-setup recover` replace the old shell scripts.
 This repository's CI runs on hosted runners with a fresh target dir, so nothing here calls it yet.
 
 ## Security advisories

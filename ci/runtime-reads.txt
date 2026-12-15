@@ -16,15 +16,13 @@ ci/tools.sha256
 ci/tools.txt
 scripts/ci/actionlint.sh
 scripts/ci/flaky.sh
-scripts/ci/recover.sh
+scripts/ci/ci-setup.sh
 scripts/ci/stale-base.py
-scripts/ci/target-cap.sh
+scripts/ci/pinned-binary.sh
 scripts/ci/tools.sh
 scripts/ci/vm-tools.sh
-scripts/ci/workspace-cache.sh
 scripts/cloud-env-setup.sh
 scripts/cross-clippy.sh
-scripts/low-disk.sh
 scripts/stub-cc.sh
 scripts/verify.sh
 !.claude/skills/new-tool/files/src/    # rules_agree_with_changes_sh greps every Rust source for loom and Kani; a skill's template is neither
