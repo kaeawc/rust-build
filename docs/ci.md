@@ -39,9 +39,9 @@ How CI is laid out, what a red main means and how to forward-fix it.
   `scripts/ci/dispatch.sh ci integration <branch>`. For Kani that is `ci lint <branch>`, which runs
   every harness (at a commit from before 2026-12-13 it runs none).
 - **Bazel**: the `bazel` workflow runs tests and clippy on grotz as a second, optional check ([bazel.md](bazel.md)). <!-- strip:bazel -->
-- **Attestations**: a PR whose head the pre-push gate signed (`scripts/prepush.sh --attest`) gets an
-  `attest` job that verifies the signature. For now it only reports; no job is skipped on its account
-  ([attest.md](attest.md)).
+- **Attestations**: a PR whose head the pre-push gate signed (`scripts/prepush.sh --attest`) gets the
+  signature verified by the first steps of `cross`. For now they only report; they never turn `cross`
+  red, and no job is skipped on their account ([attest.md](attest.md)).
 - **Main** is checked after the merge, and runs are **coalesced**. Every push to main joins one
   concurrency group that never cancels a running run. While a run is going, the next push waits;
   a newer push replaces the waiting one. So one run covers every merge since the last finished
@@ -51,9 +51,10 @@ How CI is laid out, what a red main means and how to forward-fix it.
   time on one runner (`scripts/ci/together.sh`), each with its own output and its own error, and all
   of them finish even when one fails. They share a job because every job waits for a runner: a pull
   request uses five (`static`, `lint`, `cross`, `test`, `ci`).
-- **`cross`** lints the macOS and Windows code and runs the loom tests. `lint` and `test` decide when a
-  pull request is done, so what needs neither's build runs beside them
-  ([C28](benchmarks.md#ci-wall-time)).
+- **`cross`** lints the macOS and Windows code, runs the loom tests and verifies a pull request's
+  attestation. `lint` and `test` decide when a pull request is done, so what needs neither's build
+  runs beside them ([C28](benchmarks.md#ci-wall-time)). The attestation had a job of its own until #167,
+  which cost a pull request a sixth runner.
 - **`semver`** gets a runner only once a crate has a release. `static` looks that up, so from then on
   `semver` starts when `static` is done.
 - **The `ci` job** of `ci.yml` is the one check to require. It is red if any job failed or was

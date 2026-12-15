@@ -94,7 +94,8 @@ mod tests {
 
     /// Every script that `lint`, `cross` or `test` runs on a pull request, itself or through another
     /// script, reruns them when it changes. A failure names a script to give `rust` in
-    /// `ci/paths.txt`.
+    /// `ci/paths.txt`. Only the steps that `changes.sh` decides count: one it doesn't (the
+    /// attestation steps in `cross`) runs whatever changed.
     #[test]
     fn rust_jobs_scripts_are_rust() {
         const WORKFLOW: &str = ".github/workflows/ci.yml";
@@ -125,7 +126,25 @@ mod tests {
             .into_iter()
             .filter(|p| (p.starts_with("scripts/") || p.starts_with("ci/")) && !p.contains(".test."))
             .collect();
-        let mut todo: Vec<String> = texts.into_iter().map(|(_, text)| text).collect();
+        // One text per step that changes.sh decides: a step starts with `- ` under `steps:`.
+        let mut todo: Vec<String> = Vec::new();
+        for (_, text) in texts {
+            let mut steps: Vec<String> = Vec::new();
+            for line in text.lines() {
+                if line.starts_with("      - ") || steps.is_empty() {
+                    steps.push(String::new());
+                }
+                if let Some(step) = steps.last_mut() {
+                    step.push_str(line);
+                    step.push('\n');
+                }
+            }
+            todo.extend(steps.into_iter().filter(|s| s.contains("steps.changes.outputs.")));
+        }
+        assert!(
+            todo.iter().any(|s| s.contains("scripts/cross-clippy.sh")) && !todo.iter().any(|s| s.contains("attest.sh")),
+            "the steps that changes.sh decides"
+        );
         todo.push(read(TOOLCHAIN));
         let mut used = std::collections::BTreeSet::new();
         while let Some(text) = todo.pop() {

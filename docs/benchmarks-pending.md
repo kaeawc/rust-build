@@ -50,3 +50,7 @@ a row, delete its bullet.
   few main pushes that save an entry first. L16 says how rarely a PR lands in L15's good case.
 - **The `test` job without the release-script tests on GitHub.** L18 measures it locally; the PR
   `test` job's time before and after #152, on `gha`, needs PR runs made after it merges.
+- **The attestation in `cross` (#167).** A pull request's `ci.yml` uses 5 runners instead of 6. Replayed
+  on 56 green PR runs (2026-12-13 to 2026-12-15) by adding the old `attest` job's step times to
+  `cross`: `ci` would start 0 s later at the median and at most 2 s later. No run after the change
+  measured yet, nor the queue time it saves on busy runners, nor a run that verifies (none did).
