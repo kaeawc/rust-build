@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Prove the template renames cleanly: clone HEAD into a throwaway directory, run init.py with a
-# crate prefix and a binary name that differ, and MIT alone where the template is dual-licensed,
+# crate prefix and a binary name that differ, and the template's FSL-1.1-ALv2 license kept,
 # then require that nothing still names the template, that a second run changes nothing, that the
 # written rules (repo-rules.toml) still hold, and that the renamed workspace builds, passes its
 # tests (the license checks among them) and its dependency policy; shellcheck passes on its scripts. CI's Template workflow runs
@@ -24,17 +24,15 @@ cd "$dir/acme"
 commit() { git add -A && git -c user.name=template-check -c user.email=template-check@example.invalid commit -qm "$1"; }
 git init -q && commit template
 
-init() { python3 scripts/template/init.py --name acme --bin ac --repo example/acme-tools --license mit --strict ${cargo_flag[@]+"${cargo_flag[@]}"}; }
+init() { python3 scripts/template/init.py --name acme --bin ac --repo example/acme-tools --strict ${cargo_flag[@]+"${cargo_flag[@]}"}; }
 
 # Before anything is renamed: a license choice whose file is gone fails without writing a thing.
 echo "== --license dual without LICENSE-APACHE (must fail, tree untouched)"
-git rm -q LICENSE-APACHE && commit no-apache
 if out=$(python3 scripts/template/init.py --name acme --bin ac --repo example/acme-tools --license dual --no-cargo 2>&1); then
-  echo "check: --license dual passed without LICENSE-APACHE" >&2; exit 1
+  echo "check: --license dual passed without LICENSE-MIT and LICENSE-APACHE" >&2; exit 1
 fi
-grep -q 'needs LICENSE-APACHE' <<<"$out" || { echo "check: unexpected failure: $out" >&2; exit 1; }
+grep -q 'needs LICENSE-MIT, LICENSE-APACHE' <<<"$out" || { echo "check: unexpected failure: $out" >&2; exit 1; }
 [[ -z "$(git status --porcelain)" ]] || { echo "check: the failed init left changes" >&2; git status --short >&2; exit 1; }
-git reset -q --hard HEAD~1
 
 echo "== init"
 init
@@ -55,8 +53,8 @@ REPO_RULES_DIR="${REPO_RULES_DIR:-$root/target/tools}" scripts/ci/repo-rules.sh
 
 [[ -d apps/ac && -d crates/acme-core && ! -e apps/rb ]] || { echo "check: paths were not renamed" >&2; exit 1; }
 [[ "$(cat .github/home-repository)" == example/acme-tools ]] || { echo "check: .github/home-repository (the runner gate) was not renamed" >&2; exit 1; }
-[[ "$(bash scripts/release/license.sh)" == MIT && -f LICENSE-MIT && ! -e LICENSE-APACHE && ! -e crates/acme-core/LICENSE-APACHE ]] ||
-  { echo "check: --license mit did not leave MIT alone" >&2; exit 1; }
+[[ "$(bash scripts/release/license.sh)" == FSL-1.1-ALv2 && -f LICENSE-FSL.md && -L crates/acme-core/LICENSE-FSL.md ]] ||
+  { echo "check: init without --license did not keep FSL-1.1-ALv2" >&2; exit 1; }
 
 echo "== update.sh finds the template commit by its tree"
 head=$(git -C "$root" rev-parse HEAD)

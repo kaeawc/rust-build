@@ -16,7 +16,7 @@ check() {
   fi
 }
 check rust=false docs/ci.md
-check rust=false CHANGELOG.md LICENSE-MIT
+check rust=false CHANGELOG.md LICENSE-FSL.md
 check rust=true CONTRIBUTING.md
 check rust=false web/src/main.tsx # strip:web
 check rust=false .github/workflows/web.yml # strip:web

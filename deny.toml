@@ -24,6 +24,9 @@ ignore = []
 
 [licenses]
 confidence-threshold = 0.93
+# The workspace's own crates are FSL-1.1-ALv2 and `publish = false`: not checked, so FSL is never an
+# allowed dependency license. A crate that drops `publish = false` must then be allowed on purpose.
+private = { ignore = true }
 allow = [
     "Apache-2.0",
     "BSD-2-Clause",

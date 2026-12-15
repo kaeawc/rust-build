@@ -18,8 +18,8 @@ gh repo create you/acme-tools --private --template tinkworks/rust-build --clone
 ## 2. Rename
 
 ```bash
-scripts/template/init.py --name acme --bin acme --repo you/acme-tools --license dual --dry-run
-scripts/template/init.py --name acme --bin acme --repo you/acme-tools --license dual
+scripts/template/init.py --name acme --bin acme --repo you/acme-tools --license fsl --dry-run
+scripts/template/init.py --name acme --bin acme --repo you/acme-tools --license fsl
 ```
 
 - `--name` is the crate prefix: `rb-core` → `acme-core`, `rb_core::` → `acme_core::`, `RB_*`
@@ -30,13 +30,15 @@ scripts/template/init.py --name acme --bin acme --repo you/acme-tools --license 
   (`you/homebrew-tap`), `CODEOWNERS`, `SECURITY.md`'s advisory link, the README title, the desktop
   bundle id (`com.you.`).
 - `--license` is the project's license, decided now: changing it after outside contributions needs
-  every contributor's consent. `dual` (`MIT OR Apache-2.0`, the template's) is the Rust
-  ecosystem's usual choice and what a project publishing crates usually wants: Apache-2.0 adds a
-  patent grant, MIT keeps GPLv2 compatibility. `mit` or `apache` sets that one license in every
-  manifest, removes the other `LICENSE-*` file and each crate's link to it, and rewrites the
-  README's License section and CONTRIBUTING's line. The release's image labels and Homebrew
-  formula read it from `Cargo.toml` (`scripts/release/license.sh`); an e2e test fails if any of
-  these disagree. Left out, the license stays as it is.
+  every contributor's consent. The template is `fsl` (`FSL-1.1-ALv2`, the Functional Source
+  License: source-available, no competing service for two years, then Apache-2.0); left out, a
+  generated project keeps it, with `LICENSE-FSL.md` and the copyright line
+  `Copyright 2026 Jason Pearson`, so edit that line if the project has another licensor. `dual`
+  (`MIT OR Apache-2.0`), `mit` or `apache` need their `LICENSE-*` files added first; each sets that
+  license in every manifest, removes the other `LICENSE-*` files and each crate's link to them, and
+  rewrites the README's License section and CONTRIBUTING's line. The release's image labels and
+  Homebrew formula read it from `Cargo.toml` (`scripts/release/license.sh`); an e2e test fails if
+  any of these disagree.
 
 It refuses a dirty tree, so `git diff` shows exactly what it did, and it records where the project
 came from in `.template.toml` (step 7). It rewrites every tracked text
