@@ -9,9 +9,12 @@
 # On a pull request it records the base the run tested and, for each failed job, says whether main
 # was red the same way at that base or is red now (stale-base.py explain, #148).
 #
+# A dispatch (ci-dispatch.yml calls the workflow, so its checks are `dispatch / ...`, never `ci`)
+# names the jobs it was asked for and the ref it checked out, from the dispatch's own event.
+#
 # Env: NEEDS (toJSON(needs)), EVENT, WORKFLOW (file name, e.g. ci.yml), REPO, SHA, RUN_ID,
-# GH_TOKEN; BASE_SHA on a pull request; GITHUB_STEP_SUMMARY when set; STALE_BASE=off skips the
-# comparison (its tests).
+# GH_TOKEN; BASE_SHA on a pull request; GITHUB_EVENT_PATH on a dispatch; GITHUB_STEP_SUMMARY when
+# set; STALE_BASE=off skips the comparison (its tests).
 set -euo pipefail
 
 summary=${GITHUB_STEP_SUMMARY:-/dev/stdout}
@@ -26,8 +29,16 @@ if [[ -z "$ran" && "$EVENT" == *_dispatch ]]; then
   echo "::error title=nothing ran::no job matched the requested names"
 fi
 
+at=${SHA:0:9}
+if [[ "$EVENT" == *_dispatch ]]; then
+  # workflow_dispatch has `inputs`, repository_dispatch `client_payload`; the defaults are ci.yml's.
+  payload=${GITHUB_EVENT_PATH:-/dev/null}
+  jobs=$(jq -r '(.inputs.jobs // .client_payload.jobs // "") | select(. != "") // "all"' "$payload" 2>/dev/null || echo all)
+  ref=$(jq -r '.inputs.ref // .client_payload.ref // ""' "$payload" 2>/dev/null || true)
+  at="${ref:-${SHA:0:9}} (dispatch, jobs: ${jobs:-all})"
+fi
 {
-  echo "## ${WORKFLOW%.yml}: $state at ${SHA:0:9}"
+  echo "## ${WORKFLOW%.yml}: $state at $at"
   if [[ -n "$failed" ]]; then
     echo
     echo "Failed: $(paste -sd' ' - <<<"$failed")"
