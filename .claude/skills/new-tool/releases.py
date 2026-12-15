@@ -7,9 +7,10 @@
     .claude/skills/new-tool/releases.py table            # which of the tools each repository uses
 
 `release/` holds RELEASING.md and the release workflow. `add` fills in this template's action pins; the tool
-must pin release-plan 0.4.0 or later (the workflow runs its `lock`, `pick` and `bump` through
-scripts/pinned-binary.sh), and its ci.yml must have the `scope` job that runs `release-plan scope`, so the bump
-pull request can merge while main is red. It removes scripts/bump-scope.py, which `scope` replaced.
+must pin release-plan 0.4.4 or later (the workflow runs its `gather`, `lock`, `pick`, `bump --open-pr` and
+`publish-crate` through scripts/pinned-binary.sh), and its ci.yml must have the `scope` job that runs `release-plan
+scope`, so the bump pull request can merge while main is red. It removes scripts/bump-scope.py, which `scope`
+replaced.
 `check` ignores pins, which Dependabot raises in each repository on its own, and lists every file that
 differs, or is left over; it needs `gh`. Without REPO it looks at the tools in TOOLS.
 
@@ -35,8 +36,9 @@ FILES = {
 }
 # What an older template wrote, and a tool no longer has.
 GONE = ("scripts/bump-scope.py",)
-# The release-plan the workflow needs: the first with `lock`, `pick`, `bump` and `scope`.
-PLAN_SINCE = (0, 4, 0)
+# The release-plan the workflow needs: the first with `gather`, `bump --open-pr`, `publish-crate` and the
+# exported `scope` facts.
+PLAN_SINCE = (0, 4, 4)
 # What the `scope` job of ci.yml runs.
 SCOPE = "scope --base HEAD^1 --head HEAD"
 # Every tool with releases.
@@ -65,7 +67,7 @@ def pins():
 
 def cannot_plan(has_pinned_binary, tools_txt):
     """Why release.yml can't run in a tool, or None: it runs the release-plan that scripts/pinned-binary.sh
-    downloads at the version ci/tools.txt pins, 0.4.0 or later. `tools_txt` is None without one."""
+    downloads at the version ci/tools.txt pins, 0.4.4 or later. `tools_txt` is None without one."""
     if not has_pinned_binary:
         return "no scripts/pinned-binary.sh"
     versions = [
@@ -76,7 +78,7 @@ def cannot_plan(has_pinned_binary, tools_txt):
         return "no release-plan in ci/tools.txt: add its line, then `releases.py pin`"
     m = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)", "".join(versions[0]))
     if not m or tuple(map(int, m.groups())) < PLAN_SINCE:
-        return f"release-plan {''.join(versions[0]) or '(no version)'} in ci/tools.txt, which has no `lock`, `pick` or `bump`: `releases.py pin` it to 0.4.0 or later"
+        return f"release-plan {''.join(versions[0]) or '(no version)'} in ci/tools.txt, which has no `gather`, `bump --open-pr` or `publish-crate`: `releases.py pin` it to 0.4.4 or later"
     return None
 
 
