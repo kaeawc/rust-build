@@ -115,36 +115,47 @@ step_missing() {
 # their users and tests the changed crates, on the dev profile. A changed file that no Rust check
 # needs (ci/paths.txt) is passed as `--ignore`; one that a crate's tests read is in that crate's
 # `[package.metadata.one-unit] reads`. Exit 0 skips clippy and test, 1 and 2 stop the gate, and
-# 125 (it can't tell) or any other code runs them as before: never a pass. Its limits: dependents'
-# tests don't run, and tests run under `cargo test`, not nextest, so no leak or hang timeout and no
-# filter: a change to rb runs the e2e release-script tests too (one-unit 0.3.0 takes no test filter).
+# 125 (it can't tell) or any other code runs them as before: never a pass. When the test step would
+# leave out the e2e release-script tests (release_expr), the same filter goes to one-unit as
+# `--filterset`: it then runs the tests under `cargo nextest run -E <expr>` with the test step's
+# nextest profile (NEXTEST_PROFILE=ci: its slow-timeout, the default profile's leak-timeout), and
+# 125 when nextest is missing, nothing matches or nextest rejects the filter. Otherwise they run
+# under `cargo test`: no leak or hang timeout. Either way dependents' tests don't run.
 affected_cmd() {
-  local cmd path needs
+  local cmd path needs expr
   # one-unit runs cargo without --locked, so a stale Cargo.lock is refused first: the failure
   # (101) falls back to clippy, which names it.
-  cmd="cargo metadata --locked --format-version 1 >/dev/null && \"\$(scripts/ci/pinned-binary.sh tinkworks/one-unit)\" affected $(printf %q "${PREPUSH_BASE:-origin/main}")"
+  cmd="\"\$(scripts/ci/pinned-binary.sh tinkworks/one-unit)\" affected $(printf %q "${PREPUSH_BASE:-origin/main}")"
   while IFS=$'\t' read -r path needs; do
     [[ -n "$path" && " $needs " != *" rust "* ]] || continue
     cmd="$cmd --ignore $(printf %q "$path")"
   done < <(changed_files | "$PREPUSH_DIR/ci/changes.sh" --needs)
-  echo "$cmd"
+  expr="$(release_expr)"
+  [[ -z "$expr" ]] || cmd="NEXTEST_PROFILE=ci $cmd --filterset $(printf %q "$expr")"
+  echo "cargo metadata --locked --format-version 1 >/dev/null && $cmd"
 }
 
-# CI's filter that leaves out the e2e release-script tests (` -E <expr>`, from
-# scripts/ci/changes.sh --skip-release-tests), when no changed file is an input of theirs (`release`
-# in ci/paths.txt), as CI's `test` job decides on a pull request. Nothing, so they run, with --all
-# (MODE), under --attest (ATTEST: the signed statement names `test`, not what it left out), without a
-# merge-base, or when changes.sh can't answer.
-release_filter() {
-  local paths out expr
+# CI's filterset that leaves out the e2e release-script tests (scripts/ci/changes.sh
+# --skip-release-tests), when no changed file is an input of theirs (`release` in ci/paths.txt), as
+# CI's `test` job decides on a pull request. Nothing, so they run, with --all (MODE), under --attest
+# (ATTEST: the signed statement names `test`, not what it left out), without a merge-base, or when
+# changes.sh can't answer. The test step and `one-unit affected` both use it.
+release_expr() {
+  local paths out
   [[ "${MODE:-normal}" != all && "${ATTEST:-0}" != 1 ]] || return 0
   paths="$(changed_files)"
   [[ $'\n'"$paths"$'\n' != *$'\n*\n'* ]] || return 0
   out="$(NO_KANI=1 "$PREPUSH_DIR/ci/changes.sh" --stdin <<<"$paths" 2>/dev/null)" || return 0
   [[ $'\n'"$out"$'\n' == *$'\nrelease=false\n'* ]] || return 0
-  expr="$("$PREPUSH_DIR/ci/changes.sh" --skip-release-tests 2>/dev/null)" || return 0
-  [[ -n "$expr" ]] || return 0
-  printf ' -E %q' "$expr"
+  out="$("$PREPUSH_DIR/ci/changes.sh" --skip-release-tests 2>/dev/null)" || return 0
+  printf '%s' "$out"
+}
+
+# The test step's ` -E <expr>`, or nothing (release_expr).
+release_filter() {
+  local expr
+  expr="$(release_expr)"
+  [[ -z "$expr" ]] || printf ' -E %q' "$expr"
 }
 
 # Files that differ from the base: committed since the merge-base, uncommitted, untracked.
@@ -269,8 +280,8 @@ slowest_summary() {
 run_step() {
   local step="$1" cmd start rc=0 log elapsed
   cmd="$(step_cmd "$step")"
-  [[ "$step" != test || "$cmd" != *" -E "* ]] ||
-    echo "prepush: test leaves out the release-script tests: none of their inputs changed (--all runs them)"
+  [[ ("$step" != test || "$cmd" != *" -E "*) && ("$step" != affected || "$cmd" != *" --filterset "*) ]] ||
+    echo "prepush: $step leaves out the release-script tests: none of their inputs changed (--all runs them)"
   echo "prepush: $step ... start"
   log="$(mktemp)"
   start="$(now_ms)"
