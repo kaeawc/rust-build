@@ -47,25 +47,26 @@ class Pinned(unittest.TestCase):
 
 
 class CannotPlan(unittest.TestCase):
-    def test_a_tool_that_pins_release_plan_0_4_4_or_later_can_plan(self):
-        self.assertIsNone(releases.cannot_plan(True, "release-plan 0.4.4 -\n"))
+    def test_a_tool_that_pins_release_plan_0_4_6_or_later_can_plan(self):
+        self.assertIsNone(releases.cannot_plan(True, "release-plan 0.4.6 -\n"))
         self.assertIsNone(releases.cannot_plan(True, TOOLS_TXT + "release-plan           1.0.0     -\n"))
 
     def test_without_pinned_binary_or_a_release_plan_line_it_cannot(self):
-        self.assertIn("pinned-binary.sh", releases.cannot_plan(False, "release-plan 0.4.4 -\n"))
+        self.assertIn("pinned-binary.sh", releases.cannot_plan(False, "release-plan 0.4.6 -\n"))
         self.assertIn("no release-plan", releases.cannot_plan(True, None))
-        self.assertIn("no release-plan", releases.cannot_plan(True, TOOLS_TXT + "# release-plan 0.4.4 -\n"))
+        self.assertIn("no release-plan", releases.cannot_plan(True, TOOLS_TXT + "# release-plan 0.4.6 -\n"))
 
-    def test_a_release_plan_without_gather_bump_open_pr_and_publish_crate_cannot(self):
+    def test_a_release_plan_without_advance_gather_bump_open_pr_and_publish_crate_cannot(self):
         for line in (
             "release-plan 0.3.0 -\n",
             "release-plan 0.4.0 -\n",
             "release-plan 0.4.3 -\n",
+            "release-plan 0.4.5 -\n",
             "release-plan\n",
             "release-plan latest\n",
         ):
             with self.subTest(line=line):
-                self.assertIn("0.4.4 or later", releases.cannot_plan(True, line))
+                self.assertIn("0.4.6 or later", releases.cannot_plan(True, line))
 
 
 class CannotBump(unittest.TestCase):
@@ -105,7 +106,7 @@ class Add(unittest.TestCase):
             tool = Path(d)
             files = {
                 "Cargo.toml": '[package]\nname = "my-tool"\nversion = "0.1.0"\n',
-                "ci/tools.txt": "release-plan 0.4.4 -\n",
+                "ci/tools.txt": "release-plan 0.4.6 -\n",
                 "scripts/pinned-binary.sh": "",
                 "scripts/bump-scope.py": "",
                 ".github/workflows/ci.yml": ci,
@@ -119,6 +120,9 @@ class Add(unittest.TestCase):
             workflow = (tool / ".github/workflows/release.yml").read_text()
             self.assertNotIn("{{", workflow.replace("${{", ""))
             self.assertIn('"release: run $GITHUB_RUN_ID"', workflow)
+            green = (tool / ".github/workflows/green.yml").read_text()
+            self.assertNotIn("{{", green.replace("${{", ""))
+            self.assertIn("advance --branch green --commits", green)
             self.assertTrue((tool / "RELEASING.md").is_file())
 
     def test_refuses_a_tool_on_an_older_release_plan(self):
