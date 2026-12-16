@@ -154,7 +154,10 @@ jobs:
           sparse-checkout: |
             ci
             scripts/ci
-      # Deletes the superseded copies, reports against the 8 GiB budget, and exits 1 if still over it.
+      # Deletes the superseded copies, reports against the budget, and exits 1 if still over it.
+      # The budget is GitHub's 10 GB eviction line (same as ci.yml's cache-prune job), not the
+      # default 8 GiB: the total can legitimately sit between 8 and 10 GiB. ci-setup#70 adds a
+      # first-class delete-only option, so this --budget sentinel can be dropped later.
       - env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: scripts/ci/ci-setup.sh prune --caches --delete
+        run: scripts/ci/ci-setup.sh prune --caches --delete --budget 10737418240

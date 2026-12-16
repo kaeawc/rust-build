@@ -54,6 +54,8 @@ case "$1 ${2:-}" in
     ;;
   "label create") ;;
   "issue list")
+    # The list hasn't indexed the issue just created yet.
+    if [[ -e "$FAKE/hide-new" ]]; then rm "$FAKE/hide-new"; exit 0; fi
     for d in "$FAKE"/issues/*/; do
       if [[ -e "$d/state" && "$(cat "$d/state")" == open ]]; then basename "$d"; fi
     done
@@ -61,7 +63,9 @@ case "$1 ${2:-}" in
   "issue create")
     # A job of another workflow opens one just before this one.
     if [[ -e "$FAKE/race" ]]; then rm "$FAKE/race"; echo other >"$FAKE/other"; new "$FAKE/other" >/dev/null; fi
-    echo "https://github.com/o/r/issues/$(new "$(flag --body-file "$@")")"
+    n=$(new "$(flag --body-file "$@")")
+    if [[ -e "$FAKE/unseen" ]]; then rm "$FAKE/unseen"; : >"$FAKE/hide-new"; fi
+    echo "https://github.com/o/r/issues/$n"
     ;;
   "issue view") cat "$FAKE/issues/$3/body" ;;
   "issue edit") cat "$(flag --body-file "$@")" >"$FAKE/issues/$3/body" ;;
@@ -239,6 +243,17 @@ has "$(cat "$tmp/issues/11/body")" "scheduled run 3" "scheduled report"
 nightly nightly-green
 out=$(issue close 4)
 has "$out" "Closed #11." "scheduled green closes"
+
+# The issue list hasn't caught up with the issue just created: fall back to its number and never
+# call gh with an empty one.
+state red green
+: >"$tmp/unseen"
+printf '%s\n' '## CI: list lags' '' '<!-- explain-red verdict: CI culprit lag -->' >"$tmp/r8"
+out=$(issue report 1 "$tmp/r8" success)
+has "$out" "Opened #13." "list lag: fallback"
+has "$(cat "$tmp/issues/13/body")" "## CI: list lags" "list lag: body"
+[[ "$(cat "$tmp/issues/13/state")" == open ]] || no "list lag: issue not open"
+hasnt "$(cat "$tmp/calls")" "issue view  --json" "list lag: empty issue view"
 
 [[ ! -e "$tmp/failed" ]] || exit 1
 echo "explain-red-issue.test.sh: ok"
