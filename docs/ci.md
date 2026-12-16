@@ -176,7 +176,7 @@ required check. A workflow that gets a required check moves its dispatch out the
 
 Steps 1 and 2 usually run by themselves. When CI, Web, Hosts, Template or Strip fails on a push to
 main, or a scheduled workflow (Audit, Desktop, i686, Miri, Properties, stress) fails its scheduled
-run, the `explain-red` workflow runs `scripts/ci/explain-red.sh` on the red run and keeps one open
+run, the `explain-red` workflow runs `ci-verdict explain` on the red run and keeps one open
 issue, labeled `main-red-explained`, with what it found:
 
 - **The last green commit, again.** It runs the failed check (only the failed tests, for a `test`
@@ -192,16 +192,18 @@ issue, labeled `main-red-explained`, with what it found:
   main), or skipped that job, or passed on an older main. In that last case it lists the merges the
   run never saw, and names the one that last changed the line the failure points at.
 
-It reruns only the jobs it can run as CI does: `REPLAYABLE` in the script lists them (`static` and
-`test` of CI), with the environment it copies from the workflow file at the red commit (`test`'s
-`PBT_SEED`). Any other job, such as `integration` (Postgres and Valkey services, features), a job for
-another host (the Windows and macOS jobs of `Hosts`), or a listed job whose workflow now sets
-something the script doesn't know, is marked "Inferred, not rerun": the script names the only merge
-in the range, or the one that added the failed test, and says it inferred that. So it never calls a
-failure it couldn't rerun flaky. A check it has no command for is reported the same way.
+It reruns only the jobs it can run as CI does: the `replay` table in `ci-verdict.toml` lists them
+(`static` and `test` of CI), with the job-level environment it copies from the workflow file at the
+red commit (`test`'s `PBT_SEED`, `PBT_FAILURE_DIR`). Any other job, such as `integration` (Postgres
+and Valkey services, features), a job for another host (the Windows and macOS jobs of `Hosts`), or a
+listed job whose workflow now sets something the config doesn't know, is marked "Inferred, not
+rerun": `ci-verdict` names the only merge in the range, or the one that added the failed test, and
+says it inferred that. So it never calls a failure it couldn't rerun flaky. A check it has no command
+for is reported the same way.
 
 Only a run of a push to this repository's main, or a scheduled run, is explained, at a commit on
-main: the script refuses any other run (a pull request's, a fork's), since it runs the commit's code.
+main: `ci-verdict explain` refuses any other run (a pull request's, a fork's), since it runs the
+commit's code.
 A scheduled run has no push to blame (#249): "the last green commit" is that of the workflow's last
 green scheduled run, so the range is every merge since the last green night. When nothing merged
 since, it says so: something outside the repository changed, or the failure is flaky. The issue is
@@ -209,7 +211,7 @@ the same one, and its report names the workflow and the scheduled run; the red l
 workflow's newest push or scheduled run. `interaction-limits` isn't watched: its red run is a
 reminder to renew a setting. The job that
 runs it reads only, and the checks run without the token. A second job,
-`scripts/ci/explain-red-issue.sh`, posts the report as the issue's body, and as a comment when its
+`ci-verdict explain-issue`, posts the report as the issue's body, and as a comment when its
 verdict is new (in a comment by the bot; a marker anyone else pastes doesn't count), and posts
 nothing when a newer run of that workflow has finished on main since. If explain-red itself fails, the issue says so, with a link to its run. Which
 workflows are red is read from their latest runs on main each time, not from the issue, so jobs of
@@ -217,12 +219,11 @@ different workflows need no lock; the issue closes once none is red. "Run workfl
 `explain-red` (on main) explains one run by its id. Locally, in a clone with main's history:
 
 ```bash
-REPO=owner/name EXPLAIN_RED_DIR=../explain-red scripts/ci/explain-red.sh <run-id>
+GH_TOKEN=... ci-verdict explain <run-id> --repo owner/name
 ```
 
-`EXPLAIN_RED_DIR` keeps its work tree and build for the next run. The tests,
-`scripts/ci/explain-red.test.sh` and `scripts/ci/explain-red-issue.test.sh`, use a throwaway
-repository, saved API answers, stand-in checks and a fake `gh` that keeps issues in a folder.
+The checks `lint`, `cross` and `test` run in `ci-verdict`'s own test suite; this repository tests the
+workflow wiring with `scripts/lint.sh` and `ci-verdict workflows --outside ci.yml:cache-prune`.
 
 Job ids: `ci`: `static`, `lint`, `cross`, `features`, `test`, `integration`, `coverage`,
 `build`. `web`: `web`, `e2e`. `miri`: `miri`. `hosts`: `macos`, `windows`. `reads`: `reads`.
