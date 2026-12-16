@@ -57,7 +57,7 @@ jobs:
         run: |
           full=true
           if [[ "$EVENT" == pull_request ]]; then changed=$(git diff --name-only --no-renames HEAD^1 HEAD); fi
-          if [[ "$EVENT" == pull_request ]] && ! grep -qE '^(scripts/template/|\.claude/skills/new-tool/|scripts/ci/(result|pinned-binary)\.sh$|ci/tools\.(txt|sha256)$|\.github/workflows/(ci|template)\.yml$)' <<<"$changed"; then
+          if [[ "$EVENT" == pull_request ]] && ! grep -qE '^(scripts/template/|\.claude/skills/new-tool/|scripts/ci/pinned-binary\.sh$|ci/tools\.(txt|sha256)$|\.github/workflows/(ci|template)\.yml$)' <<<"$changed"; then
             full=false
           fi
           echo "full=$full" >> "$GITHUB_OUTPUT"

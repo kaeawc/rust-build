@@ -91,6 +91,12 @@ class TemplatePin(unittest.TestCase):
         self.assertIn("HEAD^1:src/pin.rs", ci)
         self.assertIn("HEAD^1:scripts/pin-binary.sh", ci)
 
+    def test_the_ci_gate_is_ci_verdict_not_a_local_script(self):
+        ci = (Path(__file__).parent / "files/.github/workflows/ci.yml").read_text()
+        self.assertIn("uses: {{action:tinkworks/ci-verdict}}", ci)
+        self.assertIn("run: ci-verdict gate", ci)
+        self.assertNotIn("scripts/ci-result.sh", ci)
+
 
 class Add(unittest.TestCase):
     def test_writes_the_release_files_and_removes_bump_scope(self):

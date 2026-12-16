@@ -30,6 +30,8 @@ for t in lock-rules release-plan repo-rules; do grep -q "^$t " ci/tools.txt || f
 ! grep -nE '(^|[^$])\{\{' RELEASING.md .github/workflows/release.yml || fail "a placeholder is left in the release files"
 grep -q 'scope --base HEAD^1 --head HEAD' .github/workflows/ci.yml || fail "ci.yml can't judge the release's bump pull request alone"
 [[ ! -e scripts/bump-scope.py ]] || fail "scripts/bump-scope.py is left: release-plan scope replaced it"
+[[ ! -e scripts/ci-result.sh ]] || fail "scripts/ci-result.sh is left: ci-verdict gate replaced it"
+grep -q 'run: ci-verdict gate' .github/workflows/ci.yml || fail "ci.yml's gate isn't ci-verdict"
 if command -v actionlint >/dev/null; then actionlint; fi
 
 if [[ "${1:-}" == --build ]]; then
