@@ -1000,10 +1000,11 @@ async fn sni_routes_pick_upstream_and_certificate_and_metrics_are_served() {
 // strip:tunnel end
 
 // ---------------------------------------------------------------------------------------------
-// Data layer. Tests named `*_on_test_backend` run on the in-memory fakes by default and, when
-// `RB_TEST_DATABASE_URL` is set (feature `postgres`), on a throwaway database of their own
-// (`rb_db::testdb`); CI's `integration` job runs them on every supported Postgres major. A test
-// that passes on the fake but fails on Postgres is a bug in the test, the code or the fake.
+// Data layer. Tests named `*_on_test_backend` run on the in-memory fakes by default, on an
+// embedded pgmem server when feature `postgres` is enabled and `RB_TEST_DATABASE_URL` is unset,
+// and on a throwaway database of their own (`rb_db::testdb`) when that variable is set. CI's
+// `integration` job runs them on every supported Postgres major. A test that passes on the fake
+// or pgmem but fails on Postgres is a bug in the test, the code or the fake.
 // The remaining Postgres/Valkey tests skip unless their `RB_TEST_*` variable is set.
 // ---------------------------------------------------------------------------------------------
 
@@ -1017,15 +1018,52 @@ fn test_env(var: &str) -> Option<String> {
 }
 
 #[cfg(feature = "postgres")]
-type TestDb = rb_db::testdb::TestDatabase;
+struct TestDb {
+    url: String,
+    backend: TestDbBackend,
+}
+
+#[cfg(feature = "postgres")]
+enum TestDbBackend {
+    Pgmem(Arc<pgmem::Server>),
+    External { _database: rb_db::testdb::TestDatabase },
+}
+
+#[cfg(feature = "postgres")]
+impl TestDb {
+    fn from_pgmem(server: pgmem::Server) -> Self {
+        let url = server.dsn();
+        TestDb { url, backend: TestDbBackend::Pgmem(Arc::new(server)) }
+    }
+
+    fn external(database: rb_db::testdb::TestDatabase) -> Self {
+        let url = database.url().to_string();
+        TestDb { url, backend: TestDbBackend::External { _database: database } }
+    }
+
+    fn url(&self) -> &str {
+        &self.url
+    }
+
+    fn pgmem(&self) -> Option<&Arc<pgmem::Server>> {
+        match &self.backend {
+            TestDbBackend::Pgmem(server) => Some(server),
+            TestDbBackend::External { .. } => None,
+        }
+    }
+}
+
 #[cfg(not(feature = "postgres"))]
 type TestDb = std::convert::Infallible;
 
-/// A fresh database when `RB_TEST_DATABASE_URL` is set, else `None` (use the fakes).
+/// A fresh database: a throwaway database on the server `RB_TEST_DATABASE_URL` points at, or an
+/// embedded pgmem server when feature `postgres` is on; `None` without the feature (the fakes).
 #[cfg(feature = "postgres")]
 async fn test_database() -> Option<TestDb> {
-    let base = rb_db::testdb::url_from_env()?;
-    Some(TestDb::create(&base).await.expect("create test database"))
+    if let Some(base) = rb_db::testdb::url_from_env() {
+        return Some(TestDb::external(rb_db::testdb::TestDatabase::create(&base).await.expect("create test database")));
+    }
+    Some(TestDb::from_pgmem(pgmem::Server::start().expect("start pgmem")))
 }
 
 #[cfg(not(feature = "postgres"))]
@@ -1154,6 +1192,10 @@ async fn postgres_job_store_meets_the_store_contract() {
     struct Pg {
         pool: rb_db::pg::Pool,
         store: Arc<dyn Store>,
+        /// pgmem's SQL `now()` is driven by this fake clock; real Postgres uses the wall clock
+        /// and shifts stored timestamps instead.
+        clock: Option<rb_core::clock::Fake>,
+        db: TestDb,
     }
     impl Harness for Pg {
         fn fresh(&self) -> BoxFut<'_, Arc<dyn Store>> {
@@ -1164,10 +1206,20 @@ async fn postgres_job_store_meets_the_store_contract() {
             })
         }
         fn now(&self) -> SystemTime {
-            UNIX_EPOCH + rb_core::clock::Clock::unix(&rb_core::clock::System)
+            match &self.clock {
+                Some(clock) => UNIX_EPOCH + rb_core::clock::Clock::unix(clock),
+                None => UNIX_EPOCH + rb_core::clock::Clock::unix(&rb_core::clock::System),
+            }
         }
-        // Moving every stored time back is moving the database's clock forward.
         fn advance(&self, d: Duration) -> BoxFut<'_, ()> {
+            if let Some(clock) = &self.clock {
+                clock.advance(d);
+                if let Some(server) = self.db.pgmem() {
+                    server.set_now(Some(self.now()));
+                }
+                return Box::pin(std::future::ready(()));
+            }
+            // Moving every stored time back is moving the database's clock forward.
             Box::pin(async move {
                 let c = self.pool.get().await.expect("conn");
                 let back = d.as_secs_f64();
@@ -1187,16 +1239,18 @@ async fn postgres_job_store_meets_the_store_contract() {
         }
     }
 
-    let Some(db) = test_database().await else {
-        eprintln!("skipping: {} is not set (MemStore runs the same suite in rb-jobs)", rb_db::testdb::ENV);
-        return;
-    };
+    let db = test_database().await.expect("pgmem or RB_TEST_DATABASE_URL database");
     let url = db.url().to_string();
     let pool = rb_db::pg::pool(&url, 16).expect("pool");
     rb_db::pg::PgMigrator::new(pool.clone()).up_all().await.expect("migrate");
 
     let store: Arc<dyn Store> = Arc::new(PgStore::new(pool.clone(), Some(&url)).await.expect("store with LISTEN"));
-    let h = Pg { pool: pool.clone(), store: store.clone() };
+    let clock = db.pgmem().map(|server| {
+        let clock = rb_core::clock::Fake::default();
+        server.set_now(Some(UNIX_EPOCH + rb_core::clock::Clock::unix(&clock)));
+        clock
+    });
+    let h = Pg { pool: pool.clone(), store: store.clone(), clock, db };
     run_all(&h).await;
 
     // insert_in: the job (and its wakeup) exist only if the caller's transaction commits.

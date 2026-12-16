@@ -34,10 +34,10 @@ Rust port of golang-build: API server, CLI clients, TLS tunnel, and a Rune deskt
   fake clock only); a bug they find gets a named regression test (docs/development.md).
   TLA+, loom, Kani: docs/verification.md.
 - Data-layer behavior is checked against the real server, not only the fake: write the test once
-  as `*_on_test_backend`, opening its store through `test_database()` (the fake, or a throwaway
-  Postgres database when `RB_TEST_DATABASE_URL` is set); CI's `integration` job runs it on
-  every supported Postgres major. Passing on the fake but failing on Postgres is a bug; a check
-  skipped for a gap in the fake cites the issue filed for it.
+  as `*_on_test_backend`, opening its store through `test_database()` (the fake; with feature
+  `postgres`, pgmem or a throwaway Postgres database when `RB_TEST_DATABASE_URL` is set); CI's
+  `integration` job runs it on every supported Postgres major. Passing on the fake but failing on
+  Postgres is a bug; a skipped check cites its issue.
 - Doctests are disabled.
 - Tests leave nothing behind and read nothing from the host. Files go in an
   `rb_testkit::Scratch` (removed on drop, on panic too; `Scratch::short` for Unix sockets), never
@@ -117,9 +117,9 @@ scripts/ci/repo-rules.sh origin/main   # repo-rules.toml
 cd desktop && cargo test     # Rune headless view tests
 make web-test                # web: lint, types, unit tests + coverage gate, knip, build (bun)
 make web-e2e                 # web: Playwright + axe against rb serve --features web
-# Postgres/Valkey integration (`*_on_test_backend` use the fakes and the rest skip unless
-# RB_TEST_DATABASE_URL, RB_TEST_DATABASE_TLS_URL + RB_PG_CA, RB_TEST_VALKEY_URL are set; CI's
-# `integration` job sets them, once per supported Postgres major):
+# Postgres/Valkey integration (`*_on_test_backend` run on pgmem with feature `postgres`, else the
+# fakes; the rest skip unless RB_TEST_DATABASE_URL, RB_TEST_DATABASE_TLS_URL + RB_PG_CA,
+# RB_TEST_VALKEY_URL are set; CI's `integration` job sets them, per supported Postgres major):
 cargo nextest run -p rb --features postgres,valkey --test e2e -E 'test(/postgres|valkey|on_test_backend/)'
 ```
 
