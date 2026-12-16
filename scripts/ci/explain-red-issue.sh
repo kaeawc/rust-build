@@ -118,8 +118,12 @@ cmd_report() {
     mine=$("$GH" issue create --title "$title" --label "$label" --body-file "$tmp/body")
     mine=${mine##*/}
     num=$(dedupe)
+    # The issue list can lag behind issue create; the new issue's number is still ours.
+    num=${num:-$mine}
+    [[ -n "$num" ]] || { say "gh issue create returned no issue number"; exit 1; }
     [[ "$num" != "$mine" ]] || { echo "Opened #$num."; return 0; }
   fi
+  [[ -n "$num" ]] || { say "no issue number"; exit 1; }
   prev=$("$GH" issue view "$num" --json body --jq .body)
   "$GH" issue edit "$num" --body-file "$tmp/body" >/dev/null
   # One comment per verdict: a later red push that fails the same way only updates the body. Only
@@ -145,12 +149,14 @@ cmd_close() {
   red=$(red_now)
   if [[ -z "$red" ]]; then
     while read -r n; do
+      [[ -n "$n" ]] || continue
       "$GH" issue close "$n" --comment "$wf passed on main ($url): main is green." >/dev/null
       echo "Closed #$n."
     done <<<"$nums"
     return 0
   fi
   n=$(head -n 1 <<<"$nums")
+  [[ -n "$n" ]] || { say "no issue number"; exit 1; }
   prev=$("$GH" issue view "$n" --json body --jq .body)
   if grep -qxF -- "$(red_line "$red")" <<<"$prev"; then
     echo "#$n already says: $red."
