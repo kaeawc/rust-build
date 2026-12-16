@@ -6,12 +6,12 @@ makes the GitHub release, publishes the crate on crates.io, and opens a pull req
 version. Nobody runs `cargo publish`, and no crates.io token is stored anywhere. Merging a pull request never
 releases anything.
 
-This file and `.github/workflows/release.yml` are the same in every tool made from tinkworks/rust-build. Change
-them there (`.claude/skills/new-tool/`) and copy them to all the tools with `releases.py add`, never in one tool
-alone.
+This file, `.github/workflows/release.yml` and `.github/workflows/green.yml` are the same in every tool made
+from tinkworks/rust-build. Change them there (`.claude/skills/new-tool/`) and copy them to all the tools with
+`releases.py add`, never in one tool alone.
 
-The workflow reads GitHub and writes to it; [release-plan](https://github.com/tinkworks/release-plan) makes its
-decisions, at the version `main`'s `ci/tools.txt` pins (0.4.4 or later): `gather` the lock, tag and CI facts
+The workflows read GitHub and write to it; [release-plan](https://github.com/tinkworks/release-plan) makes their
+decisions, at the version `main`'s `ci/tools.txt` pins (0.4.6 or later): `gather` the lock, tag and CI facts
 from GitHub, `lock` what to do about a lock, `pick` which commit to release, `bump --open-pr` the version `main`
 moves to and its pull request, `publish-crate` the crates.io trusted-publishing step, and, in `ci.yml`, `scope`
 whether the bump pull request only moves versions. Its README says exactly what each one answers.
@@ -70,6 +70,15 @@ already higher.
 The lock stays until `main` carries a version above the released one. Merge the bump pull request; the next
 dispatch sees that and deletes the lock. A release whose bump changes nothing deletes it at once.
 
+## The green branch
+
+`green` follows C between releases. After every green CI run on `main`, the `Green` workflow runs
+`release-plan gather pick` and `advance --branch green`, so `origin/green` holds the newest commit whose own CI
+run passed. A red or cancelled run leaves it where it was; it moves fast-forward only, never backwards and never
+by rewriting. It is for what can follow only a branch tip: a deploy pipeline, a dev image, or
+`git switch --detach origin/green` while `main` is red. Anything that can take a SHA or a tag should use the
+release instead.
+
 ## When a release fails
 
 Each run's summary says what it did. A failure before the tag deletes the lock, and nothing is out. A failure
@@ -124,7 +133,9 @@ takes no lock, makes no tag and publishes nothing.
 Once, by the owner:
 
 1. On GitHub, protect `main` the same way as the other tools, and turn on "Automatically delete head branches"
-   (Settings, General), so `release-bump` goes when its pull request merges.
+   (Settings, General), so `release-bump` goes when its pull request merges. Add a ruleset for `green` too: only
+   the release App may push, and only fast-forward (`Green` never rewrites it; the ruleset is what holds that for
+   everyone else).
 2. Install the organization's GitHub App on the repository, with contents and pull requests read and write, and add
    its id and private key as the secrets `GH_APP_ID` and `GH_APP_PRIVATE_KEY`. The release tags and opens the bump
    pull request with its token, because checks don't run on a pull request opened with the workflow's own token.
@@ -132,7 +143,7 @@ Once, by the owner:
 3. Add a tag ruleset for `v*` that refuses moving or deleting a tag, and lets the App create one. The release
    makes annotated tags; don't tag a version by hand.
 4. Add an environment called `crates-io` that only `main` can use.
-5. Pin release-plan 0.4.4 or later in `ci/tools.txt` (`releases.py pin`).
+5. Pin release-plan 0.4.6 or later in `ci/tools.txt` (`releases.py pin`).
 6. Optional: the repository variables `RELEASE_MAX_COMMITS` (10) and `RELEASE_MAX_HOURS` (24).
 7. Merge the release files with version 0.1.0 and dispatch Release. It makes the GitHub release, and only warns
    about crates.io: trusted publishing can't create a crate.
