@@ -536,7 +536,7 @@ jobs:
           persist-credentials: false
       # strip:web begin
       # rb-web packages the UI from its own dist/ (crates/rb-web/build.rs); gitignored, so the tree
-      # stays clean for publish.sh.
+      # stays clean for publishing.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: web-dist
@@ -547,12 +547,15 @@ jobs:
         id: list
         run: |
           set -euo pipefail
-          crates=$(bash scripts/release/publish.sh list)
+          plan=$(scripts/ci/pinned-binary.sh tinkworks/release-plan)
+          crates=$("$plan" publish list)
           echo "${crates:-none}"
           if [[ -n "$crates" ]]; then publishable=true; else publishable=false; fi
           echo "publishable=$publishable" >> "$GITHUB_OUTPUT"
       - name: Package
-        run: bash scripts/release/publish.sh package
+        run: |
+          plan=$(scripts/ci/pinned-binary.sh tinkworks/release-plan)
+          "$plan" publish package
 
   # Draft → upload → attest → verify → publish. Re-runs are idempotent: an existing draft gets
   # `upload --clobber`, an already-published release is left alone (GitHub releases are immutable).
@@ -744,7 +747,7 @@ jobs:
           persist-credentials: false
       # strip:web begin
       # rb-web packages the UI from its own dist/ (crates/rb-web/build.rs); gitignored, so the tree
-      # stays clean for publish.sh.
+      # stays clean for publishing.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: web-dist
@@ -760,11 +763,14 @@ jobs:
           tool: ${{ steps.tools.outputs.list }}
       # Against each crate's last release; a crate's first release has no baseline and is skipped.
       - name: No accidental breaking change
-        run: bash scripts/release/publish.sh semver
+        run: |
+          plan=$(scripts/ci/pinned-binary.sh tinkworks/release-plan)
+          "$plan" publish semver
       - name: Publish
         run: |
           set -euo pipefail
-          pending=$(bash scripts/release/publish.sh pending)
+          plan=$(scripts/ci/pinned-binary.sh tinkworks/release-plan)
+          pending=$("$plan" publish pending)
           if [[ -z "$pending" ]]; then echo "nothing to publish: every crate is on the index"; exit 0; fi
           echo "$pending"
           ua="rust-build-release (github.com/${GITHUB_REPOSITORY})"
@@ -783,4 +789,4 @@ jobs:
               echo "::warning::could not revoke the crates.io token; it expires on its own within 30 minutes"
           }
           trap revoke EXIT
-          CARGO_REGISTRY_TOKEN="$token" bash scripts/release/publish.sh publish
+          CARGO_REGISTRY_TOKEN="$token" "$plan" publish publish

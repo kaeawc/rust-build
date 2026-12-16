@@ -130,7 +130,7 @@ for mode in normal quick; do
   [[ "$(filter_of "$mode" crates/rb-core/src/lib.rs README.md docs/ci.md)" == "$want_filter" ]] || fail "$mode, crates and prose: release tests not left out"
 done
 [[ -z "$(ATTEST=1 filter_of normal apps/rb/src/main.rs)" ]] || fail "--attest left the release tests out"
-for input in scripts/release/publish.sh apps/rb/tests/e2e.rs Cargo.lock ci/paths.txt ci-verdict.toml scripts/ci/release-filter.sh .github/workflows/ci.yml; do
+for input in scripts/release/plan.sh apps/rb/tests/e2e.rs Cargo.lock ci/paths.txt ci-verdict.toml scripts/ci/release-filter.sh .github/workflows/ci.yml; do
   [[ -z "$(filter_of normal apps/rb/src/main.rs "$input")" ]] || fail "$input changed, release tests still left out"
 done
 [[ -z "$(filter_of all apps/rb/src/main.rs)" ]] || fail "--all left out the release tests"
@@ -144,7 +144,7 @@ rm -rf "$broken"
 if command -v cargo-nextest >/dev/null 2>&1; then
   got="$(MODE=normal PREPUSH_CHANGED=apps/rb/src/main.rs step_cmd test)"
   [[ "$got" == *"$want_filter" ]] || fail "the test step doesn't take the filter: $got"
-  got="$(MODE=normal PREPUSH_CHANGED=scripts/release/publish.sh step_cmd test)"
+  got="$(MODE=normal PREPUSH_CHANGED=scripts/release/plan.sh step_cmd test)"
   [[ "$got" != *" -E "* ]] || fail "the test step left out the release tests for a release change: $got"
 fi
 grep -qF 'test(/^(' "$here/prepush.sh" && fail "prepush.sh spells out a release-test filter: take it from release-filter.sh"
@@ -158,7 +158,7 @@ affected_of() { # MODE paths... -> affected_cmd's output
 want="cargo metadata --locked --format-version 1 >/dev/null && NEXTEST_PROFILE=ci \"\$(scripts/ci/pinned-binary.sh tinkworks/one-unit)\" affected main --ignore docs/ci.md --filterset $(printf %q "$skip")"
 got="$(affected_of quick apps/rb/src/main.rs docs/ci.md)"
 [[ "$got" == "$want" ]] || fail "affected, rb only: want [$want], got [$got]"
-for input in scripts/release/publish.sh apps/rb/tests/e2e.rs Cargo.lock; do
+for input in scripts/release/plan.sh apps/rb/tests/e2e.rs Cargo.lock; do
   got="$(affected_of quick apps/rb/src/main.rs "$input")"
   [[ "$got" != *"--filterset"* && "$got" != *NEXTEST_PROFILE* ]] || fail "$input changed, affected still filters: $got"
 done
