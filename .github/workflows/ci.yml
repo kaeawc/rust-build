@@ -433,6 +433,9 @@ jobs:
     if: contains(format(',{0},', inputs.jobs || github.event.client_payload.jobs || 'all'), ',test,') || (inputs.jobs || github.event.client_payload.jobs || 'all') == 'all'
     runs-on: ${{ vars.LINUX_VM_POOL && vars.LINUX_VM_POOL == github.event.pull_request.user.login && vars.LINUX_VM_POOL == github.actor && vars.LINUX_VM_POOL == github.triggering_actor && github.event.pull_request.head.repo.full_name == github.repository && format('vm-{0}-{1}-test', github.run_id, github.run_attempt) || 'ubuntu-latest' }}
     timeout-minutes: 20
+    env:
+      PBT_SEED: "20261212"
+      PBT_FAILURE_DIR: none
     steps:
       - id: setup
         if: runner.environment == 'github-hosted'
@@ -497,8 +500,6 @@ jobs:
           fi
           scripts/leak-check.sh scripts/ci/ci-setup.sh recover -- cargo nextest run --locked --cargo-profile ci --profile ci "${filter[@]}"
         env:
-          PBT_SEED: "20261212"
-          PBT_FAILURE_DIR: none
           RELEASE: ${{ steps.changes.outputs.release }}
       # Saved from main's pushes only, after the build passed (docs/ci.md "Caches").
       - if: steps.changes.outputs.rust == 'true' && runner.environment == 'github-hosted' && github.event_name == 'push'

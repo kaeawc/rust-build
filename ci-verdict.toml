@@ -1,0 +1,12 @@
+# ci-verdict settings for rust-build (tinkworks/ci-verdict 0.4.3). The jobs `explain` may rerun,
+# with the job-level environment they set. See docs/ci.md, "Why main is red".
+workflow_readers = ["test"]
+
+[[replay]]
+job = "ci/static"
+ignore = ["EVENT", "TLA"]
+
+[[replay]]
+job = "ci/test"
+copy = ["PBT_FAILURE_DIR", "PBT_SEED"]
+ignore = ["EVENT", "RELEASE"]
