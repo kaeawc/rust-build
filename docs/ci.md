@@ -273,9 +273,10 @@ health check asks over TCP, which the image's first-start setup server doesn't l
 A contributor without Docker does not have to wait for this job to find a Postgres-only failure:
 with `--features postgres` and no `RB_TEST_DATABASE_URL`, the `*_on_test_backend` tests run against
 an embedded pgmem server, so `cargo nextest run -p rb --features postgres --test e2e` exercises the
-real SQL locally. pgmem is a model, not Postgres: a failure it can't reproduce is still the
-`integration` job's to find, and a check pgmem can't pass is skipped only there, citing its pgmem
-issue.
+real SQL locally, in tens of milliseconds ([L19](benchmarks.md#ci-work-locally)) rather than the
+seconds a Postgres container takes to become healthy ([C12](benchmarks.md#ci-wall-time)). pgmem is
+a model, not Postgres: a failure it can't reproduce is still the `integration` job's to find, and a
+check pgmem can't pass is skipped only there, citing its pgmem issue.
 
 ## My PR is red: is it me?
 
