@@ -30,7 +30,6 @@ KEEP = (
     "rust-toolchain.toml",
     "rustfmt.toml",
     "scripts/ci/pinned-binary.sh",
-    "scripts/ci/result.sh",
 )
 # The released tools a new tool runs from its first commit, pinned in its ci/tools.txt: lock-rules and
 # repo-rules in CI, release-plan in release.yml.
@@ -117,14 +116,6 @@ def main():
             shutil.rmtree(p)
         else:
             p.unlink()
-    result = kept.pop("scripts/ci/result.sh")
-    result = replace_once(
-        result,
-        "scripts/ci/dispatch.sh ${WORKFLOW%.yml} $job <sha>",
-        "gh workflow run $WORKFLOW -f job=$job -f ref=<sha>",
-    )
-    result = replace_once(result, " so a red main can be bisected with\n# scripts/ci/dispatch.sh.\n", " so a red main can be bisected.\n")
-    written["scripts/ci-result.sh"] = result
     # One level up, and the version read from ci/tools.txt without the template's tools.sh.
     binary = kept.pop("scripts/ci/pinned-binary.sh")
     binary = replace_once(binary, "bin=$(scripts/ci/pinned-binary.sh owner/name)", "bin=$(scripts/pinned-binary.sh owner/name)")
@@ -139,7 +130,6 @@ def main():
     for rel, text in {**kept, **written}.items():
         (dest / rel).parent.mkdir(parents=True, exist_ok=True)
         (dest / rel).write_text(text)
-    (dest / "scripts/ci-result.sh").chmod(0o755)
     (dest / "scripts/pinned-binary.sh").chmod(0o755)
 
     run("cargo", "fmt", cwd=dest)

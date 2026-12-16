@@ -166,11 +166,8 @@ jobs:
       contents: read
       actions: read
     steps:
-      - uses: {{action:actions/checkout}}
-        with:
-          persist-credentials: false
-          sparse-checkout: scripts
-      - run: scripts/ci-result.sh
+      - uses: {{action:tinkworks/ci-verdict}}
+      - run: ci-verdict gate
         env:
           NEEDS: ${{ toJSON(needs) }}
           EVENT: ${{ github.event_name }}

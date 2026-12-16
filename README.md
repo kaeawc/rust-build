@@ -448,9 +448,10 @@ release, a warning on the release PR's dry run.
 - `main` can't be deleted, force-pushed, or given merge commits. Pull requests need the
   `ci` check green and squash-merge; repository admins may push directly. Tags are
   immutable.
-- Actions: only GitHub-owned actions plus `Swatinem/rust-cache`, `taiki-e/install-action` and `tinkworks/ci-setup`,
-  all pinned to commit SHAs (Dependabot updates the pins); the workflow token is read-only;
-  checkout doesn't persist credentials; outside contributors' workflow runs need approval.
+- Actions: only GitHub-owned actions plus `Swatinem/rust-cache`, `taiki-e/install-action`,
+  `tinkworks/ci-setup` and `tinkworks/ci-verdict`, all pinned to commit SHAs (Dependabot updates the
+  pins); the workflow token is read-only; checkout doesn't persist credentials; outside contributors'
+  workflow runs need approval.
 - Secret scanning with push protection, Dependabot alerts and security updates, private
   vulnerability reporting ([SECURITY.md](SECURITY.md)).
 
