@@ -164,11 +164,12 @@ cargo run -p rb --features full -- serve --migrate      # apply pending migratio
 - `--migrate` (`RB_MIGRATE_ON_BOOT`) applies pending migrations at boot. Migrations share
   golang-migrate's `schema_migrations` table and advisory lock, so the Go and Rust tools can
   migrate the same database.
-- Data-layer tests (`*_on_test_backend`) run on the in-memory fakes by default; with
-  `RB_TEST_DATABASE_URL` set each gets a throwaway database (`rb_test_<pid>_<n>`, dropped
-  `WITH (FORCE)` when it ends; the role needs `CREATEDB`). The other integration tests run when
-  `RB_TEST_DATABASE_URL`, `RB_TEST_DATABASE_TLS_URL` (+ `RB_PG_CA`) and `RB_TEST_VALKEY_URL` are
-  set, and skip otherwise:
+- Data-layer tests (`*_on_test_backend`) run on the in-memory fakes by default, on an embedded
+  [pgmem](https://github.com/tinkworks/pgmem) Postgres server with `--features postgres` (no
+  Docker needed), and with `RB_TEST_DATABASE_URL` set each gets a throwaway database on that
+  server instead (`rb_test_<pid>_<n>`, dropped `WITH (FORCE)` when it ends; the role needs
+  `CREATEDB`). The other integration tests run when `RB_TEST_DATABASE_URL`,
+  `RB_TEST_DATABASE_TLS_URL` (+ `RB_PG_CA`) and `RB_TEST_VALKEY_URL` are set, and skip otherwise:
   `cargo nextest run -p rb --features postgres,valkey --test e2e -E 'test(/postgres|valkey|on_test_backend/)'`.
 
 ### Background jobs

@@ -32,6 +32,10 @@ a row, delete its bullet.
   (not installed on `cloud-4b`), **nextest archives sharded across runners**, and **a split
   `rb` app crate**: no row yet.
 - **The local CI rows on a quiet machine**: L1–L13 come from a shared VM.
+- **pgmem in the data-layer tests.** With `--features postgres` and no `RB_TEST_DATABASE_URL` the
+  `*_on_test_backend` tests run on an embedded pgmem server. Its cost in the test build and the
+  suite, and what the `integration` job saves when a Postgres-only failure is found before it,
+  have no row yet.
 - **Clean builds with dev `codegen-units = 16`.** B8 covers an edit only. Against cargo's real default,
   a clean build differs only in the workspace's own crates; nobody has timed it.
 - **The Playwright cache in web `e2e`.** Before: the browser install plus apt, 19.5 s median (4 PR
