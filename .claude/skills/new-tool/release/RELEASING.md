@@ -54,9 +54,10 @@ already higher.
 4. **It builds** the three archives, and the crate from its package.
 5. **It tags C** `v<version>`, with the App's token, then makes the GitHub release. The tag is annotated
    `release: run <id>`: on GitHub a job can push a tag and still fail, so only the tag says which run released a
-   version, and a later run asks it. A tool with an action (a `binary.json` and `scripts/pin-binary.sh`) tags C's
-   pinning child instead: C with only `binary.json` changed to this version and the archives' checksums, which
-   can't be in the tree they are built from. Whoever pins `@v<version>` runs that release's binary.
+   version, and a later run asks it. A tool with an action (a `binary.json` and a built `pin` subcommand, as
+   ci-setup has) tags C's pinning child instead: C with only `binary.json` changed to this version and the
+   archives' checksums, which can't be in the tree they are built from. Whoever pins `@v<version>` runs that
+   release's binary.
 6. **It publishes the crate** on crates.io. A version that is already there is skipped.
 7. **It opens the bump pull request** from the branch `release-bump`, written on `main`'s tip as it is then.
    `release-plan bump` moves the version to the higher of `main`'s and the released one's next patch

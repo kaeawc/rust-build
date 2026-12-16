@@ -80,6 +80,18 @@ class CannotBump(unittest.TestCase):
         self.assertIn("no `scope` job", releases.cannot_bump("          script=$(git show HEAD^1:scripts/bump-scope.py)\n"))
 
 
+class TemplatePin(unittest.TestCase):
+    def test_release_pin_runs_the_built_tool_not_the_removed_script(self):
+        release = (Path(__file__).parent / "release/release.yml").read_text()
+        self.assertIn('"$bindir/$NAME" pin "$VERSION" "$C" dist', release)
+        self.assertNotIn("scripts/pin-binary.sh", release)
+
+    def test_scope_accepts_the_built_pin_command(self):
+        ci = (Path(__file__).parent / "files/.github/workflows/ci.yml").read_text()
+        self.assertIn("HEAD^1:src/pin.rs", ci)
+        self.assertIn("HEAD^1:scripts/pin-binary.sh", ci)
+
+
 class Add(unittest.TestCase):
     def test_writes_the_release_files_and_removes_bump_scope(self):
         ci = (Path(__file__).parent / "files/.github/workflows/ci.yml").read_text()
