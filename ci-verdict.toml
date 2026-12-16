@@ -1,7 +1,217 @@
-# ci-verdict settings for rust-build (tinkworks/ci-verdict 0.4.3). The jobs `explain` may rerun,
-# with the job-level environment they set. See docs/ci.md, "Why main is red".
+# ci-verdict settings for rust-build (tinkworks/ci-verdict 0.4.3). CI's jobs ask for only the
+# checks they run, and `scripts/prepush.sh` asks the same file for its local steps.
+strict = true
+
+# Jobs that read ci.yml themselves: every edit of the workflow is an input of theirs.
 workflow_readers = ["test"]
 
+# Paths that need no check: prose, generated files, CI tooling not run by a Rust job.
+nothing = [
+    ".bazel*", # strip:bazel
+    ".claude/**",
+    ".editorconfig",
+    ".github/CODEOWNERS",
+    ".github/ISSUE_TEMPLATE/**",
+    ".github/dependabot.yml",
+    ".github/home-repository",
+    ".github/labels.tsv",
+    ".github/*.md",
+    ".github/workflows/**",
+    ".shellcheckrc",
+    "_typos.toml",
+    "bacon.toml",
+    "bazel/**", # strip:bazel
+    "changelog.d/**",
+    "CHANGELOG.md",
+    "ci/Dockerfile",
+    "ci/vm/**",
+    "CLAUDE.md",
+    "docs/**",
+    "fuzz/**", # strip:fuzz
+    "LICENSE*",
+    "Makefile",
+    "SECURITY.md",
+    "scripts/**",
+    "web/**", # strip:web
+]
+
+# The CI wiring and the formal checks' runner.
+[check.rust]
+paths = [
+    ".cargo/**",
+    ".config/nextest.toml",
+    ".devcontainer/**",
+    ".dockerignore",
+    ".gitattributes",
+    ".gitignore",
+    ".github/actions/**",
+    ".github/workflows/ci.yml",
+    ".github/workflows/release.yml",
+    "**/Cargo.toml",
+    "AGENTS.md",
+    "apps/**",
+    "BUILD.bazel", # strip:bazel
+    "ci/attest-signers.txt",
+    "ci/paths.txt",
+    "ci/runtime-reads.txt",
+    "ci/tools.sha256",
+    "ci/tools.txt",
+    "ci-verdict.toml",
+    "clippy.toml",
+    "CONTRIBUTING.md",
+    "Cargo.lock",
+    "Cargo.toml",
+    "crates/**",
+    "desktop/**", # strip:desktop
+    "deny.toml",
+    "docker-compose.yml",
+    "docs/benchmarks.md",
+    "MODULE.bazel", # strip:bazel
+    "README.md",
+    "rust-toolchain.toml",
+    "rustfmt.toml",
+    "scripts/ci/actionlint.sh",
+    "scripts/ci/ci-setup.sh",
+    "scripts/ci/flaky.sh",
+    "scripts/ci/pinned-binary.sh",
+    "scripts/ci/release-filter.sh",
+    "scripts/ci/stale-base.py",
+    "scripts/ci/tools.sh",
+    "scripts/ci/verdict.sh",
+    "scripts/ci/vm-tools.sh",
+    "scripts/cloud-env-setup.sh",
+    "scripts/cross-clippy.sh",
+    "scripts/leak-check.sh",
+    "scripts/release/**",
+    "scripts/stub-cc.sh",
+    "scripts/verify.sh",
+    "sql/**",
+    "tools/**",
+    "*.rs",
+]
+
+# The e2e release-script tests' inputs: the scripts and manifests they copy and the test support.
+[check.release]
+paths = [
+    ".config/nextest.toml",
+    ".github/workflows/ci.yml",
+    ".github/workflows/release.yml",
+    "**/Cargo.toml",
+    "apps/rb/tests/**",
+    "ci/paths.txt",
+    "ci/tools.txt",
+    "ci-verdict.toml",
+    "Cargo.lock",
+    "Cargo.toml",
+    "crates/rb-testkit/**",
+    "rust-toolchain.toml",
+    "scripts/ci/release-filter.sh",
+    "scripts/leak-check.sh",
+    "scripts/release/**",
+]
+
+# TLC on the TLA+ safety configs (docs/verification.md).
+[check.tla]
+paths = [
+    ".github/workflows/ci.yml",
+    "ci/tools.sha256",
+    "ci/tools.txt",
+    "docs/verification/**",
+    "scripts/verify.sh",
+]
+
+# Loom model tests: the workflow/tool paths, plus any changed file whose contents hold loom tests
+# or the loom dev-dependency.
+[check.loom]
+paths = [
+    ".github/workflows/ci.yml",
+    "Cargo.lock",
+    "Cargo.toml",
+    "ci/tools.txt",
+    "scripts/verify.sh",
+]
+contains = ["cfg(loom)", "[target.'cfg(loom)'.dev-dependencies]"]
+
+# The stable check for the crates with Kani harnesses (`ci-verdict kani` names the crates).
+[check.kani]
+kani = true
+paths = [
+    ".github/workflows/ci.yml",
+    "ci/tools.txt",
+    "scripts/verify.sh",
+]
+
+# Local prepush steps, on the same paths `ci/paths.txt` gives rb-classify.
+[check.cargo]
+paths = [
+    ".cargo/**",
+    ".claude/*.rs",
+    ".claude/**/*.rs",
+    ".config/nextest.toml",
+    "*.rs",
+    "apps/**",
+    "Cargo.lock",
+    "Cargo.toml",
+    "clippy.toml",
+    "crates/**",
+    "fuzz/**/*.rs", # strip:fuzz
+    "rust-toolchain.toml",
+    "rustfmt.toml",
+    "tools/**/*.rs",
+]
+
+[check.deny]
+paths = [
+    "apps/*/Cargo.toml",
+    "Cargo.lock",
+    "Cargo.toml",
+    "crates/*/Cargo.toml",
+    "deny.toml",
+]
+
+[check.types]
+paths = [
+    "Cargo.lock",
+    "Cargo.toml",
+    "crates/rb-core/**",
+    "crates/rb-server/**",
+    "crates/rb-tokens/**",
+]
+
+# strip:desktop begin
+[check.desktop]
+paths = [
+    "clippy.toml",
+    "desktop/**",
+    "rust-toolchain.toml",
+    "rustfmt.toml",
+]
+# strip:desktop end
+
+# strip:web begin
+[check.web]
+paths = [
+    "web/**",
+]
+# strip:web end
+
+[check.unsafe]
+paths = [
+    "repo-rules.toml",
+    "scripts/check-unsafe.sh",
+]
+
+[check.prepush]
+paths = [
+    ".githooks/**",
+    "ci/paths.txt",
+    "ci-verdict.toml",
+    "scripts/install-hooks.sh",
+    "scripts/prepush.sh",
+    "scripts/prepush.test.sh",
+]
+
+# Jobs `explain` may rerun, with the job-level environment they set. docs/ci.md, "Why main is red".
 [[replay]]
 job = "ci/static"
 ignore = ["EVENT", "TLA"]

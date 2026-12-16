@@ -1,5 +1,5 @@
-# Which checks a change to a path needs: the one list that scripts/ci/changes.sh (the first step of
-# every CI job), crates/rb-classify (src/rules.rs) and scripts/prepush.sh (`plan_steps`) all read.
+# Which checks a change to a path needs: the path rules rb-classify (src/rules.rs) reads for the
+# per-job input sets and the read audit. CI and scripts/prepush.sh use ci-verdict.toml.
 #
 # One rule a line: a pattern, then the checks a path it matches needs, separated by spaces. `-`
 # alone means none. `#` starts a comment, also after a rule (strip markers go there: docs/strip.md).
@@ -25,21 +25,21 @@
 #   unsafe   locally: the unsafe-boundary check
 #   prepush  locally: the gate's own tests
 #
-# Rules that read a file stay in code (changes.sh `formal`, rules.rs): a `.rs` file with loom tests
-# reruns loom, a manifest with the loom dev-dependency too, any source of a crate with Kani
-# harnesses that crate's Kani.
+# Rules that read a file stay in code (rules.rs): a `.rs` file with loom tests reruns loom, a
+# manifest with the loom dev-dependency too, any source of a crate with Kani harnesses that
+# crate's Kani.
 #
 # Workflows and scripts need `rust` only when listed: a Rust job runs them or a test reads them.
 # rb-classify's tests fail when one is missing: `rust_jobs_scripts_are_rust` for what the jobs run,
 # the read audit (and the Reads workflow on main) for what the tests read.
 
-# The CI wiring and the formal checks' runner. On a pull request, a ci.yml edit is an input only of
-# the jobs whose blocks it touches (changes.sh `ci_yml_scope`, docs/ci.md "An edit to ci.yml").
+# The CI wiring and the formal checks' runner.
 .github/workflows/ci.yml        rust release tla loom kani
 .github/workflows/release.yml   rust release
 ci/tools.txt                    rust release tla loom kani
 ci/tools.sha256                 rust tla
 ci/paths.txt                    rust release prepush
+ci-verdict.toml                 rust release prepush
 scripts/verify.sh               rust tla loom kani
 
 # Manifests: every Cargo.toml is Rust (a separate workspace's too).
@@ -72,7 +72,8 @@ deny.toml                       rust deny
 # Scripts a Rust job runs, or a test reads.
 scripts/release/*               rust release
 scripts/leak-check.sh           rust release
-scripts/ci/changes.sh           rust release
+scripts/ci/release-filter.sh    rust release
+scripts/ci/verdict.sh           rust
 scripts/ci/ci-setup.sh          rust
 scripts/ci/pinned-binary.sh     rust
 scripts/ci/tools.sh             rust

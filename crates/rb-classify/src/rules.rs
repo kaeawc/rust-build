@@ -1,9 +1,6 @@
-//! Which CI jobs a change to a path needs: the rules of `scripts/ci/changes.sh`, in Rust.
-//!
-//! The path rules are data, `ci/paths.txt` ([`Rules`]), which `changes.sh` and `scripts/prepush.sh`
-//! read too; its header says how to read it. `changes.sh` still runs as each CI job's first step (it needs no
-//! toolchain); a test runs both over every tracked file and fails when they disagree, so the two
-//! matchers and the rules that read a file's contents stay in step.
+//! Which CI jobs a change to a path needs, from the path rules in `ci/paths.txt` ([`Rules`]), as
+//! rb-classify's input sets and read audit see them; CI and scripts/prepush.sh read the same
+//! rules from `ci-verdict.toml`.
 
 use std::path::Path;
 
@@ -196,9 +193,9 @@ pub fn kani_crates(root: &Path) -> Vec<String> {
     out
 }
 
-/// The formal checks the checkout at `root` calls for when `path` changes (`formal` in changes.sh):
+/// The formal checks the checkout at `root` calls for when `path` changes:
 /// a file with loom tests reruns loom, any source of a crate with Kani harnesses its Kani.
-#[expect(clippy::case_sensitive_file_extension_comparisons, reason = "changes.sh matches `*.rs` case-sensitively; the port must agree")]
+#[expect(clippy::case_sensitive_file_extension_comparisons, reason = "the path rules match `*.rs` case-sensitively")]
 pub fn read_formal(root: &Path, path: &str) -> Vec<Formal> {
     let mut out = Vec::new();
     if path.ends_with(".rs") && file_has(&root.join(path), "loom") {
@@ -230,7 +227,7 @@ fn source_crate(path: &str) -> Option<&str> {
     (!name.is_empty() && after.starts_with("src/")).then_some(name)
 }
 
-/// What a set of changed paths needs, in the order and format `changes.sh` prints.
+/// What a set of changed paths needs.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Outcome {
     pub rust: bool,
@@ -248,7 +245,7 @@ impl Outcome {
         Outcome { rust: true, tla: true, loom: true, kani, release: true }
     }
 
-    /// `rust=…`, `tla=…`, `loom=…`, `kani=…`, `release=…` lines, as `changes.sh` prints them.
+    /// `rust=…`, `tla=…`, `loom=…`, `kani=…`, `release=…` lines.
     pub fn render(&self) -> String {
         format!("rust={}\ntla={}\nloom={}\nkani={}\nrelease={}\n", self.rust, self.tla, self.loom, self.kani.join(" "), self.release)
     }
@@ -269,7 +266,7 @@ mod tests {
         Rules::load(&root()).unwrap_or_else(|e| panic!("{e}")).rules
     }
 
-    /// One `changes.sh` row: the expected `key=value` line, then the changed paths. The formal
+    /// One path rule row: the expected `key=value` line, then the changed paths. The formal
     /// rows read the checkout: rb-core's quota.rs has loom tests.
     // rb-tunnel has Kani harnesses. strip:tunnel
     fn check(want: &str, paths: &[&str]) {
@@ -280,7 +277,7 @@ mod tests {
     }
 
     #[test]
-    fn the_rows_of_changes_test_sh() {
+    fn the_path_rule_rows() {
         check("rust=false", &["docs/ci.md"]);
         check("rust=false", &["CHANGELOG.md", "LICENSE-FSL.md"]);
         check("rust=true", &["CONTRIBUTING.md"]);
@@ -311,7 +308,7 @@ mod tests {
         check("rust=true", &["rust-toolchain.toml"]);
         check("rust=true", &[".cargo/config.toml"]);
         check("rust=true", &[".github/workflows/ci.yml"]);
-        check("rust=true", &["scripts/ci/changes.sh"]);
+        check("rust=true", &["scripts/ci/verdict.sh"]);
         check("rust=true", &["desktop/src/main.rs"]); // strip:desktop
         check("rust=true", &["docs/ci.md", "crates/rb-core/src/lib.rs"]);
         check("rust=false", &[]);
@@ -344,7 +341,7 @@ mod tests {
         check("release=true", &["crates/rb-testkit/src/lib.rs"]);
         check("release=true", &[".github/workflows/ci.yml"]);
         check("release=true", &["scripts/leak-check.sh"]);
-        check("release=true", &["scripts/ci/changes.sh"]);
+        check("release=true", &["scripts/ci/release-filter.sh"]);
         check("release=true", &["ci/tools.txt"]);
         check("release=false", &[]);
     }

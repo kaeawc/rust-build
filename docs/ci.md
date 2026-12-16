@@ -6,8 +6,8 @@ How CI is laid out, what a red main means and how to forward-fix it.
 
 - **Pull requests** get fast feedback. A PR's newer push cancels its older run. Each Rust job
   decides as its first step whether the PR touched anything Rust can see
-  (`scripts/ci/changes.sh`, from the path rules in `ci/paths.txt`, which `rb-classify` and
-  `scripts/prepush.sh` read too); a docs- or web-only PR skips the steps, and the job still reports
+  (`scripts/ci/verdict.sh plan`, from the rules in `ci-verdict.toml`, which `scripts/prepush.sh`
+  reads too); a docs- or web-only PR skips the steps, and the job still reports
   success, so required checks stay green. So does a PR of only workflows and scripts that no Rust
   job runs and no test reads; `static` still lints those and runs the scripts' tests. The decision is a step, not a separate `changes` job: a
   `needs:` would put a whole job in front of `test`, the critical path. The same step gates the
@@ -17,11 +17,10 @@ How CI is laid out, what a red main means and how to forward-fix it.
   inputs change: the release scripts, the manifests, the e2e tests and their support, and the files
   `test` runs them with (`scripts/leak-check.sh`, `scripts/ci/ci-setup.sh`, `ci/tools.txt`) (benchmarks L18).
   The release tests copy the scripts into a throwaway workspace, so the changelog is not an input.
-  The filter is one line, `scripts/ci/changes.sh --skip-release-tests`, and `scripts/prepush.sh`
-  applies it to its own test run on the same rule (not with `--all`); a bare `cargo t` runs them all.
+  The filter is one line, `scripts/ci/release-filter.sh`, and `scripts/prepush.sh` applies it to
+  its own test run on the same rule (not with `--all`); a bare `cargo t` runs them all.
   A test takes one of those names only if it runs a release script (an e2e test checks it).
-  `crates/rb-classify` holds the same rules in
-  Rust (a test fails when the two disagree on any tracked path) and audits the files code reads
+  `crates/rb-classify` still holds `ci/paths.txt` for its input sets and audits the files code reads
   from the checkout: a test that reads a path whose change would skip the Rust jobs fails
   (`rb-classify audit`), and so does a script that `lint`, `cross` or `test` runs
   (`rust_jobs_scripts_are_rust`). Reads it can't see in the source, through a variable, are declared in
@@ -96,9 +95,9 @@ counts it as passing (#250). The recipe (#249):
 
 - **A required check runs unconditionally**, on `pull_request` and `merge_group`, with no `paths:`,
   `paths-ignore:` or narrowed `types:`. Its workflow decides what to do in a first step instead:
-  `ci.yml`'s jobs run `scripts/ci/changes.sh`, skip their steps when nothing they check changed, and
+  `ci.yml`'s jobs run `scripts/ci/verdict.sh plan`, skip their steps when nothing they check changed, and
   report success. The job that posts the check runs whatever its needs did: `if: always()`, and
-  its script turns a failed or cancelled need red.
+  `ci-verdict gate` (or the result step) turns a failed or cancelled need red.
 - **A workflow only some changes need** (Fuzz, Audit, Miri, devup) stays path-filtered on pull
   requests and is never required. It doesn't run on `merge_group`; main runs it after the merge, or
   its schedule does, and a red one is fixed forward ([explain-red](#why-main-is-red-the-explain-red-issue)).
@@ -117,14 +116,12 @@ queue is on) is a repository setting: change `REQUIRED` with it.
 A change to `ci.yml` used to be an input of every job, so every pull request that touched one job's
 block ran them all, and many agents editing different jobs of one file met there anyway. Now an
 edit inside one job's block (`jobs.<id>`, with the comment lines just above its key) is an input of
-that job and of the jobs that `needs:` it, and not of the rest: `changes.sh` compares the file's
-blocks at the merge commit and its base (`ci_jobs_touched`; `--ci-jobs <old> <new>` prints them).
-`test` takes every edit, since the tests read the file (`CI_YML_READERS`). Anything it can't place
-makes the edit an input of every job: a change outside the jobs (`on:`, `env:`, `concurrency:`), a
-YAML anchor or alias anywhere, a job key it doesn't read. So does any run that isn't a pull
-request's job of `ci.yml` (another workflow, `scripts/prepush.sh`). `crates/rb-classify`
-(`workflow.rs`) holds the same rules, and a test runs both over an edit of each real job and the
-shapes they might read differently. To keep conflicts on the file rare: one block per job, no
+that job and of the jobs that `needs:` it, and not of the rest: `ci-verdict plan` compares the
+file's blocks at the merge commit and its base. `test` takes every edit, since the tests read the
+file (`workflow_readers` in `ci-verdict.toml`). Anything it can't place makes the edit an input of
+every job: a change outside the jobs (`on:`, `env:`, `concurrency:`), a YAML anchor or alias
+anywhere, a job key it doesn't read. So does any run that isn't a pull request's job of `ci.yml`
+(another workflow, `scripts/prepush.sh`). To keep conflicts on the file rare: one block per job, no
 anchors, and a new step or comment inside the job it belongs to.
 
 ## Main is red: forward-fix
@@ -164,11 +161,12 @@ branch's head, and the pull request could merge without `test` ever passing on i
 `ci` would not help: GitHub counts a skipped required check as passing (#250).
 
 Inside the called workflow `github.event_name` is still the dispatch's event, so each job's `if:`
-and `changes.sh` behave as before, and the verdict (`dispatch / ci`) covers only the jobs asked for
-and names them and the ref in its summary. `ci-dispatch.yml` grants every permission a job of
-`ci.yml` asks for, even of jobs a dispatch skips: GitHub checks them before the run starts.
-`scripts/ci/dispatch.test.sh` pins all of it, offline: no workflow that takes a dispatch has a check
-named exactly `ci`, and a dispatch of `test` alone runs only `test` and ends green. The other
+and `scripts/ci/verdict.sh plan` behave as before, and the verdict (`dispatch / ci`) covers only
+the jobs asked for and names them and the ref in its summary. `ci-dispatch.yml` grants every
+permission a job of `ci.yml` asks for, even of jobs a dispatch skips: GitHub checks them before the
+run starts. `scripts/ci/dispatch.test.sh` pins all of it, offline: no workflow that takes a
+dispatch has a check named exactly `ci`, and a dispatch of `test` alone runs only `test` and ends
+green. The other
 workflows that take a dispatch keep it in their own file: none has a `ci` job, and `ci` is the only
 required check. A workflow that gets a required check moves its dispatch out the same way.
 
@@ -240,7 +238,7 @@ every repository path a test opened, stat'ed or ran that a change could skip (`s
 reader passes on a pull request and main breaks later) or that nothing declares (`undeclared`:
 safe under today's rules, but missing from the job's input set). Fix a finding by reading the
 path through `repo_file`, or by declaring it in `ci/runtime-reads.txt`; a skippable one also needs
-the path to run the Rust jobs (`rust` in `ci/paths.txt`). A finding fails the run, which,
+the path to run the Rust jobs (`rust` in `ci/paths.txt` and `ci-verdict.toml`). A finding fails the run, which,
 like `Hosts`, is fixed forward. Locally:
 
 ```bash

@@ -90,8 +90,8 @@ the new one:
 - **Branch rules** for `main`: require the `ci` check, squash merges only, no deletion or force
   push. Tag rules: tags immutable.
 - **Actions:** allow GitHub-owned actions plus `Swatinem/rust-cache`,
-  `taiki-e/install-action` and `tinkworks/ci-setup` (the workflows pin them by SHA); workflow token read-only; require
-  approval for outside contributors' runs.
+  `taiki-e/install-action`, `tinkworks/ci-setup` and `tinkworks/ci-verdict` (the workflows pin them
+  by SHA); workflow token read-only; require approval for outside contributors' runs.
 - **Security:** secret scanning with push protection, Dependabot alerts and security updates,
   private vulnerability reporting.
 - **Interaction limit** (collaborators only): `interaction-limits.yml` renews it monthly with an

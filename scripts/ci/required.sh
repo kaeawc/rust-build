@@ -16,7 +16,7 @@
 #     are read at whatever indentation the job uses, and it has no `continue-on-error`;
 #   - it needs every other job of the workflow, but those OUTSIDE lists with a reason.
 # A workflow that only some changes need stays path-filtered and unrequired, or decides in a first
-# step and reports success (scripts/ci/changes.sh).
+# step and reports success (ci-verdict plan).
 set -euo pipefail
 dir=${1:-$(cd "$(dirname "$0")/../.." && pwd)/.github/workflows}
 read -r -a required <<<"${REQUIRED:-ci}"

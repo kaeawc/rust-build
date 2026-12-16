@@ -1,7 +1,7 @@
 //! `rb-classify`: which CI jobs a change needs, each job's inputs, and the run-time read audit.
 //!
 //!   rb-classify [--root DIR] classify < paths   # rust=…, tla=…, loom=…, kani=… for a path list
-//!   rb-classify [--root DIR] event EVENT        # what a CI event runs (as `EVENT=… changes.sh`)
+//!   rb-classify [--root DIR] event EVENT        # what a CI event runs
 //!   rb-classify [--root DIR] inputs [JOB]       # `job<TAB>path` per input, or JOB's paths
 //!   rb-classify [--root DIR] audit [--report]   # reads a change could skip; exit 1 on any
 //!   rb-classify [--root DIR] trace LOG [--report]  # an strace log's reads the audit missed

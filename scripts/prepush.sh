@@ -43,6 +43,15 @@ steps_of() { printf '%s\n' "$1" | sed 's/#.*//' | xargs; }
 ALL_STEPS="$(steps_of "$ALL_STEPS")"
 QUICK_STEPS="$(steps_of "$QUICK_STEPS")"
 
+# ci-verdict from the pinned binary (scripts/ci/verdict.sh), or PREPUSH_CI_VERDICT for tests.
+ci_verdict() {
+  if [[ -n "${PREPUSH_CI_VERDICT:-}" ]]; then
+    "$PREPUSH_CI_VERDICT" "$@"
+  else
+    "$PREPUSH_DIR/ci/verdict.sh" "$@"
+  fi
+}
+
 # The command for a step: CI's. (CI also runs the tests under leak-check.sh with a fixed PBT_SEED.)
 step_cmd() {
   case "$1" in
@@ -113,7 +122,7 @@ step_missing() {
 
 # --quick's first check: `one-unit affected` (pinned in ci/tools.txt) lints the changed crates and
 # their users and tests the changed crates, on the dev profile. A changed file that no Rust check
-# needs (ci/paths.txt) is passed as `--ignore`; one that a crate's tests read is in that crate's
+# needs (ci-verdict.toml) is passed as `--ignore`; one that a crate's tests read is in that crate's
 # `[package.metadata.one-unit] reads`. Exit 0 skips clippy and test, 1 and 2 stop the gate, and
 # 125 (it can't tell) or any other code runs them as before: never a pass. When the test step would
 # leave out the e2e release-script tests (release_expr), the same filter goes to one-unit as
@@ -122,32 +131,36 @@ step_missing() {
 # 125 when nextest is missing, nothing matches or nextest rejects the filter. Otherwise they run
 # under `cargo test`: no leak or hang timeout. Either way dependents' tests don't run.
 affected_cmd() {
-  local cmd path needs expr
+  local cmd path out expr
   # one-unit runs cargo without --locked, so a stale Cargo.lock is refused first: the failure
   # (101) falls back to clippy, which names it.
   cmd="\"\$(scripts/ci/pinned-binary.sh tinkworks/one-unit)\" affected $(printf %q "${PREPUSH_BASE:-origin/main}")"
-  while IFS=$'\t' read -r path needs; do
-    [[ -n "$path" && " $needs " != *" rust "* ]] || continue
+  while IFS= read -r path; do
+    [[ -n "$path" ]] || continue
+    # Only a path ci-verdict can judge, and says needs no Rust check, is ignored.
+    out="$(printf '%s\n' "$path" | ci_verdict plan --paths - --check rust 2>/dev/null)" || continue
+    [[ "$out" == "rust=false" ]] || continue
     cmd="$cmd --ignore $(printf %q "$path")"
-  done < <(changed_files | "$PREPUSH_DIR/ci/changes.sh" --needs)
+  done < <(changed_files)
   expr="$(release_expr)"
   [[ -z "$expr" ]] || cmd="NEXTEST_PROFILE=ci $cmd --filterset $(printf %q "$expr")"
   echo "cargo metadata --locked --format-version 1 >/dev/null && $cmd"
 }
 
-# CI's filterset that leaves out the e2e release-script tests (scripts/ci/changes.sh
-# --skip-release-tests), when no changed file is an input of theirs (`release` in ci/paths.txt), as
-# CI's `test` job decides on a pull request. Nothing, so they run, with --all (MODE), under --attest
-# (ATTEST: the signed statement names `test`, not what it left out), without a merge-base, or when
-# changes.sh can't answer. The test step and `one-unit affected` both use it.
+# CI's filterset that leaves out the e2e release-script tests (scripts/ci/release-filter.sh), when
+# no changed file is an input of theirs (`release` in ci-verdict.toml), as CI's `test` job decides
+# on a pull request. Nothing, so they run, with --all (MODE), under --attest (ATTEST: the signed
+# statement names `test`, not what it left out), without a merge-base, or when ci-verdict can't
+# answer. The test step and `one-unit affected` both use it.
 release_expr() {
   local paths out
   [[ "${MODE:-normal}" != all && "${ATTEST:-0}" != 1 ]] || return 0
   paths="$(changed_files)"
+  [[ -n "$paths" ]] || return 0
   [[ $'\n'"$paths"$'\n' != *$'\n*\n'* ]] || return 0
-  out="$(NO_KANI=1 "$PREPUSH_DIR/ci/changes.sh" --stdin <<<"$paths" 2>/dev/null)" || return 0
-  [[ $'\n'"$out"$'\n' == *$'\nrelease=false\n'* ]] || return 0
-  out="$("$PREPUSH_DIR/ci/changes.sh" --skip-release-tests 2>/dev/null)" || return 0
+  out="$(printf '%s\n' "$paths" | ci_verdict plan --paths - --check release 2>/dev/null)" || return 0
+  [[ "$out" == "release=false" ]] || return 0
+  out="$("$PREPUSH_DIR/ci/release-filter.sh" 2>/dev/null)" || return 0
   printf '%s' "$out"
 }
 
@@ -173,7 +186,7 @@ changed_files() {
     return 0
   fi
   {
-    # As changes.sh lists them: a rename at its old path too, and names unquoted.
+    # A rename is listed at its old path too, and names are unquoted.
     git -c core.quotePath=false diff --name-only --no-renames "$mb" HEAD
     git -c core.quotePath=false diff --name-only --no-renames HEAD
     git -c core.quotePath=false ls-files --others --exclude-standard
@@ -181,35 +194,46 @@ changed_files() {
 }
 
 # The steps to run, one per line, for MODE (normal|quick|all) and the changed paths on stdin. Which
-# path needs which check is in ci/paths.txt, which changes.sh reads (`--needs`).
+# path needs which check is in ci-verdict.toml, which ci-verdict reads.
 # shellcheck disable=SC2034 # stripping a component (docs/strip.md) removes its flag's only reader
 plan_steps() {
-  local mode="$1" path needs check any=0 rust=0 desktop=0 unsafe=0 deny=0 types=0 web=0 self=0 test=0 all=0 steps step out
-  # Read the answer whole first: a process substitution would drop changes.sh's exit status. If it
-  # can't answer (ci/paths.txt missing or broken), check everything rather than nothing.
-  if ! out=$("$PREPUSH_DIR/ci/changes.sh" --needs); then
-    echo "prepush: scripts/ci/changes.sh --needs failed; checking everything" >&2
-    all=1
-  fi
-  while IFS=$'\t' read -r path needs; do
+  local mode="$1" paths path check value any=0 rust=0 desktop=0 unsafe=0 deny=0 types=0 web=0 self=0 test=0 all=0 steps step out
+  paths="$(cat)"
+  while IFS= read -r path; do
+    [[ -n "$path" ]] || continue
+    any=1
     # No merge-base: changed_files says "*".
     [[ "$path" == "*" ]] && all=1
-    [[ -n "$path" ]] && any=1
-    for check in $needs; do
-      case "$check" in
-        # Tests read files outside the crates too (README.md, AGENTS.md, scripts/): run them for
-        # every change CI runs them for.
-        rust) test=1 ;;
-        cargo) rust=1 ;;
-        deny) deny=1 ;;
-        types) types=1 ;;
-        desktop) desktop=1 ;;
-        web) web=1 ;;
-        unsafe) unsafe=1 ;;
-        prepush) self=1 ;;
-      esac
+  done <<<"$paths"
+  # Read the answer whole first: a process substitution would drop ci-verdict's exit status. If it
+  # can't answer (a broken config or no binary), check everything rather than nothing.
+  if ((all == 0 && any == 1)); then
+    local config checks=()
+    config="$(dirname "$PREPUSH_DIR")/ci-verdict.toml"
+    for check in rust cargo deny types desktop web unsafe prepush; do
+      if [[ ! -f "$config" ]] || grep -q "^\[check\.$check\]$" "$config"; then checks+=(--check "$check"); fi
     done
-  done <<<"$out"
+    if ! out=$(printf '%s\n' "$paths" | ci_verdict plan --paths - "${checks[@]}" 2>/dev/null); then
+      echo "prepush: scripts/ci/verdict.sh plan failed; checking everything" >&2
+      all=1
+    else
+      while IFS='=' read -r check value; do
+        [[ "$value" == true ]] || continue
+        case "$check" in
+          # Tests read files outside the crates too (README.md, AGENTS.md, scripts/): run them for
+          # every change CI runs them for.
+          rust) test=1 ;;
+          cargo) rust=1 ;;
+          deny) deny=1 ;;
+          types) types=1 ;;
+          desktop) desktop=1 ;;
+          web) web=1 ;;
+          unsafe) unsafe=1 ;;
+          prepush) self=1 ;;
+        esac
+      done <<<"$out"
+    fi
+  fi
   [[ "$mode" == all ]] && all=1
   steps="$ALL_STEPS"
   [[ "$mode" == quick ]] && steps="$QUICK_STEPS"

@@ -1,8 +1,8 @@
 //! Maps a change to the CI jobs it needs and lists each job's inputs (#107).
 //!
-//! - [`rules`]: which jobs a path needs, from `ci/paths.txt` as `scripts/ci/changes.sh` reads it
-//!   (which CI still runs as each job's first step; a test keeps the two in step).
-//! - [`event`]: what a CI event runs (`EVENT=… changes.sh`).
+//! - [`rules`]: which jobs a path needs, from `ci/paths.txt` (the same path rules CI and prepush
+//!   read from `ci-verdict.toml`).
+//! - [`event`]: what a CI event runs.
 //! - [`inputs`]: each job's input set: the tracked paths a change to which runs it, the set a result
 //!   cache key hashes (#105).
 //! - [`reads`]: files code reads from the checkout, and the audit that fails when a change to one
@@ -96,7 +96,7 @@ mod tests {
 
     /// Every script that `lint`, `cross` or `test` runs on a pull request, itself or through another
     /// script, reruns them when it changes. A failure names a script to give `rust` in
-    /// `ci/paths.txt`. Only the steps that `changes.sh` decides count: one it doesn't (the
+    /// `ci/paths.txt`. Only the steps that the path rules decide count: one they don't (the
     /// attestation steps in `cross`) runs whatever changed.
     #[test]
     fn rust_jobs_scripts_are_rust() {
@@ -121,14 +121,14 @@ mod tests {
             t.contains("steps.changes.outputs.rust == 'true'") && !t.contains("    if: github.event_name != 'pull_request' && ")
         });
         let ids: Vec<&str> = texts.iter().map(|(id, _)| id.as_str()).collect();
-        assert_eq!(ids, ["lint", "cross", "test"], "the pull request jobs whose steps changes.sh can skip");
+        assert_eq!(ids, ["lint", "cross", "test"], "the pull request jobs whose steps the path rules can skip");
 
         let scripts: Vec<String> = git::tracked(&root)
             .unwrap_or_else(|e| panic!("{e}"))
             .into_iter()
             .filter(|p| (p.starts_with("scripts/") || p.starts_with("ci/")) && !p.contains(".test."))
             .collect();
-        // One text per step that changes.sh decides: a step starts with `- ` under `steps:`.
+        // One text per step that the path rules decide: a step starts with `- ` under `steps:`.
         let mut todo: Vec<String> = Vec::new();
         for (_, text) in texts {
             let mut steps: Vec<String> = Vec::new();
@@ -145,7 +145,7 @@ mod tests {
         }
         assert!(
             todo.iter().any(|s| s.contains("scripts/cross-clippy.sh")) && !todo.iter().any(|s| s.contains("attest.sh")),
-            "the steps that changes.sh decides"
+            "the steps that the path rules decide"
         );
         todo.push(read(TOOLCHAIN));
         let mut used = std::collections::BTreeSet::new();
@@ -154,10 +154,7 @@ mod tests {
                 let name = script.rsplit('/').next().unwrap_or(script);
                 if !used.contains(script) && names(&text, name) {
                     used.insert(script.clone());
-                    // changes.sh names the scripts it classifies; it runs none of them.
-                    if script != "scripts/ci/changes.sh" {
-                        todo.push(read(script));
-                    }
+                    todo.push(read(script));
                 }
             }
         }
@@ -171,80 +168,6 @@ mod tests {
         let (known, _) = audit_checkout(&root).unwrap_or_else(|e| panic!("{e}"));
         let missing: Vec<&String> = used.iter().filter(|p| !known.iter().any(|r| r.input == reads::Input::Path((*p).clone()))).collect();
         assert!(missing.is_empty(), "declare these in {}: {missing:?}", reads::DECLARED);
-    }
-
-    /// `changes.sh --ci-jobs` and [`workflow::touched`] agree on which jobs an edit of ci.yml is an
-    /// input of: an edit inside each job's block of the real ci.yml, outside every block, and the
-    /// shapes either may read differently (anchors, block lists, keys it can't read, comments). And
-    /// changes.sh treats the same jobs as reading the file.
-    #[cfg(unix)]
-    #[test]
-    fn ci_jobs_agree_with_changes_sh() {
-        let root = repo_root();
-        let real = std::fs::read_to_string(root.join(workflow::CI_YML)).expect("read ci.yml");
-        let script = std::fs::read_to_string(root.join("scripts/ci/changes.sh")).expect("read changes.sh");
-        let readers = script.lines().find_map(|l| l.strip_prefix("CI_YML_READERS=")).expect("changes.sh sets CI_YML_READERS");
-        assert_eq!(readers.trim_matches('"'), workflow::READERS.join(" "), "the jobs that read ci.yml");
-
-        let (_, jobs) = real.split_once("\njobs:\n").expect("ci.yml has jobs");
-        let ids: Vec<&str> =
-            jobs.lines().filter_map(|l| l.strip_prefix("  ")?.strip_suffix(':').filter(|id| !id.starts_with([' ', '#']))).collect();
-        assert!(ids.len() >= 5, "found ci.yml's jobs: {ids:?}");
-        let mut edits: Vec<(String, String)> = ids
-            .iter()
-            .map(|id| (format!("{id}'s block"), real.replacen(&format!("\n  {id}:\n"), &format!("\n  {id}:\n    # an edit\n"), 1)))
-            .collect();
-        let edit = |why: &str, from: &str, to: &str| {
-            assert!(real.contains(from), "{why}: ci.yml has {from:?}");
-            (why.to_owned(), real.replacen(from, to, 1))
-        };
-        edits.extend([
-            edit("env", "\nenv:\n", "\nenv:\n  NEW: 1\n"),
-            edit("a comment above a job", "\n  lint:\n", "\n  # above lint\n  lint:\n"),
-            edit("an anchor", "\n  lint:\n", "\n  lint:\n    timeout-minutes: &t 5\n"),
-            edit("an alias", "\n  lint:\n", "\n  lint:\n    timeout-minutes: *t\n"),
-            edit("a block list", "\n  ci:\n", "\n  ci:\n    needs:\n      - lint\n"),
-            edit("a quoted key", "\n  lint:\n", "\n  \"lint\":\n"),
-            edit("a renamed job", "\n  lint:\n", "\n  linter:\n"),
-            edit("a trailing blank line", "\n  test:\n", "\n\n  test:\n"),
-            edit("an anchor alone", "\n  lint:\n", "\n  lint:\n    env:\n      &e\n      B: 1\n"),
-            edit("an alias alone", "\n  lint:\n", "\n  lint:\n    timeout-minutes:\n      *t\n"),
-            edit("needs over two lines", "\n  ci:\n", "\n  ci:\n    needs: [lint,\n      test]\n"),
-            edit("needs at six spaces", "\n  ci:\n", "\n  ci:\n      needs: lint\n"),
-            edit("a deep comment above a job", "\n  lint:\n", "\n        # the end of a script\n  lint:\n"),
-            ("nothing".to_owned(), real.clone()),
-            ("deleted".to_owned(), String::new()),
-        ]);
-        let scratch = rb_testkit::Scratch::new("classify-ci-jobs");
-        let old = scratch.path().join("old.yml");
-        std::fs::write(&old, &real).expect("write old");
-        let mut diffs = Vec::new();
-        for (i, (why, new_text)) in edits.iter().enumerate() {
-            let new = scratch.path().join(format!("new{i}.yml"));
-            std::fs::write(&new, new_text).expect("write new");
-            #[expect(clippy::disallowed_methods, reason = "runs changes.sh itself, to compare with the port")]
-            let out = std::process::Command::new("bash")
-                .arg(root.join("scripts/ci/changes.sh"))
-                .args(["--ci-jobs".as_ref(), old.as_os_str(), new.as_os_str()])
-                .output()
-                .expect("run changes.sh");
-            assert!(out.status.success(), "{why}: changes.sh failed: {}", String::from_utf8_lossy(&out.stderr));
-            let sh = String::from_utf8_lossy(&out.stdout).into_owned();
-            let rs = workflow::touched(&real, new_text).render();
-            if sh != rs {
-                diffs.push(format!("{why}: changes.sh [{}], rb-classify [{}]", sh.trim().replace('\n', " "), rs.trim().replace('\n', " ")));
-            }
-        }
-        assert!(diffs.is_empty(), "the scoping disagrees:\n{}", diffs.join("\n"));
-        // Each job's own edit touches it: an edit is never lost.
-        for (id, (_, new_text)) in ids.iter().zip(&edits) {
-            match workflow::touched(&real, new_text) {
-                workflow::Touched::All => {
-                    panic!("an edit inside {id}'s block touched every job: ci.yml has something the scoping can't read")
-                }
-                workflow::Touched::Jobs(hit) => assert!(hit.contains(*id), "an edit inside {id}'s block didn't touch it: {hit:?}"),
-            }
-        }
     }
 
     #[test]
@@ -262,84 +185,5 @@ mod tests {
         ]
         .map(|(j, p)| (j.to_owned(), p.to_owned()));
         assert_eq!(got, want);
-    }
-
-    /// The Rust port decides every tracked path (and a few that aren't there) as `changes.sh` does:
-    /// one bash process runs its `load_rules`, `needs_of`, `kani_crates` and `formal` functions over
-    /// the list. The rules are the same file; this checks the two matchers and the rules that read
-    /// a file's contents.
-    #[cfg(unix)]
-    #[test]
-    fn rules_agree_with_changes_sh_on_every_tracked_path() {
-        let root = repo_root();
-        let mut paths = git::tracked(&root).unwrap_or_else(|e| panic!("{e}"));
-        paths.extend(
-            ["docs/new.md", "NEW.md", ".github/new.md", "LICENSE-X", "crates/x/src/a.rs", ".github/workflows/new.yml", "x/y.md", "a.rs"]
-                .map(str::to_owned),
-        );
-        paths.push("web/new.ts".to_owned()); // strip:web
-        paths.push(".bazelnew".to_owned()); // strip:bazel
-        let script = repo_root().join("scripts/ci/changes.sh");
-        let text = std::fs::read_to_string(&script).expect("read changes.sh");
-        let body = |name: &str| {
-            let start = text.find(&format!("\n{name}() {{\n")).unwrap_or_else(|| panic!("changes.sh has {name}()"));
-            let end = start + text[start..].find("\n}\n").expect("the function ends");
-            text[start..end + 3].to_owned()
-        };
-        let program = format!(
-            "{}{}{}{}\nload_rules\nprintf 'kani_crates\\t%s\\n' \"$(kani_crates | paste -sd' ' -)\"\nwhile IFS= read -r p; do\n  needs_of \"$p\"\n  formal \"$p\"\n  printf '%s\\t%s\\t%s\\n' \"$p\" \"$NEEDS\" \"$FORMAL\"\ndone\n",
-            body("load_rules"),
-            body("needs_of"),
-            body("kani_crates"),
-            body("formal"),
-        );
-        let stdin = paths.join("\n") + "\n";
-        #[expect(clippy::disallowed_methods, reason = "runs changes.sh itself, once, to compare with the port")]
-        let mut child = std::process::Command::new("bash")
-            .args(["-c", &program])
-            .current_dir(&root)
-            .stdin(std::process::Stdio::piped())
-            .stdout(std::process::Stdio::piped())
-            .spawn()
-            .expect("run bash");
-        {
-            use std::io::Write as _;
-            child.stdin.take().expect("stdin").write_all(stdin.as_bytes()).expect("write paths");
-        }
-        let out = child.wait_with_output().expect("bash finishes");
-        assert!(out.status.success(), "bash failed: {}", String::from_utf8_lossy(&out.stderr));
-        let show = |f: Vec<Formal>| {
-            f.into_iter()
-                .map(|f| match f {
-                    Formal::Tla => "tla".to_owned(),
-                    Formal::Loom => "loom".to_owned(),
-                    Formal::Kani(c) => format!("kani:{c}"),
-                })
-                .collect::<Vec<_>>()
-                .join(" ")
-        };
-        let stdout = String::from_utf8_lossy(&out.stdout);
-        let mut lines = stdout.lines();
-        let sh_kani = lines.next().and_then(|l| l.strip_prefix("kani_crates\t")).expect("kani_crates first");
-        let rs_kani = show(rules::kani_crates(&root).into_iter().map(Formal::Kani).collect());
-        assert_eq!(sh_kani, rs_kani, "kani_crates");
-        let rules = rules::checkout_rules();
-        let mut diffs = Vec::new();
-        let mut count = 0;
-        for line in lines {
-            count += 1;
-            let mut f = line.split('\t');
-            let (p, sh_needs, sh_formal) = (f.next().unwrap_or(""), f.next().unwrap_or(""), f.next().unwrap_or(""));
-            // As written in the file: `-` is none.
-            let sh_needs = sh_needs.split_whitespace().filter(|w| *w != "-").collect::<Vec<_>>().join(" ");
-            let sh_needs = sh_needs.as_str();
-            let rs_needs = rules.needs(p).join(" ");
-            let rs_formal = show(rules::read_formal(&root, p));
-            if (sh_needs, sh_formal) != (rs_needs.as_str(), rs_formal.as_str()) {
-                diffs.push(format!("{p}: changes.sh [{sh_needs}] [{sh_formal}], rb-classify [{rs_needs}] [{rs_formal}]"));
-            }
-        }
-        assert_eq!(count, paths.len(), "one line per path");
-        assert!(diffs.is_empty(), "the rules disagree:\n{}", diffs.join("\n"));
     }
 }
