@@ -14,9 +14,12 @@
 # left in ~/.cargo/credentials.toml by another project fails with "403 authentication failed".
 set -euo pipefail
 here=$(dirname "$0")
+root=$(cd "$here/../.." && pwd)
 repo=${GITHUB_REPOSITORY:-$(gh repo view --json nameWithOwner --jq .nameWithOwner 2>/dev/null || echo OWNER/REPO)}
+# RELEASE_PLAN: a release-plan binary to use instead of the pinned one (tests).
+plan=${RELEASE_PLAN:-$("$root/scripts/ci/pinned-binary.sh" tinkworks/release-plan)}
 
-new=$(bash "$here/publish.sh" unpublished)
+new=$("$plan" publish unpublished)
 if [[ -z "$new" ]]; then
   echo "Every publishable crate is already on crates.io."
 else
@@ -43,7 +46,7 @@ echo
 echo "Now add a trusted publisher for each crate (crates.io → the crate → Settings → Trusted Publishing):"
 echo "  Repository owner: ${repo%%/*}   Repository name: ${repo#*/}"
 echo "  Workflow filename: release.yml  Environment: crates-io"
-bash "$here/publish.sh" list | while read -r name _; do
+"$plan" publish list | while read -r name _; do
   echo "  https://crates.io/crates/$name/settings/new-trusted-publisher"
 done
 echo "Then revoke the token, and merge the release PR."

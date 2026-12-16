@@ -1,8 +1,8 @@
 name: Changelog
 
-# A PR that changes shipped code adds a changelog.d/ fragment, or says why not (scripts/ci/fragment.sh).
-# Its own workflow, not a ci.yml job: adding the `no-changelog` label or editing the body reruns
-# this check in seconds instead of the whole CI.
+# A PR that changes shipped code adds a changelog.d/ fragment, or says why not (release-plan
+# changelog need). Its own workflow, not a ci.yml job: adding the `no-changelog` label or editing
+# the body reruns this check in seconds instead of the whole CI.
 
 on:
   pull_request:
@@ -24,12 +24,29 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 2
+      # The pinned release-plan (ci/tools.txt); the next steps use it as $PLAN.
+      - run: echo "PLAN=$(scripts/ci/pinned-binary.sh tinkworks/release-plan)" >> "$GITHUB_ENV"
       # The PR's merge commit: HEAD^1 is the base it merges into.
       - run: |
           changed=$(git -c core.quotePath=false diff --name-only --no-renames HEAD^1 HEAD)
-          scripts/ci/fragment.sh <<<"$changed"
+          shipped=(--shipped crates/ --shipped apps/)
+          # strip:desktop begin
+          shipped+=(--shipped desktop/src/)
+          # strip:desktop end
+          # strip:web begin
+          shipped+=(--shipped web/src/)
+          # strip:web end
+          not_shipped=(--not-shipped 'crates/rb-testkit/*')
+          # strip:web begin
+          not_shipped+=(--not-shipped 'web/test/*' --not-shipped 'web/e2e/*')
+          # strip:web end
+          printf '%s\n' "$changed" |
+            "$PLAN" changelog need "${shipped[@]}" "${not_shipped[@]}" \
+              --labels "${LABELS:-}" --author "${AUTHOR:-}" --body "${PR_BODY:-}"
         env:
           LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
           PR_BODY: ${{ github.event.pull_request.body }}
           AUTHOR: ${{ github.event.pull_request.user.login }}
-      - run: scripts/release/changelog.sh check
+      - name: Check the fragments
+        run: |
+          "$PLAN" changelog check

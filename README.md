@@ -399,14 +399,14 @@ deleting its `publish.workspace = true` line. From then on each release run:
   from its `.crate`, the way users get it. A packaging failure stops the release.
 - **Publishes** after the GitHub release, with no stored token: the `crates-io` job swaps its OIDC
   token for a 30-minute crates.io token (trusted publishing) and revokes it when done.
-  `scripts/release/publish.sh` checks each `name version` against the sparse index and runs one
+  `release-plan publish` checks each `name version` against the sparse index and runs one
   `cargo publish --locked -p a -p b ...` for the rest, in dependency order. A rerun after a rate
   limit or network error carries on where it stopped; a rerun of a finished release publishes
   nothing and succeeds.
 - **Checks semver** with `cargo semver-checks` against each crate's last published version, so a
   breaking change in a minor or patch bump fails before anything is published. A crate's first
   release has no baseline and skips it.
-- **Checks every PR** the same way (CI `semver` job, `publish.sh api`) once a crate has a release:
+- **Checks every PR** the same way (CI `semver` job, `release-plan publish api`) once a crate has a release:
   while its version is still the published one, the PR is checked as a minor release, so any
   breaking change to its public API fails. For an intended break, label the PR `breaking-change`
   and re-run the job.
@@ -423,7 +423,7 @@ What a crate needs before it can opt in:
   Tests that read outside it go in `exclude`, as `apps/rb` does with `tests/`. `rb-web` embeds
   `web/dist` in a checkout; for the packaged crate the release copies the built UI into the
   crate's gitignored `dist/`, which its `include` packages, so a published `rb-web` serves the UI.
-  cargo counts that copy as uncommitted, so `publish.sh` passes `--allow-dirty` only after
+  cargo counts that copy as uncommitted, so `release-plan publish` passes `--allow-dirty` only after
   checking that git shows no modified or untracked file.
 
 **First release, in this order** (before the first release that publishes a crate). Trusted
