@@ -90,6 +90,7 @@ reads = [
     "../../docker-compose.yml",
     "../../docs/benchmarks.md",
     "../../fuzz/Cargo.toml", # strip:fuzz
+    "../../scripts/ci/release-filter.sh",
     "../../scripts/leak-check.sh",
     "../../scripts/release",
     "../../tools",

@@ -1,4 +1,4 @@
-//! What a CI event runs, as `EVENT=<event> scripts/ci/changes.sh` decides it.
+//! What a CI event runs, from the path rules in `ci/paths.txt`.
 //!
 //! A pull request (and only a pull request) runs what its changes need, and never Kani: installing
 //! it takes over a minute. Anything else runs everything. A push to main runs Kani for the crates
@@ -58,7 +58,7 @@ mod tests {
         assert_eq!(format!("rust={} kani={}", o.rust, o.kani.join(" ")), want, "{event}: {why}");
     }
 
-    /// The event table of changes.test.sh, in a throwaway repository whose only Kani crate is
+    /// The event table, in a throwaway repository whose only Kani crate is
     /// `proved`.
     #[test]
     fn what_each_event_runs() {

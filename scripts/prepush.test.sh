@@ -71,15 +71,14 @@ out="$(PATH="$intel:$PATH" step_missing unsafe)"
 rm -rf "$intel"
 [[ "$out" == *"no prebuilt binary"* || "$out" == *"needs python"* ]] || fail "unsafe isn't skipped on an Intel Mac: $out"
 
-# When changes.sh can't answer (ci/paths.txt missing or broken), the plan is everything, never
+# When ci-verdict can't answer (a broken config or no binary), the plan is everything, never
 # nothing.
 broken=$(mktemp -d)
-mkdir "$broken/ci"
-printf '#!/bin/sh\necho "changes.sh: no ci/paths.txt" >&2\nexit 1\n' >"$broken/ci/changes.sh"
-chmod +x "$broken/ci/changes.sh"
-got="$(PREPUSH_DIR="$broken" plan normal crates/rb-core/src/lib.rs 2>/dev/null)"
+printf '#!/bin/sh\necho "verdict: broken" >&2\nexit 1\n' >"$broken/verdict"
+chmod +x "$broken/verdict"
+got="$(PREPUSH_CI_VERDICT="$broken/verdict" plan normal crates/rb-core/src/lib.rs 2>/dev/null)"
 rm -rf "$broken"
-[[ "$got" == "$(echo "$ALL_STEPS" | tr '\n' ' ' | sed 's/ $//')" ]] || fail "a failing changes.sh plans [$got], not every step"
+[[ "$got" == "$(echo "$ALL_STEPS" | tr '\n' ' ' | sed 's/ $//')" ]] || fail "a failing ci-verdict plans [$got], not every step"
 
 # The gate tests itself when it changes.
 expect_plan "script-tests repo-rules" normal scripts/prepush.sh
@@ -97,9 +96,9 @@ expect_plan "$ALL_STEPS" normal "*"
 # Without a merge-base one-unit can't tell either: clippy and the tests run.
 expect_plan "${QUICK_STEPS/affected /}" quick "*"
 
-# `one-unit affected` is told to ignore the changed files that no Rust check needs (ci/paths.txt),
+# `one-unit affected` is told to ignore the changed files that no Rust check needs (ci-verdict.toml),
 # and only those: a file a test reads is in its crate's `reads`, and a Rust file is never ignored.
-got="$(PREPUSH_BASE=main PREPUSH_CHANGED=$'README.md\ndocs/a guide.md\nscripts/lint.sh\ncrates/rb-core/src/lib.rs\nscripts/ci/changes.sh\nchangelog.d/x.fixed.md' affected_cmd)"
+got="$(PREPUSH_BASE=main PREPUSH_CHANGED=$'README.md\ndocs/a guide.md\nscripts/lint.sh\ncrates/rb-core/src/lib.rs\nscripts/ci/release-filter.sh\nchangelog.d/x.fixed.md' affected_cmd)"
 want="cargo metadata --locked --format-version 1 >/dev/null && \"\$(scripts/ci/pinned-binary.sh tinkworks/one-unit)\" affected main --ignore docs/a\\ guide.md --ignore scripts/lint.sh --ignore changelog.d/x.fixed.md"
 [[ "$got" == "$want" ]] || fail "affected_cmd: want [$want], got [$got]"
 # Without a prebuilt one-unit for the machine, the step says so and is skipped.
@@ -115,11 +114,11 @@ for step in $ALL_STEPS; do
   PREPUSH_CHANGED="" step_cmd "$step" >/dev/null || fail "no command for $step"
 done
 
-# The tests leave out the e2e release-script tests with CI's own filter (changes.sh
-# --skip-release-tests, never a copy) when no input of theirs changed; with --all, without a
-# merge-base or when changes.sh can't answer, they run.
-skip="$("$here/ci/changes.sh" --skip-release-tests)"
-[[ "$skip" == "not (binary(e2e) & "* ]] || fail "changes.sh --skip-release-tests: $skip"
+# The tests leave out the e2e release-script tests with CI's own filter (release-filter.sh, never
+# a copy) when no input of theirs changed; with --all, without a merge-base or when ci-verdict can't
+# answer, they run.
+skip="$("$here/ci/release-filter.sh")"
+[[ "$skip" == "not (binary(e2e) & "* ]] || fail "release-filter.sh: $skip"
 want_filter=" -E $(printf %q "$skip")"
 filter_of() { # MODE paths... -> release_filter's output
   local mode="$1"
@@ -131,25 +130,24 @@ for mode in normal quick; do
   [[ "$(filter_of "$mode" crates/rb-core/src/lib.rs README.md docs/ci.md)" == "$want_filter" ]] || fail "$mode, crates and prose: release tests not left out"
 done
 [[ -z "$(ATTEST=1 filter_of normal apps/rb/src/main.rs)" ]] || fail "--attest left the release tests out"
-for input in scripts/release/publish.sh apps/rb/tests/e2e.rs Cargo.lock ci/paths.txt scripts/ci/changes.sh .github/workflows/ci.yml; do
+for input in scripts/release/publish.sh apps/rb/tests/e2e.rs Cargo.lock ci/paths.txt ci-verdict.toml scripts/ci/release-filter.sh .github/workflows/ci.yml; do
   [[ -z "$(filter_of normal apps/rb/src/main.rs "$input")" ]] || fail "$input changed, release tests still left out"
 done
 [[ -z "$(filter_of all apps/rb/src/main.rs)" ]] || fail "--all left out the release tests"
 [[ -z "$(filter_of normal "*")" ]] || fail "no merge-base, release tests still left out"
 broken=$(mktemp -d)
-mkdir "$broken/ci"
-printf '#!/bin/sh\nexit 1\n' >"$broken/ci/changes.sh"
-chmod +x "$broken/ci/changes.sh"
-got="$(PREPUSH_DIR="$broken" filter_of normal apps/rb/src/main.rs)"
+printf '#!/bin/sh\nexit 1\n' >"$broken/verdict"
+chmod +x "$broken/verdict"
+got="$(PREPUSH_CI_VERDICT="$broken/verdict" filter_of normal apps/rb/src/main.rs)"
 rm -rf "$broken"
-[[ -z "$got" ]] || fail "a failing changes.sh still left out the release tests: $got"
+[[ -z "$got" ]] || fail "a failing ci-verdict still left out the release tests: $got"
 if command -v cargo-nextest >/dev/null 2>&1; then
   got="$(MODE=normal PREPUSH_CHANGED=apps/rb/src/main.rs step_cmd test)"
   [[ "$got" == *"$want_filter" ]] || fail "the test step doesn't take the filter: $got"
   got="$(MODE=normal PREPUSH_CHANGED=scripts/release/publish.sh step_cmd test)"
   [[ "$got" != *" -E "* ]] || fail "the test step left out the release tests for a release change: $got"
 fi
-grep -qF 'test(/^(' "$here/prepush.sh" && fail "prepush.sh spells out a release-test filter: take it from changes.sh"
+grep -qF 'test(/^(' "$here/prepush.sh" && fail "prepush.sh spells out a release-test filter: take it from release-filter.sh"
 # `one-unit affected` takes the same filter, as `--filterset`, and runs its nextest under the test
 # step's profile; when the release tests run, it gets neither.
 affected_of() { # MODE paths... -> affected_cmd's output

@@ -1,5 +1,4 @@
-//! Which jobs of `ci.yml` an edit to it is an input of (#249): `ci_jobs_touched` of
-//! `scripts/ci/changes.sh`, in Rust.
+//! Which jobs of `ci.yml` an edit to it is an input of (#249).
 //!
 //! An edit inside one job's block (`jobs.<id>`, with the comment and blank lines just above its key)
 //! is an input of that job and of the jobs that `needs:` it, transitively, in either version. Any
@@ -13,7 +12,7 @@ use std::collections::BTreeSet;
 pub const CI_YML: &str = ".github/workflows/ci.yml";
 
 /// The jobs that run code reading ci.yml (rb-classify's and e2e's tests): every edit of the file is
-/// their input. `CI_YML_READERS` in changes.sh; a test keeps the two equal.
+/// their input. Matches `workflow_readers` in `ci-verdict.toml`.
 pub const READERS: &[&str] = &["test"];
 
 /// The jobs of `ci.yml` an edit is an input of.
@@ -26,7 +25,7 @@ pub enum Touched {
 }
 
 impl Touched {
-    /// As `changes.sh --ci-jobs` prints it: `*`, or the ids one per line, sorted.
+    /// `*`, or the ids one per line, sorted.
     pub fn render(&self) -> String {
         match self {
             Touched::All => "*\n".to_owned(),
@@ -153,7 +152,7 @@ fn needs(lines: &[(Owner, &str)], job: &str) -> Vec<String> {
 
 /// The jobs of `ci.yml` an edit from `old` to `new` is an input of.
 pub fn touched(old: &str, new: &str) -> Touched {
-    // As `"$(cat file)"` in changes.sh: trailing newlines don't count.
+    // Trailing newlines don't count.
     let (old, new) = (old.trim_end_matches('\n'), new.trim_end_matches('\n'));
     let (a, b) = (blocks(old), blocks(new));
     let lines_of =

@@ -67,8 +67,9 @@ jobs:
           persist-credentials: false
           ref: ${{ inputs.ref || github.event.client_payload.ref }}
           fetch-depth: 2
+      - uses: tinkworks/ci-verdict@e20a6ec89a4b4340ef1ef989ac85fca707cb6fb8 # 0.4.3
       - id: changes
-        run: scripts/ci/changes.sh
+        run: scripts/ci/verdict.sh plan --check tla
         env:
           EVENT: ${{ github.event_name }}
       - if: runner.environment == 'self-hosted'
@@ -95,7 +96,6 @@ jobs:
         run: scripts/ci/actionlint.sh
       # The required check must always report on pull requests and merge queue entries. `cache-prune`
       # is deliberately outside `ci`'s verdict: a failed prune doesn't judge the merge.
-      - uses: tinkworks/ci-verdict@e20a6ec89a4b4340ef1ef989ac85fca707cb6fb8 # 0.4.3
       - run: ci-verdict workflows --outside ci.yml:cache-prune
       - name: Checks
         env:
@@ -159,8 +159,13 @@ jobs:
           ref: ${{ inputs.ref || github.event.client_payload.ref }}
           fetch-depth: 2
       # Docs- or web-only PR: the steps below skip and the check stays green.
+      - uses: tinkworks/ci-verdict@e20a6ec89a4b4340ef1ef989ac85fca707cb6fb8 # 0.4.3
       - id: changes
-        run: scripts/ci/changes.sh
+        run: scripts/ci/verdict.sh plan --check rust
+        env:
+          EVENT: ${{ github.event_name }}
+      - id: kani
+        run: scripts/ci/verdict.sh kani
         env:
           EVENT: ${{ github.event_name }}
       - if: runner.environment == 'self-hosted' && steps.changes.outputs.rust == 'true'
@@ -207,10 +212,10 @@ jobs:
           deps-path: ${{ steps.setup.outputs.deps-path }}
       # Not on PRs. A push runs the Kani harnesses of the crates it changed, a dispatch runs every one
       # (docs/verification.md), and so does the nightly run (properties.yml). Kani brings its own pinned nightly toolchain and bundle.
-      - name: Kani (${{ steps.changes.outputs.kani }})
-        if: steps.changes.outputs.kani != ''
+      - name: Kani (${{ steps.kani.outputs.kani }})
+        if: steps.kani.outputs.kani != ''
         env:
-          CRATES: ${{ steps.changes.outputs.kani }}
+          CRATES: ${{ steps.kani.outputs.kani }}
         run: |
           cargo install --locked "kani-verifier@$(scripts/ci/tools.sh version kani-verifier)"
           cargo kani setup
@@ -295,8 +300,9 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_REF: ${{ github.head_ref }}
       # Docs- or web-only PR: the steps below skip and the check stays green.
+      - uses: tinkworks/ci-verdict@e20a6ec89a4b4340ef1ef989ac85fca707cb6fb8 # 0.4.3
       - id: changes
-        run: scripts/ci/changes.sh
+        run: scripts/ci/verdict.sh plan --check rust --check loom
         env:
           EVENT: ${{ github.event_name }}
       - if: runner.environment == 'self-hosted' && steps.changes.outputs.rust == 'true'
@@ -356,8 +362,9 @@ jobs:
           persist-credentials: false
           ref: ${{ inputs.ref || github.event.client_payload.ref }}
           fetch-depth: 2
+      - uses: tinkworks/ci-verdict@e20a6ec89a4b4340ef1ef989ac85fca707cb6fb8 # 0.4.3
       - id: changes
-        run: scripts/ci/changes.sh
+        run: scripts/ci/verdict.sh plan --check rust
         env:
           EVENT: ${{ github.event_name }}
       - if: steps.changes.outputs.rust == 'true'
@@ -454,8 +461,9 @@ jobs:
           ref: ${{ inputs.ref || github.event.client_payload.ref }}
           fetch-depth: 2
       # Docs- or web-only PR: the steps below skip and the check stays green.
+      - uses: tinkworks/ci-verdict@e20a6ec89a4b4340ef1ef989ac85fca707cb6fb8 # 0.4.3
       - id: changes
-        run: scripts/ci/changes.sh
+        run: scripts/ci/verdict.sh plan --check rust --check release
         env:
           EVENT: ${{ github.event_name }}
       - if: runner.environment == 'self-hosted' && steps.changes.outputs.rust == 'true'
@@ -488,14 +496,14 @@ jobs:
       # (rb_testkit::Scratch removes each on drop, panics included) or a process in its session
       # (one a test orphaned, which nextest's leak-timeout can't see once it lets go of the output).
       # The e2e release-script tests, the slowest, run on a pull request only when something they
-      # read changed (`release` in scripts/ci/changes.sh); main runs them all. A new one takes a
-      # name this filter matches (apps/rb/tests/e2e.rs says which). scripts/prepush.sh skips them
-      # with the same filter, from the same place.
+      # read changed (`release` in ci-verdict.toml); main runs them all. A new one takes a name the
+      # filter in scripts/ci/release-filter.sh matches (apps/rb/tests/e2e.rs says which).
+      # scripts/prepush.sh skips them with the same filter.
       - if: steps.changes.outputs.rust == 'true'
         run: |
           filter=()
           if [[ "$RELEASE" == false ]]; then
-            skip=$(scripts/ci/changes.sh --skip-release-tests)
+            skip=$(scripts/ci/release-filter.sh)
             filter=(-E "$skip")
           fi
           scripts/leak-check.sh scripts/ci/ci-setup.sh recover -- cargo nextest run --locked --cargo-profile ci --profile ci "${filter[@]}"
@@ -551,8 +559,9 @@ jobs:
           ref: ${{ inputs.ref || github.event.client_payload.ref }}
           fetch-depth: 2
       # Docs- or web-only PR: the steps below skip and the check stays green.
+      - uses: tinkworks/ci-verdict@e20a6ec89a4b4340ef1ef989ac85fca707cb6fb8 # 0.4.3
       - id: changes
-        run: scripts/ci/changes.sh
+        run: scripts/ci/verdict.sh plan --check rust
         env:
           EVENT: ${{ github.event_name }}
       # Postgres and Valkey start here, in the background, and are pulled and ready by the time the
@@ -624,8 +633,9 @@ jobs:
           ref: ${{ inputs.ref || github.event.client_payload.ref }}
           fetch-depth: 2
       # Docs- or web-only PR: the steps below skip and the check stays green.
+      - uses: tinkworks/ci-verdict@e20a6ec89a4b4340ef1ef989ac85fca707cb6fb8 # 0.4.3
       - id: changes
-        run: scripts/ci/changes.sh
+        run: scripts/ci/verdict.sh plan --check rust
         env:
           EVENT: ${{ github.event_name }}
       - if: steps.changes.outputs.rust == 'true'
@@ -668,8 +678,9 @@ jobs:
           ref: ${{ inputs.ref || github.event.client_payload.ref }}
           fetch-depth: 2
       # Docs- or web-only PR: the steps below skip and the check stays green.
+      - uses: tinkworks/ci-verdict@e20a6ec89a4b4340ef1ef989ac85fca707cb6fb8 # 0.4.3
       - id: changes
-        run: scripts/ci/changes.sh
+        run: scripts/ci/verdict.sh plan --check rust
         env:
           EVENT: ${{ github.event_name }}
       - if: steps.changes.outputs.rust == 'true'

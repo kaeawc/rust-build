@@ -26,7 +26,7 @@ workspace = true
 
 # What the tests read outside this crate (ci/runtime-reads.txt), so `one-unit affected`
 # (scripts/prepush.sh --quick) tests this crate when one of them changes: the path rules and
-# changes.sh, what CI's Rust jobs run, and every Rust source the read audit scans.
+# the scripts CI's Rust jobs run, and every Rust source the read audit scans.
 [package.metadata.one-unit]
 reads = [
     "../../.github/actions/toolchain/action.yml",
@@ -39,7 +39,8 @@ reads = [
     "../../crates",
     "../../desktop", # strip:desktop
     "../../scripts/ci/actionlint.sh",
-    "../../scripts/ci/changes.sh",
+    "../../scripts/ci/release-filter.sh",
+    "../../scripts/ci/verdict.sh",
     "../../scripts/ci/ci-setup.sh",
     "../../scripts/ci/flaky.sh",
     "../../scripts/ci/pinned-binary.sh",
