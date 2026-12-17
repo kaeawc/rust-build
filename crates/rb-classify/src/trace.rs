@@ -199,12 +199,15 @@ fn quoted_path(args: &str) -> Option<String> {
 
 /// `binary::name` when an `execve` line starts a test: a test binary cargo built, run with
 /// `--exact <name>`. The binary's hash suffix is dropped (`e2e-1a2b3c` is `e2e`).
+///
+/// nextest can start a test with a double spawn: the exec'd file is nextest itself
+/// (`/proc/self/exe`), the test binary is an argument after `--`, and the test's own arguments are
+/// one quoted element, as in `execve("/proc/self/exe", ["/proc/self/exe", "__double-spawn", "--",
+/// "<test binary>", "--exact <name> --nocapture", ...])`. Then the argument names the binary, and
+/// the cargo check is on it.
 fn test_name(rest: &str) -> Option<String> {
     let args = rest.strip_prefix("execve(")?;
     let (binary, after) = literal(args)?;
-    if !built_by_cargo(&binary) {
-        return None;
-    }
     let mut list = after.trim_start().strip_prefix(',')?.trim_start().strip_prefix('[')?;
     let mut argv = Vec::new();
     while let Some((arg, next)) = literal(list) {
@@ -214,10 +217,43 @@ fn test_name(rest: &str) -> Option<String> {
             break;
         }
     }
-    let name = argv.iter().position(|a| a == "--exact").and_then(|i| argv.get(i + 1))?;
+    let name = exact_name(&argv)?;
+    let binary = if let Some(at) = argv.iter().position(|a| a == "__double-spawn") {
+        let after = argv.get(at..)?;
+        let dash = after.iter().position(|a| a == "--")?;
+        // A binary is a path; this rejects a flag (no test binary was given).
+        let binary = after.get(dash + 1)?;
+        if !binary.contains('/') {
+            return None;
+        }
+        binary.clone()
+    } else {
+        if !built_by_cargo(&binary) {
+            return None;
+        }
+        binary
+    };
     let file = binary.rsplit('/').next().unwrap_or(&binary);
     let stem = file.rsplit_once('-').map_or(file, |(s, _)| s);
     Some(format!("{stem}::{name}"))
+}
+
+/// The test name after `--exact`: its own argument, `--exact=<name>`, or the start of one that
+/// strace prints as a single quoted argument (`"--exact <name> --nocapture"`, as nextest's double
+/// spawn passes it).
+fn exact_name(argv: &[String]) -> Option<String> {
+    for (i, arg) in argv.iter().enumerate() {
+        if arg == "--exact" {
+            return argv.get(i + 1).filter(|name| !name.is_empty()).cloned();
+        }
+        if let Some(rest) = arg.strip_prefix("--exact ").or_else(|| arg.strip_prefix("--exact=")) {
+            let name = rest.split_whitespace().next().unwrap_or("");
+            if !name.is_empty() {
+                return Some(name.to_owned());
+            }
+        }
+    }
+    None
 }
 
 /// Whether a binary is in one of cargo's unit directories: `<profile>/build/<package>/<hash>/out/`
@@ -373,6 +409,22 @@ mod tests {
         assert_eq!(test_name(unit).as_deref(), Some("e2e::x"));
         assert_eq!(test_name("execve(\"/t/ci/build/rb/xyz/out/e2e-ab\", [\"e2e\", \"--exact\", \"x\"], 0x0) = 0"), None);
         assert_eq!(test_name("execve(\"/t/ci/e2e-ab\", [\"e2e\", \"--exact\", \"x\"], 0x0) = 0"), None);
+        // nextest's double spawn: the test binary is an argument after `--`, not the exec'd file
+        // (`/proc/self/exe` is nextest itself), and the remaining arguments are one quoted element.
+        let double = "execve(\"/proc/self/exe\", [\"/proc/self/exe\", \"__double-spawn\", \"--\", \
+                      \"/w/repo/target/ci/build/rb/50f8/out/e2e-50f8\", \
+                      \"--exact readme_is_tidy --nocapture\"], 0x0) = 0";
+        assert_eq!(test_name(double).as_deref(), Some("e2e::readme_is_tidy"));
+        let separate = "execve(\"/proc/self/exe\", [\"/proc/self/exe\", \"__double-spawn\", \"--\", \
+                        \"/w/repo/target/ci/build/rb/50f8/out/e2e-50f8\", \
+                        \"--exact\", \"readme_is_tidy\"], 0x0) = 0";
+        assert_eq!(test_name(separate).as_deref(), Some("e2e::readme_is_tidy"));
+        let equals = "execve(\"/proc/self/exe\", [\"/proc/self/exe\", \"__double-spawn\", \"--\", \
+                       \"/w/repo/target/ci/build/rb/50f8/out/e2e-50f8\", \"--exact=readme_is_tidy\"], 0x0) = 0";
+        assert_eq!(test_name(equals).as_deref(), Some("e2e::readme_is_tidy"));
+        // No test binary after `--`: nothing starts.
+        let empty = "execve(\"/proc/self/exe\", [\"/proc/self/exe\", \"__double-spawn\", \"--\", \"--exact\", \"x\"], 0x0) = 0";
+        assert_eq!(test_name(empty), None);
         assert_eq!(quoted_path("AT_FDCWD, \"rel\", O_RDONLY"), None);
         assert_eq!(quoted_path("AT_FDCWD</a/b>, \"../c\", O_RDONLY").as_deref(), Some("/a/c"));
         assert_eq!(quoted_path("3</a>, \"\", AT_EMPTY_PATH"), None);
