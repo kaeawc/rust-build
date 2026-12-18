@@ -1,0 +1,28 @@
+--- a/rust/private/rustc.bzl
++++ b/rust/private/rustc.bzl
+@@ -309,7 +309,10 @@
+                 direct_build_infos.append(build_info)
+                 if build_info.link_search_paths:
+                     direct_link_search_paths.append(build_info.link_search_paths)
+-                transitive_data.append(build_info.compile_data)
++
++                # Not `build_info.compile_data` into `transitive_data`: through a proc macro's
++                # `transitive_proc_macro_data`, it put the whole crate of every build-script crate
++                # below a proc macro (proc-macro2, quote, ...) into every compile that uses the macro.
+         else:
+             fail("rust targets can only depend on rust_library, rust_*_library or cc_library " +
+                  "targets.")
+@@ -2677,11 +2680,11 @@
+         transitive_inputs.append(build_info.compile_data)
+ 
+     # We include transitive dep build_infos because cargo build scripts may generate files which get linked into the final binary.
+-    # This should probably only actually be exposed to actions which link.
++    # Only their `out_dir` (and link flags, below): a dependency's `compile_data` is its build script's
++    # data, which crate_universe sets to the whole crate (`glob(["**"])`), and no compile above it reads it.
+     for dep_build_info in dep_info.transitive_build_infos.to_list():
+         if dep_build_info.out_dir:
+             direct_inputs.append(dep_build_info.out_dir)
+-        transitive_inputs.append(dep_build_info.compile_data)
+ 
+         # `cargo::rustc-cdylib-link-arg` applies only to cdylib targets, and (like
+         # cargo, see rust-lang/cargo#9562) propagates transitively to them. The
