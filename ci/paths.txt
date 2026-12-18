@@ -114,6 +114,7 @@ changelog.d/*                   -
 .claude/*                       -
 docs/benchmarks.md              rust
 docs/verification/*             tla
+mek/*                           -
 docs/*                          -
 # It has its own workflow, and its build output isn't committed. # strip:web
 web/*                           web # strip:web
