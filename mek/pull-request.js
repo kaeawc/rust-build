@@ -9,7 +9,7 @@
 // `plan`'s config is ci-verdict.toml's `nothing` and `[check.rust]` `paths`, copied; keep them equal.
 const { rust } = await plan({
   nothing: [
-    ".bazel*",
+    ".bazel*", // strip:bazel
     ".claude/**",
     ".editorconfig",
     ".github/*.md",
@@ -27,15 +27,15 @@ const { rust } = await plan({
     "SECURITY.md",
     "_typos.toml",
     "bacon.toml",
-    "bazel/**",
+    "bazel/**", // strip:bazel
     "changelog.d/**",
     "ci/Dockerfile",
     "ci/vm/**",
     "docs/**",
-    "fuzz/**",
+    "fuzz/**", // strip:fuzz
     "mek/**",
     "scripts/**",
-    "web/**",
+    "web/**", // strip:web
   ],
   check: {
     rust: {
@@ -52,11 +52,11 @@ const { rust } = await plan({
         ".github/workflows/release.yml",
         ".gitignore",
         "AGENTS.md",
-        "BUILD.bazel",
+        "BUILD.bazel", // strip:bazel
         "CONTRIBUTING.md",
         "Cargo.lock",
         "Cargo.toml",
-        "MODULE.bazel",
+        "MODULE.bazel", // strip:bazel
         "README.md",
         "apps/**",
         "ci-verdict.toml",
@@ -68,7 +68,7 @@ const { rust } = await plan({
         "clippy.toml",
         "crates/**",
         "deny.toml",
-        "desktop/**",
+        "desktop/**", // strip:desktop
         "docker-compose.yml",
         "docs/benchmarks.md",
         "rust-toolchain.toml",
