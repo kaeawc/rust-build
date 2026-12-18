@@ -30,6 +30,7 @@ nothing = [
     "fuzz/**", # strip:fuzz
     "LICENSE*",
     "Makefile",
+    "mek/**",
     "SECURITY.md",
     "scripts/**",
     "web/**", # strip:web
