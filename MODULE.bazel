@@ -4,6 +4,15 @@ bazel_dep(name = "platforms", version = "1.1.0")
 bazel_dep(name = "rules_rust", version = "0.75.0")
 bazel_dep(name = "toolchains_buildbuddy", version = "0.0.4")
 
+# A compile gets its own build script's data, not every dependency's: crate_universe makes that data
+# the whole crate, so it was 41% of remote compile inputs (tinkworks/rust-build#312).
+single_version_override(
+    module_name = "rules_rust",
+    patch_strip = 1,
+    patches = ["//bazel:rules_rust_compile_data.patch"],
+    version = "0.75.0",
+)
+
 rust = use_extension("@rules_rust//rust:extensions.bzl", "rust")
 rust.toolchain(
     edition = "2024",

@@ -73,6 +73,9 @@ Every workspace crate with its default features (plus `conformance` in `rb-jobs`
 - **A new crate:** add its `Cargo.toml` to `MODULE.bazel`, a `BUILD.bazel` that calls
   `rb_library` (`bazel/crate.bzl`), and its `:repo_files` to the root `BUILD.bazel`.
 - **The toolchain:** `MODULE.bazel` and `rust-toolchain.toml` name the same version.
+- **rules_rust:** `MODULE.bazel` pins its version and applies `bazel/rules_rust_compile_data.patch`,
+  which keeps other crates' build-script data out of each compile's inputs (#312). A rules_rust
+  bump moves the pin with it and refreshes the patch, or drops it once upstream has the fix.
 
 The e2e test `bazel_names_every_crate_and_the_pinned_toolchain` fails when a crate or the toolchain
 version is missing.
